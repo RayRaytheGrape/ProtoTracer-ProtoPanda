@@ -65,7 +65,8 @@
 #define BATTERY_SENSE_PIN    3
 #define STATUS_NEOPIXEL_PIN 45   // not wired on the Proto Panda; the status-pixel output just goes nowhere
 #define BACKLIGHT_PIN       -1   // GPIO21 is the SD clock here, never drive it
-#define TFT_STATUS_ENABLED   0   // ILI9341 pins collide with I2C and SD
+#define TFT_STATUS_ENABLED   0
+#define STATUS_DISPLAY_ROTATION 3   // OLED is mounted flipped vs the M5 units (Ray confirmed upside down at 1)   // ILI9341 pins collide with I2C and SD
 
 #else  // Firaskh123 default build
 
@@ -127,4 +128,8 @@
 
 #define BACKLIGHT_PIN 21
 
+#endif
+
+#ifndef STATUS_DISPLAY_ROTATION
+#define STATUS_DISPLAY_ROTATION 1
 #endif

@@ -713,7 +713,7 @@ void setup()
     // Color depth: 1-bit monochrome for GLASS/OLED, color for UnitLCD
     display->setColorDepth(gColoredPreview ? 16 : 1);
     display->setEpdMode(epd_mode_t::epd_fastest);
-    display->setRotation(1);
+    display->setRotation(STATUS_DISPLAY_ROTATION);
     display->setBrightness(gDisplayType == DisplayType::UnitOLED ? 255 : 45);
     OledCare::Configure(display, gDisplayType == DisplayType::UnitOLED ||
                                  gDisplayType == DisplayType::GLASS2, millis());
