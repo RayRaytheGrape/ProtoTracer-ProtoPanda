@@ -1082,8 +1082,60 @@ private:
 #endif
     }
 
+#ifdef BOOP_PIN
+    // Digital boop sensor (Proto Panda IR sensor), same rules as proto-panda's boop.lua:
+    // the pin must hold its active level for BOOP_TRIGGER_MS to count, and the sensor's
+    // power pin is cycled if it has been stuck "booped" for 10 s.
+    static void UpdateGpioBoopState()
+    {
+        static uint32_t sEdgeSinceMs = 0;
+        static uint32_t sHighSinceMs = 0;
+        static bool sPowerCut = false;
+        const uint32_t now = millis();
+        const bool pressed = digitalRead(BOOP_PIN) == BOOP_ACTIVE_LEVEL;
+        const bool wantsChange = boopCurrentHigh ? !pressed : pressed;
+        if (!wantsChange)
+        {
+            sEdgeSinceMs = 0;
+        }
+        else if (sEdgeSinceMs == 0)
+        {
+            sEdgeSinceMs = now ? now : 1;
+        }
+        else if (now - sEdgeSinceMs >= BOOP_TRIGGER_MS)
+        {
+            sEdgeSinceMs = 0;
+            boopCurrentHigh = !boopCurrentHigh;
+            if (boopCurrentHigh)
+            {
+                boopPulsePending = true;
+                boopLastPulseMs = now;
+                sHighSinceMs = now;
+            }
+            else if (sPowerCut)
+            {
+#ifdef BOOP_POWER_PIN
+                digitalWrite(BOOP_POWER_PIN, HIGH);
+#endif
+                sPowerCut = false;
+            }
+        }
+#ifdef BOOP_POWER_PIN
+        if (boopCurrentHigh && !sPowerCut && now - sHighSinceMs > 10000)
+        {
+            digitalWrite(BOOP_POWER_PIN, LOW);  // sensor stuck: reset it
+            sPowerCut = true;
+        }
+#endif
+    }
+#endif
+
     static void UpdateBoopSensorState()
     {
+#ifdef BOOP_PIN
+        UpdateGpioBoopState();
+        return;
+#endif
         // Use cached proximity value (written by Menu::Update on core 1)
         // instead of reading I2C directly.  This eliminates the I2C bus
         // race between the animation task (core 0) and the main loop
@@ -1404,6 +1456,13 @@ public:
         delay(200);
         Menu::faceCount = faceCount;
         Menu::threshold = threshold;
+#ifdef BOOP_PIN
+        pinMode(BOOP_PIN, INPUT_PULLDOWN);
+#ifdef BOOP_POWER_PIN
+        pinMode(BOOP_POWER_PIN, OUTPUT);
+        digitalWrite(BOOP_POWER_PIN, HIGH);
+#endif
+#endif
 
         //Serial.begin(115200);
         //Serial.println("ESPNow Receive init.");
@@ -1935,6 +1994,9 @@ public:
 
     static bool UseBoopSensor()
     {
+#ifdef BOOP_PIN
+        return true;
+#endif
         return didBegin;
     }
 
@@ -1953,6 +2015,12 @@ public:
 
         boopPulsePending = false;
         return true;
+    }
+
+    // Last boop state without polling the sensor (safe to call from any core).
+    static bool IsBoopActive()
+    {
+        return boopCurrentHigh;
     }
 
     static bool isBooped()

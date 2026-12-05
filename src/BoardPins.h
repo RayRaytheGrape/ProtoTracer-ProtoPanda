@@ -42,11 +42,16 @@
 // ── Boop sensor (misc.json -> boop) ──
 #define BOOP_PIN        48
 #define BOOP_POWER_PIN  13   // also PIN_ENABLE_REGULATOR on the Proto Panda
-#define BOOP_ACTIVE_LEVEL HIGH
+#define BOOP_ACTIVE_LEVEL HIGH  // misc.json gpio_state 1
+#define BOOP_TRIGGER_MS   50    // proto-panda boopTriggerDuration default
 
 // ── WS2812 side LED strips (config_default.hpp) ──
 #define LED_STRIP_PIN_LEFT  41
 #define LED_STRIP_PIN_RIGHT 42
+#define LED_STRIP_COUNT     64   // hardware.json leds.groups[].led_count
+
+// The Proto Panda has a microphone on GPIO1, so mouth movement (lip sync) starts on.
+#define MIC_DEFAULT_ENABLED 1
 
 // ── SD card, SD_MMC 1-bit (config_default.hpp) ──
 #define SD_PIN_CS   38

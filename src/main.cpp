@@ -33,6 +33,7 @@ uint8_t maxAccentBrightness = 100;
 #endif
 #include "Animation/JsonDrivenProtogenAnimation.h"
 #include "Display/StatusTft.h" // [CUSTOM] status TFT
+#include "Peripherals/LedStrips.h" // side LED strips (Proto Panda)
 #include <Adafruit_NeoPixel.h>
 #if defined(__has_include)
   #if __has_include(<ElegantOTAPro.h>)
@@ -266,7 +267,7 @@ static bool DetectDisplay(uint8_t sda, uint8_t scl, uint32_t freq)
     delete d;
   }
 #endif
-#if __has_include(<M5UnitOLED.h>)
+#if __has_include(<M5UnitOLED.h>) && !defined(PROTOPANDA) // fixed pins 38/39 are SD CS and the edit button on a Proto Panda
   {
     auto *d = new M5UnitOLED(38, 39, freq);
     if (d->begin())
@@ -628,6 +629,7 @@ void setup()
   // to test whether an earlier startup step is what blanks the panels.
   EnsureControllerInitialized();
   StatusTft::Begin(); // [CUSTOM] status TFT (no-op if library missing)
+  LedStrips::Begin(); // no-op unless BoardPins.h defines strip pins
 
   // ProtoGC: cooperative dual-heap strategy.
   // - Internal DRAM stays explicit for DMA/ESP-DSP, with ProtoGC managing non-DMA app SRAM.
@@ -1412,6 +1414,11 @@ void loop()
     tftInfo.bleConnected = bleDeviceConnected;
     tftInfo.voiceOn = Menu::GetvoiceDetectionEnable();
     StatusTft::Update(tftInfo);
+
+    // Side LED strips follow the boop state and the microphone level.
+    LedStrips::SetBooped(Menu::IsBoopActive());
+    LedStrips::SetAudioLevel(MicrophoneFourierIT::IsInitialized() ? MicrophoneFourierIT::GetCurrentMagnitude() * 0.5f : 0.0f);
+    LedStrips::Update(millis());
   }
 
 #if RAM_LOG
