@@ -615,6 +615,11 @@ static void DoWifiTeardownAndBleInit()
 
 void setup()
 {
+#ifdef BUZZER_PIN
+  // Hold the buzzer off from the first instruction so it does not squeal while booting.
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+#endif
   // [CUSTOM - Firaskh123 fork] Wait for the panels to power up before touching them.
   // On a shared 5 V rail the ESP32 boots faster than the panels, which can leave the system dead until power-cycled.
   // Change with -D STARTUP_DELAY_MS=<ms>; 0 disables it.
