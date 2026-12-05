@@ -53,6 +53,9 @@
 // The Proto Panda has a microphone on GPIO1, so mouth movement (lip sync) starts on.
 #define MIC_DEFAULT_ENABLED 1
 
+// Pair with generic Bluetooth remotes / gamepads (src/Peripherals/BleRemote.h).
+#define BLE_REMOTE_ENABLED 1
+
 // ── SD card, SD_MMC 1-bit (config_default.hpp) ──
 #define SD_PIN_CS   38
 #define SD_PIN_CMD  14

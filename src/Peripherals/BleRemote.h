@@ -1,0 +1,240 @@
+// Generic Bluetooth (BLE HID) remote / gamepad support.
+//
+// Runs as a BLE *client* next to the web-app BLE server: scans for anything that
+// advertises the HID service (0x1812), connects, bonds, and listens to every HID
+// input report. Known report shapes are mapped to actions; anything else falls back
+// to "any button = next expression". Every report is printed on the serial console
+// as "[REMOTE] ..." so a specific controller's buttons can be mapped later.
+//
+// Default mapping
+//   keyboard arrows right/left, media next/prev track, volume up/down -> next / previous expression
+//   keyboard up/down                                                  -> brightness up / down
+//   Enter, play/pause                                                 -> next LED strip mode
+#pragma once
+
+#include <Arduino.h>
+#include <BLEDevice.h>
+#include <BLEClient.h>
+#include <BLEScan.h>
+#include <BLESecurity.h>
+#include <atomic>
+#include <map>
+#include "../BoardPins.h"
+#include "LedStrips.h"
+
+#ifndef BLE_REMOTE_ENABLED
+#define BLE_REMOTE_ENABLED 0
+#endif
+
+class BleRemote
+{
+public:
+    enum Action : uint8_t { None = 0, NextFace, PrevFace, BrightUp, BrightDown, NextLedMode };
+
+    // Call once after BLEDevice::init() (the menu's BLE server setup).
+    static void Begin()
+    {
+#if BLE_REMOTE_ENABLED
+        if (started_) return;
+        started_ = true;
+        BLESecurity *sec = new BLESecurity();
+        sec->setAuthenticationMode(true, false, true);  // bond, no MITM, secure connections
+        sec->setCapability(ESP_IO_CAP_NONE);
+        sec->setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+        sec->setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
+        xTaskCreatePinnedToCore(Task, "bleRemote", 6144, nullptr, 1, nullptr, 1);
+#endif
+    }
+
+    // Call from loop(): applies queued button presses on the main core.
+    // stepFace(delta) and stepBrightness(delta) are supplied by the caller (Menu helpers).
+    template <typename StepFaceFn, typename StepBrightFn>
+    static void Update(StepFaceFn stepFace, StepBrightFn stepBrightness)
+    {
+        Action a;
+        while ((a = Pop()) != None)
+        {
+            switch (a)
+            {
+            case NextFace: stepFace(1); break;
+            case PrevFace: stepFace(-1); break;
+            case BrightUp: stepBrightness(25); break;
+            case BrightDown: stepBrightness(-25); break;
+            case NextLedMode: LedStrips::NextMode(); break;
+            default: break;
+            }
+        }
+    }
+
+    static bool Connected() { return connected_; }
+
+private:
+    class ScanCallbacks : public BLEAdvertisedDeviceCallbacks
+    {
+        void onResult(BLEAdvertisedDevice dev) override
+        {
+            const uint16_t app = dev.getAppearance();
+            const bool hid = (dev.haveServiceUUID() && dev.isAdvertisingService(BLEUUID((uint16_t)0x1812))) ||
+                             (app >= 0x03C0 && app <= 0x03CF);
+            if (!hid || target_ != nullptr) return;
+            Serial.printf("[REMOTE] found HID device '%s' %s\n", dev.getName().c_str(), dev.getAddress().toString().c_str());
+            target_ = new BLEAdvertisedDevice(dev);
+            BLEDevice::getScan()->stop();
+        }
+    };
+
+    class ClientCallbacks : public BLEClientCallbacks
+    {
+        void onConnect(BLEClient *) override {}
+        void onDisconnect(BLEClient *) override
+        {
+            connected_ = false;
+            Serial.println("[REMOTE] disconnected");
+        }
+    };
+
+    static void Task(void *)
+    {
+        BLEScan *scan = BLEDevice::getScan();
+        scan->setAdvertisedDeviceCallbacks(new ScanCallbacks());
+        scan->setActiveScan(true);
+        scan->setInterval(160);
+        scan->setWindow(80);
+        for (;;)
+        {
+            if (!connected_)
+            {
+                if (target_ == nullptr)
+                {
+                    scan->start(5, false);   // blocking 5 s scan
+                    scan->clearResults();
+                }
+                if (target_ != nullptr)
+                {
+                    ConnectTo(target_);
+                    delete target_;
+                    target_ = nullptr;
+                }
+                vTaskDelay(pdMS_TO_TICKS(connected_ ? 100 : 3000));
+            }
+            else
+            {
+                vTaskDelay(pdMS_TO_TICKS(500));
+            }
+        }
+    }
+
+    static void ConnectTo(BLEAdvertisedDevice *dev)
+    {
+        if (client_ == nullptr)
+        {
+            client_ = BLEDevice::createClient();
+            client_->setClientCallbacks(new ClientCallbacks());
+        }
+        if (!client_->connect(dev))
+        {
+            Serial.println("[REMOTE] connect failed");
+            return;
+        }
+        client_->secureConnection();
+        BLERemoteService *hid = client_->getService(BLEUUID((uint16_t)0x1812));
+        if (hid == nullptr)
+        {
+            Serial.println("[REMOTE] no HID service; disconnecting");
+            client_->disconnect();
+            return;
+        }
+        int subscribed = 0;
+        auto *chars = hid->getCharacteristicsByHandle();
+        for (auto &kv : *chars)
+        {
+            BLERemoteCharacteristic *c = kv.second;
+            if (c->getUUID().equals(BLEUUID((uint16_t)0x2A4D)) && c->canNotify())
+            {
+                c->registerForNotify(OnReport);
+                ++subscribed;
+            }
+        }
+        connected_ = subscribed > 0;
+        Serial.printf("[REMOTE] connected, %d input report(s)\n", subscribed);
+        if (!connected_) client_->disconnect();
+    }
+
+    static void OnReport(BLERemoteCharacteristic *c, uint8_t *data, size_t len, bool)
+    {
+        Serial.printf("[REMOTE] h=%u len=%u:", c->getHandle(), (unsigned)len);
+        for (size_t i = 0; i < len && i < 16; ++i) Serial.printf(" %02X", data[i]);
+        Serial.println();
+
+        // Only act on a press: the report was idle (all zero) last time and is not now.
+        auto &last = lastReport_[c->getHandle()];
+        bool nowIdle = true;
+        for (size_t i = 0; i < len; ++i) if (data[i]) { nowIdle = false; break; }
+        const bool wasIdle = last.empty() || last == std::string(last.size(), '\0');
+        last.assign(reinterpret_cast<const char *>(data), len);
+        if (nowIdle || !wasIdle) return;
+
+        Push(Classify(data, len));
+    }
+
+    static Action Classify(const uint8_t *d, size_t len)
+    {
+        // Consumer control: one 16-bit usage.
+        if (len == 2 || len == 3)
+        {
+            const uint16_t u = d[0] | (d[1] << 8);
+            switch (u)
+            {
+            case 0x00E9: case 0x00B5: return NextFace;   // volume up, next track
+            case 0x00EA: case 0x00B6: return PrevFace;   // volume down, previous track
+            case 0x00CD: case 0x00B0: return NextLedMode; // play/pause
+            default: break;
+            }
+        }
+        // Boot keyboard: [modifiers, reserved, key1..key6].
+        if (len == 8)
+        {
+            for (int i = 2; i < 8; ++i)
+            {
+                switch (d[i])
+                {
+                case 0x4F: return NextFace;     // right arrow
+                case 0x50: return PrevFace;     // left arrow
+                case 0x52: return BrightUp;     // up arrow
+                case 0x51: return BrightDown;   // down arrow
+                case 0x28: return NextLedMode;  // enter
+                default: break;
+                }
+            }
+        }
+        return NextFace;  // unknown controller: any button cycles expressions
+    }
+
+    static void Push(Action a)
+    {
+        const uint8_t h = head_.load();
+        const uint8_t n = (h + 1) % kQueue;
+        if (n == tail_.load()) return;  // full, drop
+        queue_[h] = a;
+        head_.store(n);
+    }
+
+    static Action Pop()
+    {
+        const uint8_t t = tail_.load();
+        if (t == head_.load()) return None;
+        const Action a = queue_[t];
+        tail_.store((t + 1) % kQueue);
+        return a;
+    }
+
+    static constexpr uint8_t kQueue = 16;
+    static inline Action queue_[kQueue] = {};
+    static inline std::atomic<uint8_t> head_{0};
+    static inline std::atomic<uint8_t> tail_{0};
+    static inline bool started_ = false;
+    static inline volatile bool connected_ = false;
+    static inline BLEAdvertisedDevice *volatile target_ = nullptr;
+    static inline BLEClient *client_ = nullptr;
+    static inline std::map<uint16_t, std::string> lastReport_;
+};

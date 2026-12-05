@@ -2017,6 +2017,19 @@ public:
         return true;
     }
 
+    // Step through expressions / brightness (used by the Bluetooth remote).
+    static void StepFace(int delta)
+    {
+        if (faceCount == 0) return;
+        const int n = faceCount;
+        facialexpression = static_cast<uint8_t>(((static_cast<int>(facialexpression) + delta) % n + n) % n);
+    }
+
+    static void StepBrightness(int delta)
+    {
+        bright = static_cast<uint8_t>(constrain(static_cast<int>(bright) + delta, 10, 255));
+    }
+
     // Last boop state without polling the sensor (safe to call from any core).
     static bool IsBoopActive()
     {

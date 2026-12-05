@@ -34,6 +34,7 @@ uint8_t maxAccentBrightness = 100;
 #include "Animation/JsonDrivenProtogenAnimation.h"
 #include "Display/StatusTft.h" // [CUSTOM] status TFT
 #include "Peripherals/LedStrips.h" // side LED strips (Proto Panda)
+#include "Peripherals/BleRemote.h" // generic Bluetooth remote (Proto Panda)
 #include <Adafruit_NeoPixel.h>
 #if defined(__has_include)
   #if __has_include(<ElegantOTAPro.h>)
@@ -606,6 +607,7 @@ static void DoWifiTeardownAndBleInit()
                 GetFreeInternalDRAM(), GetLargestFreeInternalBlock());
 
   animation.InitializeMenuPeripherals(17, animation.GetBoopSensorThreshold());
+  if (BLEDevice::getInitialized()) BleRemote::Begin();  // no-op unless BLE_REMOTE_ENABLED
   protogc::ProtoGC::collectLight("post-ble-init");
   Serial.println("[INFO] BLE initialised");
   // Restart the HUB75 panel driver now that BLE is up (kept from debugging; see notes).
@@ -1424,6 +1426,7 @@ void loop()
     LedStrips::SetBooped(Menu::IsBoopActive());
     LedStrips::SetAudioLevel(MicrophoneFourierIT::IsInitialized() ? MicrophoneFourierIT::GetCurrentMagnitude() * 0.5f : 0.0f);
     LedStrips::Update(millis());
+    BleRemote::Update([](int d) { Menu::StepFace(d); }, [](int d) { Menu::StepBrightness(d); });
   }
 
 #if RAM_LOG
