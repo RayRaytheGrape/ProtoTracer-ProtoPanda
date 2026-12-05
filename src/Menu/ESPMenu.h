@@ -5,6 +5,7 @@
 #include <WiFi.h>
 #include <Adafruit_NeoPixel.h>
 #include <Wire.h>
+#include "../BoardPins.h"
 
 #include <esp_bt.h>
 #include <BLE2902.h>
@@ -1419,7 +1420,7 @@ public:
         //Wire.begin(38, 39);
         // Init ESPNow with a fallback logic
         Serial.println("IIC OK.");
-        pinMode(21,OUTPUT);
+        if (BACKLIGHT_PIN >= 0) pinMode(BACKLIGHT_PIN, OUTPUT);
 
         // ── Fan PWM init ──
         //ledcAttach(FAN_PIN, FAN_PWM_FREQ, FAN_PWM_RESOLUTION);
@@ -1795,12 +1796,12 @@ public:
         if (bright >= 120)
         {
             // display->drawString("Enable", 60, 36);
-            digitalWrite(21,HIGH);
+            if (BACKLIGHT_PIN >= 0) digitalWrite(BACKLIGHT_PIN, HIGH);
         }
         else
         {
             // display->drawString("Disable", 60, 36);
-            digitalWrite(21,LOW);
+            if (BACKLIGHT_PIN >= 0) digitalWrite(BACKLIGHT_PIN, LOW);
         }
 
         // ── Fan PWM: apply stored speed every frame ──

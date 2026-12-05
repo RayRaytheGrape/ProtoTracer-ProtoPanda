@@ -28,40 +28,8 @@
 extern M5GFX *display;
 extern bool gColoredPreview;
 
-#ifdef NEW_HUB75
-#define R1_PIN   6
-#define G1_PIN   4
-#define B1_PIN   5
-#define R2_PIN   16
-#define G2_PIN  7
-#define B2_PIN  15
-#define A_PIN   18
-#define B_PIN    8
-#define C_PIN    3
-#define D_PIN    9
-#define E_PIN   -1 // required for 1/32 scan panels, like 64x64. Any available pin would do, i.e. IO32
-#define LAT_PIN 11
-#define OE_PIN  12
-#define CLK_PIN 10
-#else
-#define R1_PIN  4
-#define G1_PIN  5
-#define B1_PIN  10
-#define R2_PIN  6
-#define G2_PIN  7
-#define B2_PIN  11
-
-#define A_PIN   15
-#define B_PIN   12
-#define C_PIN   16
-#define D_PIN   13
-#define E_PIN   -1
-
-#define LAT_PIN 14
-#define OE_PIN  18
-#define CLK_PIN 17
-
-#endif
+// Pin layout lives in src/BoardPins.h (build with -D PROTOPANDA for a Proto Panda board).
+#include "../BoardPins.h"
 
 // Configure for your panel(s) as appropriate!
 #define PANEL_RES_X 64 // Number of pixels wide of each INDIVIDUAL panel module. 

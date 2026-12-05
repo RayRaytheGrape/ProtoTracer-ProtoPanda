@@ -6,6 +6,8 @@
 //   DC/RS -> GPIO8   RESET -> GPIO9   LED -> 3.3V (or GPIO21, driven high)   SDO/MISO and T_* -> not connected
 #pragma once
 
+#include "../BoardPins.h"
+
 #ifndef TFT_STATUS_ENABLED
 #define TFT_STATUS_ENABLED 1
 #endif

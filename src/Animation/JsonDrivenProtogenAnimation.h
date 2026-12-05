@@ -2,6 +2,7 @@
 #pragma once
 
 #include <Arduino.h>
+#include "../BoardPins.h"
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <vector>
@@ -1819,7 +1820,7 @@ public:
         }
 
         #ifdef TASESP32S3
-        MicrophoneFourierIT::Initialize(1, 8000, 68.0f, 120.0f); // 8KHz sample rate, 50dB min, 120dB max
+        MicrophoneFourierIT::Initialize(MIC_PIN, 8000, 68.0f, 120.0f); // 8KHz sample rate, 50dB min, 120dB max
         #elif defined(TASESP32P4)
         MicrophoneFourierIT::Initialize(23, 8000, 68.0f, 120.0f);
         #endif

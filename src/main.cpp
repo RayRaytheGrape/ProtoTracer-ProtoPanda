@@ -17,6 +17,7 @@
 // #define LANG_CN
 
 #include <Arduino.h>
+#include "BoardPins.h" // all board GPIOs (-D PROTOPANDA selects the Proto Panda map)
 #include <string>
 
 uint8_t maxBrightness = 50;
@@ -299,16 +300,6 @@ static bool DetectDisplay(uint8_t sda, uint8_t scl, uint32_t freq)
 // ── Gesture sensor I2C bus selection ──
 // GLASS2 units: the PAJ7620 shares the display's I2C bus (same pins passed to
 // DetectDisplay).  Other displays: the PAJ7620 sits on a separate Wire1 bus.
-#if defined(TASESP32P4)
-  #define GESTURE_SHARED_SDA 47
-  #define GESTURE_SHARED_SCL 48
-#else
-  #define GESTURE_SHARED_SDA 41
-  #define GESTURE_SHARED_SCL 42
-#endif
-#define GESTURE_WIRE1_SDA 41
-#define GESTURE_WIRE1_SCL 42
-
 TwoWire *gGestureWire = &Wire;
 
 // Hard recovery of the gesture I2C bus: drop and re-initialise the TwoWire
@@ -338,10 +329,10 @@ void GestureBusRecovery()
 // Controller selection per target
 #if defined(TASESP32S3)
 TasESP32S3KitV1 controller = TasESP32S3KitV1(maxBrightness);
-Adafruit_NeoPixel nowpixels(1, 45, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel nowpixels(1, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #elif defined(TASESP32P4)
 TasESP32P4KitV0 controller = TasESP32P4KitV0(maxBrightness);
-Adafruit_NeoPixel nowpixels(1, 20, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel nowpixels(1, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #endif
 
 JsonDrivenProtogenAnimation animation = JsonDrivenProtogenAnimation();
@@ -646,7 +637,7 @@ void setup()
   protogc::ProtoGC::begin();
 
   pinMode(OTA_BTN, INPUT_PULLUP);
-  pinMode(21, OUTPUT);  // LED/backlight — set early to avoid GPIO spam before Menu::Initialize
+  if (BACKLIGHT_PIN >= 0) pinMode(BACKLIGHT_PIN, OUTPUT);  // LED/backlight — set early to avoid GPIO spam before Menu::Initialize
   Serial.begin(115200);
 #if ARDUINO_USB_CDC_ON_BOOT
   // USB attachment does not imply that a host is consuming the console.
@@ -662,9 +653,9 @@ void setup()
 
   // ── Display auto-detection ──
 #if defined(TASESP32S3)
-  if (!DetectDisplay(41, 42, 400000))
+  if (!DetectDisplay(DISPLAY_I2C_SDA, DISPLAY_I2C_SCL, 400000))
 #elif defined(TASESP32P4)
-  if (!DetectDisplay(47, 48, 400000))
+  if (!DetectDisplay(DISPLAY_I2C_SDA, DISPLAY_I2C_SCL, 400000))
 #endif
   {
     Serial.println("[DISP] No display detected; Continue with headless");
