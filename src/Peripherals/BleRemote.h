@@ -196,6 +196,14 @@ private:
         for (size_t i = 0; i < len && i < 16; ++i) Serial.printf(" %02X", data[i]);
         Serial.println();
 
+        // BLE-M3 style touch remotes send 5-byte pointer reports: [state, X lo, X hi, Y lo, Y hi].
+        // A swipe is a run of non-zero states ended by state 0; state 4 is a tap, state 6 cancels.
+        if (len == 5)
+        {
+            HandleSwipeReport(data);
+            return;
+        }
+
         // Only act on a press: the report was idle (all zero) last time and is not now.
         auto &last = lastReport_[c->getHandle()];
         bool nowIdle = true;
@@ -205,6 +213,39 @@ private:
         if (nowIdle || !wasIdle) return;
 
         Push(Classify(data, len));
+    }
+
+    static void HandleSwipeReport(const uint8_t *d)
+    {
+        static bool active = false;
+        static int16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        const uint8_t state = d[0];
+        const int16_t x = static_cast<int16_t>((d[1] | (d[2] << 8)) & 0x0FFF);
+        const int16_t y = static_cast<int16_t>((d[3] | (d[4] << 8)) & 0x0FFF);
+        if (state == 0x04)
+        {
+            active = false;
+            Push(NextLedMode);   // tap
+            return;
+        }
+        if (state == 0x06)
+        {
+            active = false;      // button press frame, not a swipe
+            return;
+        }
+        if (state != 0)
+        {
+            if (!active) { active = true; x0 = x; y0 = y; }
+            x1 = x; y1 = y;      // last real sample (the release frame carries junk coordinates)
+            return;
+        }
+        if (!active) return;
+        active = false;
+        const int dx = x1 - x0, dy = y1 - y0;
+        if (abs(dx) < 150 && abs(dy) < 150) return;   // too short to be a swipe
+        // Directions match proto-panda's BLE-M3 driver (the remote is held sideways).
+        if (abs(dx) > abs(dy)) Push(dx > 0 ? PrevFace : NextFace);   // X up = "left", X down = "right"
+        else Push(dy > 0 ? BrightUp : BrightDown);                    // Y up = "up", Y down = "down"
     }
 
     static Action Classify(const uint8_t *d, size_t len)
@@ -218,6 +259,8 @@ private:
             case 0x00E9: case 0x00B5: return NextFace;   // volume up, next track
             case 0x00EA: case 0x00B6: return PrevFace;   // volume down, previous track
             case 0x00CD: case 0x00B0: return NextLedMode; // play/pause
+            case 0x0001: return NextLedMode;              // BLE-M3 button A
+            case 0x0002: return NextFace;                 // BLE-M3 button B
             default: break;
             }
         }
