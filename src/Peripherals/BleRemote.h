@@ -19,8 +19,16 @@
 #include <BLESecurity.h>
 #include <atomic>
 #include <map>
+#include <esp_heap_caps.h>
 #include "../BoardPins.h"
 #include "LedStrips.h"
+
+#ifndef BLE_REMOTE_START_DELAY_MS
+#define BLE_REMOTE_START_DELAY_MS 15000
+#endif
+#ifndef BLE_REMOTE_MIN_INTERNAL_BLOCK
+#define BLE_REMOTE_MIN_INTERNAL_BLOCK 24000
+#endif
 
 #ifndef BLE_REMOTE_ENABLED
 #define BLE_REMOTE_ENABLED 0
@@ -42,7 +50,7 @@ public:
         sec->setCapability(ESP_IO_CAP_NONE);
         sec->setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
         sec->setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
-        xTaskCreatePinnedToCore(Task, "bleRemote", 6144, nullptr, 1, nullptr, 1);
+        xTaskCreatePinnedToCore(Task, "bleRemote", 8192, nullptr, 1, nullptr, 1);
 #endif
     }
 
@@ -93,19 +101,30 @@ private:
         }
     };
 
+    static size_t LargestInternal() { return heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT); }
+
     static void Task(void *)
     {
+        // Let the face, panel driver and web-app BLE server settle before scanning.
+        vTaskDelay(pdMS_TO_TICKS(BLE_REMOTE_START_DELAY_MS));
         BLEScan *scan = BLEDevice::getScan();
         scan->setAdvertisedDeviceCallbacks(new ScanCallbacks());
-        scan->setActiveScan(true);
+        scan->setActiveScan(false);  // passive: less radio time stolen from the web-app server
         scan->setInterval(160);
         scan->setWindow(80);
         for (;;)
         {
             if (!connected_)
             {
+                if (LargestInternal() < BLE_REMOTE_MIN_INTERNAL_BLOCK)
+                {
+                    Serial.printf("[REMOTE] low internal RAM (largest block %u), not scanning\n", (unsigned)LargestInternal());
+                    vTaskDelay(pdMS_TO_TICKS(10000));
+                    continue;
+                }
                 if (target_ == nullptr)
                 {
+                    Serial.printf("[REMOTE] scanning, largest internal block %u\n", (unsigned)LargestInternal());
                     scan->start(5, false);   // blocking 5 s scan
                     scan->clearResults();
                 }
@@ -156,7 +175,7 @@ private:
             }
         }
         connected_ = subscribed > 0;
-        Serial.printf("[REMOTE] connected, %d input report(s)\n", subscribed);
+        Serial.printf("[REMOTE] connected, %d input report(s), largest internal block %u\n", subscribed, (unsigned)LargestInternal());
         if (!connected_) client_->disconnect();
     }
 
