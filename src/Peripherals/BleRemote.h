@@ -82,8 +82,15 @@ private:
         void onResult(BLEAdvertisedDevice dev) override
         {
             const uint16_t app = dev.getAppearance();
+            String name = dev.getName();
+            name.toLowerCase();
+            const bool knownName = name.indexOf("ble-m3") >= 0 || name.indexOf("beauty") >= 0 ||
+                                   name.indexOf("remote") >= 0 || name.indexOf("gamepad") >= 0 ||
+                                   name.indexOf("controller") >= 0 || name.indexOf("shutter") >= 0;
             const bool hid = (dev.haveServiceUUID() && dev.isAdvertisingService(BLEUUID((uint16_t)0x1812))) ||
-                             (app >= 0x03C0 && app <= 0x03CF);
+                             (app >= 0x03C0 && app <= 0x03CF) || knownName;
+            if (dev.getName().length() > 0)
+                Serial.printf("[REMOTE] seen '%s' appearance=0x%04X hid=%d\n", dev.getName().c_str(), app, hid ? 1 : 0);
             if (!hid || target_ != nullptr) return;
             Serial.printf("[REMOTE] found HID device '%s' %s\n", dev.getName().c_str(), dev.getAddress().toString().c_str());
             target_ = new BLEAdvertisedDevice(dev);
@@ -109,7 +116,7 @@ private:
         vTaskDelay(pdMS_TO_TICKS(BLE_REMOTE_START_DELAY_MS));
         BLEScan *scan = BLEDevice::getScan();
         scan->setAdvertisedDeviceCallbacks(new ScanCallbacks());
-        scan->setActiveScan(false);  // passive: less radio time stolen from the web-app server
+        scan->setActiveScan(true);  // many remotes only send their name / HID UUID in the scan response
         scan->setInterval(160);
         scan->setWindow(80);
         for (;;)
