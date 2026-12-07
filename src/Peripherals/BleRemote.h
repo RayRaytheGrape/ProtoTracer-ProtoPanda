@@ -46,7 +46,7 @@ public:
         if (started_) return;
         started_ = true;
         BLESecurity *sec = new BLESecurity();
-        sec->setAuthenticationMode(true, false, true);  // bond, no MITM, secure connections
+        sec->setAuthenticationMode(true, false, false);  // bond, no MITM, legacy pairing (LE Secure Connections ECDH needs ~20 KB RAM we do not have)
         sec->setCapability(ESP_IO_CAP_NONE);
         sec->setInitEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
         sec->setRespEncryptionKey(ESP_BLE_ENC_KEY_MASK | ESP_BLE_ID_KEY_MASK);
@@ -157,12 +157,14 @@ private:
             client_ = BLEDevice::createClient();
             client_->setClientCallbacks(new ClientCallbacks());
         }
+        Serial.printf("[REMOTE] connecting, block=%u\n", (unsigned)LargestInternal());
         if (!client_->connect(dev))
         {
             Serial.println("[REMOTE] connect failed");
             return;
         }
-        client_->secureConnection();
+        Serial.printf("[REMOTE] link up, block=%u\n", (unsigned)LargestInternal());
+        // No explicit secureConnection(): the stack pairs on demand if the remote asks for it.
         BLERemoteService *hid = client_->getService(BLEUUID((uint16_t)0x1812));
         if (hid == nullptr)
         {
@@ -170,6 +172,7 @@ private:
             client_->disconnect();
             return;
         }
+        Serial.printf("[REMOTE] HID service found, block=%u\n", (unsigned)LargestInternal());
         int subscribed = 0;
         auto *chars = hid->getCharacteristicsByHandle();
         for (auto &kv : *chars)
@@ -179,6 +182,7 @@ private:
             {
                 c->registerForNotify(OnReport);
                 ++subscribed;
+                Serial.printf("[REMOTE] subscribed report %d, block=%u\n", subscribed, (unsigned)LargestInternal());
             }
         }
         connected_ = subscribed > 0;
