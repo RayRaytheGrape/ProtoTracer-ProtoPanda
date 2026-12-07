@@ -14,6 +14,8 @@
 
 #if defined(SD_PIN_CLK) && defined(SD_PIN_CMD) && defined(SD_PIN_D0)
 #include <SD_MMC.h>
+#include <SD.h>
+#include <SPI.h>
 
 namespace SdImport
 {
@@ -30,9 +32,11 @@ namespace SdImport
         return true;
     }
 
+    inline fs::FS *gCard = nullptr;
+
     inline void CopyIfChanged(const char *sdPath, const char *fsPath)
     {
-        File src = SD_MMC.open(sdPath, "r");
+        File src = gCard->open(sdPath, "r");
         if (!src) return;
         {
             File cur = LittleFS.open(fsPath, "r");
@@ -83,16 +87,32 @@ namespace SdImport
     // Call after LittleFS is mounted and before the animation config is loaded.
     inline void Run()
     {
+        // Newer proto-panda uses SD_MMC 1-bit; older builds (like yours) used SPI on the same pins.
+        bool mmc = false;
         SD_MMC.setPins(SD_PIN_CLK, SD_PIN_CMD, SD_PIN_D0);
-        if (!SD_MMC.begin("/sdcard", true /* 1-bit mode */))
+        if (SD_MMC.begin("/sdcard", true /* 1-bit mode */))
         {
-            Serial.println("[SD] no card (or not readable); using files on the chip");
-            return;
+            mmc = true;
+            gCard = &SD_MMC;
+            Serial.println("[SD] card mounted (SD_MMC)");
         }
-        Serial.println("[SD] card mounted");
+        else
+        {
+            SPI.begin(SD_PIN_CLK, SD_PIN_D0 /* MISO */, SD_PIN_CMD /* MOSI */, SD_PIN_CS);
+            if (!SD.begin(SD_PIN_CS, SPI, 20000000))
+            {
+                SPI.end();
+                Serial.println("[SD] no card (or not readable); using files on the chip");
+                return;
+            }
+            gCard = &SD;
+            Serial.println("[SD] card mounted (SPI)");
+        }
         CopyIfChanged("/prototracer/animation.json", "/example_animation.json");
         CopyIfChanged("/prototracer/face.json", "/universal_face.json");
-        SD_MMC.end();
+        if (mmc) SD_MMC.end();
+        else { SD.end(); SPI.end(); }
+        gCard = nullptr;
     }
 }
 
