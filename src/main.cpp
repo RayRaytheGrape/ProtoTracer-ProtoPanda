@@ -35,6 +35,7 @@ uint8_t maxAccentBrightness = 100;
 #include "Display/StatusTft.h" // [CUSTOM] status TFT
 #include "Peripherals/LedStrips.h" // side LED strips (Proto Panda)
 #include "Peripherals/BleRemote.h" // generic Bluetooth remote (Proto Panda)
+#include "Peripherals/SdImport.h" // face/animation files from the SD card (Proto Panda)
 #include <Adafruit_NeoPixel.h>
 #if defined(__has_include)
   #if __has_include(<ElegantOTAPro.h>)
@@ -606,7 +607,11 @@ static void DoWifiTeardownAndBleInit()
   Serial.printf("[INFO] ProtoGC locked — intFree=%u largestBlk=%u\n",
                 GetFreeInternalDRAM(), GetLargestFreeInternalBlock());
 
+#ifdef PROTOPANDA
+  animation.InitializeMenuPeripherals(animation.ExpressionCount(), animation.GetBoopSensorThreshold());
+#else
   animation.InitializeMenuPeripherals(17, animation.GetBoopSensorThreshold());
+#endif
   if (BLEDevice::getInitialized()) BleRemote::Begin();  // no-op unless BLE_REMOTE_ENABLED
   protogc::ProtoGC::collectLight("post-ble-init");
   Serial.println("[INFO] BLE initialised");
@@ -713,6 +718,7 @@ void setup()
   // Capture file absence before defaults are written; show registration before
   // HUB75 boot tests, asset checks and the factory indicator delay.
   const bool fsReady = RemoteFileSync::EnsureFsMounted();
+  if (fsReady) SdImport::Run();  // no-op unless BoardPins.h defines SD pins
   const bool hadLocalUserConfig = fsReady && LittleFS.exists(kUserConfigPath);
   Serial.printf("[REGISTER] Boot config=%u\n", unsigned(hadLocalUserConfig));
 

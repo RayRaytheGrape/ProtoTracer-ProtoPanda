@@ -1,14 +1,14 @@
 {
-    "user":"Protogen",
-    "animatiuon_num": 19,
+    "user": "Protogen",
+    "animatiuon_num": 21,
     "x_offset": 86.0,
     "y_offset": -20.0,
-    "screen_effect_register":{
+    "screen_effect_register": {
         "blurH": {
             "type": "HorizontalBlur",
             "value": 20
         },
-        "edgeFeather":{
+        "edgeFeather": {
             "type": "AntiAliasingEffect",
             "value": 0.5
         }
@@ -21,69 +21,181 @@
     ],
     "boop_window_ms": 30000,
     "boop_morphs": [
-        {"times": 1, "name": "Surprised", "period_ms": 2500},
-        {"times": 3, "name": "Angry", "period_ms": 3000},
-        {"times": 10, "name": "XwX", "period_ms": 8000}
+        {
+            "times": 1,
+            "name": "Boop",
+            "period_ms": 2500
+        },
+        {
+            "times": 3,
+            "name": "Angry",
+            "period_ms": 3000
+        },
+        {
+            "times": 10,
+            "name": "XwX",
+            "period_ms": 8000
+        }
     ],
     "auto_link": [
-        {"name": "HideBlush", "frames": 30, "basis": 0.0, "goal": 1.0},
-        {"name": "HideSecondEye", "frames": 30, "basis": 0.0, "goal": 1.0},
-        {"name": "Zzz", "frames": 12, "basis": 0.0, "goal": 1.0},
-        {"name": "MouthEnd", "frames": 10, "basis": 0.0, "goal": 0.8},
-        {"name": "vrc_v_ee", "frames": 2, "basis": 0.0, "goal": 1.0},
-        {"name": "vrc_v_ih", "frames": 2, "basis": 0.0, "goal": 1.0},
-        {"name": "vrc_v_dd", "frames": 2, "basis": 0.0, "goal": 1.0},
-        {"name": "vrc_v_rr", "frames": 2, "basis": 0.0, "goal": 1.0},
-        {"name": "vrc_v_ch", "frames": 2, "basis": 0.0, "goal": 1.0},
-        {"name": "vrc_v_oh", "frames": 2, "basis": 0.0, "goal": 1.0},
-        {"name": "vrc_v_aa", "frames": 2, "basis": 0.0, "goal": 1.0},
-        {"name": "vrc_v_ss", "frames": 2, "basis": 0.0, "goal": 1.0}
+        {
+            "name": "HideBlush",
+            "frames": 30,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "HideSecondEye",
+            "frames": 30,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "Zzz",
+            "frames": 12,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "MouthEnd",
+            "frames": 10,
+            "basis": 0.0,
+            "goal": 0.8
+        },
+        {
+            "name": "vrc_v_ee",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "vrc_v_ih",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "vrc_v_dd",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "vrc_v_rr",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "vrc_v_ch",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "vrc_v_oh",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "vrc_v_aa",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        },
+        {
+            "name": "vrc_v_ss",
+            "frames": 2,
+            "basis": 0.0,
+            "goal": 1.0
+        }
     ],
     "Mat_register": {
-        "gradientSpectrum":{
+        "gradientSpectrum": {
             "colour_num": 3,
             "gradientPeriod": 200.0,
             "isRadial": false,
             "use_user_data": true,
-            "colour":[
-            {"R":25,"G":125,"B":235},
-            {"R":25,"G":125,"B":235},
-            {"R":25,"G":125,"B":235}
+            "colour": [
+                {
+                    "R": 25,
+                    "G": 125,
+                    "B": 235
+                },
+                {
+                    "R": 25,
+                    "G": 125,
+                    "B": 235
+                },
+                {
+                    "R": 25,
+                    "G": 125,
+                    "B": 235
+                }
             ]
         },
         "rainbowMat": {
             "colour_num": 6,
             "gradientPeriod": 200.0,
             "isRadial": false,
-            "colour":[
-            {"R":255,"G":0,"B":0},
-            {"R":255,"G":255,"B":0},
-            {"R":0,"G":255,"B":0},
-            {"R":0,"G":255,"B":255},
-            {"R":0,"G":0,"B":255},
-            {"R":255,"G":0,"B":255}
+            "colour": [
+                {
+                    "R": 255,
+                    "G": 0,
+                    "B": 0
+                },
+                {
+                    "R": 255,
+                    "G": 255,
+                    "B": 0
+                },
+                {
+                    "R": 0,
+                    "G": 255,
+                    "B": 0
+                },
+                {
+                    "R": 0,
+                    "G": 255,
+                    "B": 255
+                },
+                {
+                    "R": 0,
+                    "G": 0,
+                    "B": 255
+                },
+                {
+                    "R": 255,
+                    "G": 0,
+                    "B": 255
+                }
             ]
         },
         "backgroundMat": {
             "colour_num": 1,
             "gradientPeriod": 350.0,
             "isRadial": false,
-            "colour":[
-            {"R":0,"G":0,"B":0}
+            "colour": [
+                {
+                    "R": 0,
+                    "G": 0,
+                    "B": 0
+                }
             ]
         }
     },
     "offsetFaceInd": 50,
     "offsetFaceIndSA": 51,
-    "expressions":{
-        "reset_state":{
+    "expressions": {
+        "reset_state": {
             "backgroundMat": "default",
             "faceMat": "gradientSpectrum",
             "voice_enable": true,
             "blink": true,
             "show_mouth": true,
             "eye_shape": true,
-            "interpolation":{
+            "interpolation": {
                 "dictionary": 3,
                 "method": "Overshoot"
             },
@@ -91,190 +203,186 @@
                 "type": "edgeFeather",
                 "enable": false
             },
-            "anim_parameter":{
+            "anim_parameter": {
                 "HideEye": 0.0,
                 "HideSecondEye": 0.0
             }
         },
-        "Default":{
+        "Normal": {
             "reset": true,
-            "anim_parameter":{
+            "anim_parameter": {
                 "EyeNY": 0.3
             }
         },
-        "DefaultHideMouth":{
-            "reset": true,
-            "show_mouth": false,
-            "anim_parameter":{
-                "EyeNY": 0.35
-            }
-        },
-        "Heart":{
-            "reset": true,
-            "blink": false,
-            "eye_shape": false,
-            "anim_parameter":{
-                "Heart": 1.0
-            }
-        },
-        "NonWord":{
-            "reset": true,
-            "blink": false,
-            "eye_shape": false,
-            "anim_parameter":{
-                "RoundEye": 1.0,
-                "Flat": 1.0
-            }
-        },
-        "UwU":{
-            "reset": true,
-            "blink": false,
-            "eye_shape": false,
-            "anim_parameter":{
-                "UwU": 1.0
-            }
-        },
-        "XwX":{
-            "reset": true,
-            "blink": false,
-            "anim_parameter":{
-                "HideEye": 1.0,
-                "HideSecondEye": 1.0,
-                "XwX": 1.0
-            }
-        },
-        "Happy":{
-            "reset": true,
-            "blink": false,
-            "eye_shape": false,
-            "anim_parameter":{
-                "Happy": 1.0
-            }
-        },
-        "Angry":{
+        "Angry": {
             "reset": true,
             "eye_shape": false,
             "faceMat": "redMat",
-            "anim_parameter":{
+            "anim_parameter": {
                 "Anger": 1.0
             }
         },
-        "Sad":{
+        "Boop": {
             "reset": true,
-            "eye_shape": false,
-            "faceMat": "blueMat",
-            "anim_parameter":{
-                "Sadness": 1.0,
-                "Frown": 1.0
-            }
-        },
-        "Surprised":{
-            "reset": true,
-            "eye_shape": false,
             "blink": false,
-            "anim_parameter":{
-                "Surprised": 1.0,
+            "eye_shape": false,
+            "anim_parameter": {
+                "Happy": 1.0,
                 "HideBlush": 0.0
             }
         },
-        "Doubt":{
+        "Bored": {
             "reset": true,
-            "eye_shape": false,
-            "anim_parameter":{
-                "Doubt": 1.0
+            "anim_parameter": {
+                "Doubt": 0.6,
+                "Flat": 1.0,
+                "EyeNY": 0.45
             }
         },
-        "Zzz":{
+        "Charging": {
             "reset": true,
             "blink": false,
-            "anim_parameter":{
-                "HideEye": 1.0,
-                "HideSecondEye": 1.0,
-                "Zzz": 1.0
+            "eye_shape": false,
+            "anim_parameter": {
+                "Charge": 1.0,
+                "ChargePercent": 1.0
             }
         },
-        "Shy":{
+        "Confused": {
             "reset": true,
             "eye_shape": false,
-            "anim_parameter":{
-                "Shy": 1.0
-            }
-        },
-        "Question":{
-            "reset": true,
-            "eye_shape": false,
-            "anim_parameter":{
+            "anim_parameter": {
                 "Question": 1.0,
                 "ALLHIDE": 1.0,
                 "HideSecondEye": 0.0,
                 "HideBlush": 0.0
             }
         },
-        "SquareEyeHollow":{
+        "Crash": {
             "reset": true,
-            "eye_shape": false,
-            "anim_parameter":{
+            "blink": false,
+            "anim_parameter": {
                 "HideEye": 1.0,
-                "HollowSquareEye": 0.9
+                "HideSecondEye": 1.0,
+                "XwX": 1.0
             }
         },
-        "RoundEyeHollow":{
+        "Dizzy": {
             "reset": true,
             "eye_shape": false,
-            "anim_parameter":{
+            "anim_parameter": {
                 "HideEye": 1.0,
                 "HollowSquareEye": 0.9,
-                "HollowRoundEye": 1.0
+                "HollowRoundEye": 1.0,
+                "Flat": 1.0
             }
         },
-        "Tones":{
+        "InLove": {
+            "reset": true,
+            "blink": false,
+            "eye_shape": false,
+            "anim_parameter": {
+                "Heart": 1.0,
+                "HideBlush": 0.0
+            }
+        },
+        "Loading": {
+            "reset": true,
+            "blink": false,
+            "eye_shape": false,
+            "anim_parameter": {
+                "ExpressionArrow": 1.0,
+                "Flat": 1.0
+            }
+        },
+        "Sad": {
             "reset": true,
             "eye_shape": false,
-            "anim_parameter":{
+            "faceMat": "blueMat",
+            "anim_parameter": {
+                "Sadness": 1.0,
+                "Frown": 1.0
+            }
+        },
+        "Sleeping": {
+            "reset": true,
+            "blink": false,
+            "anim_parameter": {
                 "HideEye": 1.0,
-                "Tones": 1.0
+                "HideSecondEye": 1.0,
+                "Zzz": 1.0
             }
         },
-        "Exclamation":{
+        "UwU": {
+            "reset": true,
+            "blink": false,
+            "eye_shape": false,
+            "anim_parameter": {
+                "UwU": 1.0
+            }
+        },
+        "Surprised": {
             "reset": true,
             "eye_shape": false,
-            "anim_parameter":{
+            "blink": false,
+            "anim_parameter": {
+                "Surprised": 1.0,
+                "HideBlush": 0.0
+            }
+        },
+        "Rainbow": {
+            "reset": true,
+            "anim_parameter": {
+                "EyeNY": 0.3
+            },
+            "faceMat": "rainbowMat"
+        },
+        "Happy": {
+            "reset": true,
+            "blink": false,
+            "eye_shape": false,
+            "anim_parameter": {
+                "Happy": 1.0
+            }
+        },
+        "Shy": {
+            "reset": true,
+            "eye_shape": false,
+            "anim_parameter": {
+                "Shy": 1.0
+            }
+        },
+        "Doubt": {
+            "reset": true,
+            "eye_shape": false,
+            "anim_parameter": {
+                "Doubt": 1.0
+            }
+        },
+        "Exclamation": {
+            "reset": true,
+            "eye_shape": false,
+            "anim_parameter": {
                 "Exclamation": 1.0,
                 "ALLHIDE": 1.0,
                 "HideSecondEye": 0.0,
                 "HideBlush": 0.0
             }
         },
-        "ZzzMoved":{
+        "Tones": {
             "reset": true,
             "eye_shape": false,
-            "blink": false,
-            "anim_parameter":{
-                "Zzz": 0.0,
-                "ZzzMove": 1.0,
-                "ALLHIDE": 1.0,
-                "HideSecondEye": 0.0,
-                "HideBlush": 0.0
+            "anim_parameter": {
+                "HideEye": 1.0,
+                "Tones": 1.0
             }
         },
-        "Arrow":{
+        "SquareEyeHollow": {
             "reset": true,
-            "blink": false,
             "eye_shape": false,
-            "anim_parameter":{
-                "ExpressionArrow": 1.0,
-                "Flat": 1.0
-            }
-        },
-        "SpectrumAnalyzerFace":{
-            "reset": false,
-            "blink": false,
-            "eye_shape": false,
-            "backgroundMat": "SpectrumAnalyzer",
-            "anim_parameter":{
-                "ALLHIDE": 1.0,
-                "HideSecondEye": 0.0,
-                "HideBlush": 0.0
+            "anim_parameter": {
+                "HideEye": 1.0,
+                "HollowSquareEye": 0.9
             }
         }
     }

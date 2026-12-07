@@ -1831,6 +1831,8 @@ public:
     }
 
     uint8_t GetBoopSensorThreshold() const { return boopSensorThreshold; }
+    // Number of selectable expressions in the loaded animation config (was a fixed 17).
+    uint8_t ExpressionCount() const { return expressionOrder.empty() ? 17 : static_cast<uint8_t>(expressionOrder.size()); }
 
 #ifdef PRINTINFO
     Material* GetProfileMaterial(const char* name)
