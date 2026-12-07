@@ -360,6 +360,10 @@ private:
     {
         static bool active = false;
         static int16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        static uint32_t lastMs = 0;
+        const uint32_t now = millis();
+        if (active && now - lastMs > 250) active = false;   // lost the release frame: start fresh
+        lastMs = now;
         const uint8_t state = d[0];
         const int16_t x = static_cast<int16_t>((d[1] | (d[2] << 8)) & 0x0FFF);
         const int16_t y = static_cast<int16_t>((d[3] | (d[4] << 8)) & 0x0FFF);
