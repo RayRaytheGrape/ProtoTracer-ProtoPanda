@@ -1106,6 +1106,7 @@ private:
         {
             sEdgeSinceMs = 0;
             boopCurrentHigh = !boopCurrentHigh;
+            Serial.printf("[BOOP] %s\n", boopCurrentHigh ? "booped" : "released");
             if (boopCurrentHigh)
             {
                 boopPulsePending = true;
@@ -1457,7 +1458,10 @@ public:
         Menu::faceCount = faceCount;
         Menu::threshold = threshold;
 #ifdef BOOP_PIN
-        pinMode(BOOP_PIN, INPUT_PULLDOWN);
+#ifndef BOOP_PIN_MODE
+#define BOOP_PIN_MODE INPUT_PULLDOWN
+#endif
+        pinMode(BOOP_PIN, BOOP_PIN_MODE);
 #ifdef BOOP_POWER_PIN
         pinMode(BOOP_POWER_PIN, OUTPUT);
         digitalWrite(BOOP_POWER_PIN, HIGH);

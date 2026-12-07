@@ -43,7 +43,8 @@
 #define BOOP_PIN        48
 #define BOOP_POWER_PIN  13   // also PIN_ENABLE_REGULATOR on the Proto Panda
 #define BOOP_ACTIVE_LEVEL HIGH  // misc.json gpio_state 1
-#define BOOP_TRIGGER_MS   50    // proto-panda boopTriggerDuration default
+#define BOOP_TRIGGER_MS   500   // your boop.lua: boop_duration default 500 ms
+#define BOOP_PIN_MODE     INPUT // your boop.lua uses INPUT (no pull-down)
 
 // ── WS2812 side LED strips (config_default.hpp) ──
 #define LED_STRIP_PIN_LEFT  41
