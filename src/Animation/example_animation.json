@@ -172,11 +172,6 @@
             "reset": true,
             "eye_shape": false,
             "blink": false,
-            "faceMat": "redMat",
-            "scene_effect": {
-                "type": "blurV",
-                "enable": true
-            },
             "anim_parameter":{
                 "Surprised": 1.0,
                 "HideBlush": 0.0
