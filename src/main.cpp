@@ -679,6 +679,12 @@ void setup()
   // Arduino Wire — older M5GFX snapshots called Wire.begin() inside the
   // GLASS2 constructor, which is the only reason older firmware worked
   // without this.  On an un-begun TwoWire the PAJ7620 is unreachable.
+#ifdef NO_GESTURE_SENSOR
+  if (false)
+  {
+  }
+  else
+#endif
   if (gDisplayType == DisplayType::GLASS2)
   {
     Wire.begin(GESTURE_SHARED_SDA, GESTURE_SHARED_SCL);

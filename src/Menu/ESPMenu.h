@@ -1526,7 +1526,12 @@ public:
         // sharing the I2C bus with a display that was just refreshed.
         {
             bool sensorOk = false;
+#ifdef NO_GESTURE_SENSOR
+            // Board has no PAJ7620; probing it only clashes with the OLED on the shared I2C bus.
+            for (int retry = 3; retry < 3 && !sensorOk; ++retry)
+#else
             for (int retry = 0; retry < 3 && !sensorOk; ++retry)
+#endif
             {
                 if (retry > 0)
                 {
