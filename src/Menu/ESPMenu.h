@@ -1878,7 +1878,14 @@ public:
         // Auxiliary display drawing is independent of HUB75 frame cadence.
         // On M5UnitGLASS / UnitLCD the I2C relay MCU adds 5-16ms per
         // display() call; skipping most frames recovers HUB75 frame rate.
-        if (kDoDisplayUpdate) {
+        if (kDoDisplayUpdate && drawHook && display) {
+            // Proto Panda OLED menu (Display/OledMenu.h) draws the whole screen.
+            sLastDisplayUpdateMs = nowMs;
+            display->startWrite();
+            drawHook(OledCare::OffsetX(), OledCare::OffsetY());
+            display->display();
+            display->endWrite();
+        } else if (kDoDisplayUpdate) {
             if (display) display->startWrite();
             sLastDisplayUpdateMs = nowMs;
             const int dx = OledCare::OffsetX();
@@ -2003,6 +2010,7 @@ public:
 
     static bool UseBoopSensor()
     {
+        if (!boopEnabled) return false;
 #ifdef BOOP_PIN
         return true;
 #endif
@@ -2032,7 +2040,20 @@ public:
         if (faceCount == 0) return;
         const int n = faceCount;
         facialexpression = static_cast<uint8_t>(((static_cast<int>(facialexpression) + delta) % n + n) % n);
+        raw_data = 0;  // a stale phone-app command must not snap the face back
     }
+
+    // Setters for the Proto Panda OLED menu.
+    static inline void (*drawHook)(int dx, int dy) = nullptr;  // replaces the stock OLED screen when set
+    static inline bool boopEnabled = true;
+    static uint8_t GetFaceCount() { return faceCount; }
+    static void SetFace(uint8_t idx)
+    {
+        if (faceCount && idx < faceCount) facialexpression = idx;
+        raw_data = 0;
+    }
+    static void SetVoiceEnabled(bool on) { voiceenable = on ? 1 : 0; raw_data = 0; }
+    static void SetHueShift(float deg) { tempHue = deg; raw_data = 0; }
 
     static void StepBrightness(int delta)
     {
@@ -2042,7 +2063,7 @@ public:
     // Last boop state without polling the sensor (safe to call from any core).
     static bool IsBoopActive()
     {
-        return boopCurrentHigh;
+        return boopEnabled && boopCurrentHigh;
     }
 
     static bool isBooped()

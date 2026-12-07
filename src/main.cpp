@@ -36,6 +36,9 @@ uint8_t maxAccentBrightness = 100;
 #include "Peripherals/LedStrips.h" // side LED strips (Proto Panda)
 #include "Peripherals/BleRemote.h" // generic Bluetooth remote (Proto Panda)
 #include "Peripherals/SdImport.h" // face/animation files from the SD card (Proto Panda)
+#ifdef PROTOPANDA
+#include "Display/OledMenu.h" // Proto Panda style OLED menu driven by the remote
+#endif
 #include <Adafruit_NeoPixel.h>
 #if defined(__has_include)
   #if __has_include(<ElegantOTAPro.h>)
@@ -613,6 +616,9 @@ static void DoWifiTeardownAndBleInit()
   animation.InitializeMenuPeripherals(17, animation.GetBoopSensorThreshold());
 #endif
   if (BLEDevice::getInitialized()) BleRemote::Begin();  // no-op unless BLE_REMOTE_ENABLED
+#ifdef PROTOPANDA
+  OledMenu::Begin(display, [](uint8_t i) { return animation.ExpressionNameForDisplay(i); });  // also loads saved settings
+#endif
   protogc::ProtoGC::collectLight("post-ble-init");
   Serial.println("[INFO] BLE initialised");
   // Restart the HUB75 panel driver now that BLE is up (kept from debugging; see notes).
@@ -1438,7 +1444,10 @@ void loop()
     LedStrips::SetBooped(Menu::IsBoopActive());
     LedStrips::SetAudioLevel(MicrophoneFourierIT::IsInitialized() ? MicrophoneFourierIT::GetCurrentMagnitude() * 0.5f : 0.0f);
     LedStrips::Update(millis());
-    BleRemote::Update([](int d) { Menu::StepFace(d); }, [](int d) { Menu::StepBrightness(d); });
+#ifdef PROTOPANDA
+    BleRemote::Update([](BleRemote::Action a) { OledMenu::OnButton(a); });
+    OledMenu::Tick();
+#endif
   }
 
 #if RAM_LOG

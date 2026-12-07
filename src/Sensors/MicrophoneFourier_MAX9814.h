@@ -83,6 +83,9 @@ private:
     static float* publishedOutputDataFilt;
     static float* noiseMagnitude;
     static float pendingThreshold;
+    static float gain;                     // mic calibration: loudness multiplier (1 = stock)
+    static float gate;                     // mic calibration: noise gate on the squared level (0.2 = stock)
+    static volatile float rawLevel;        // level before gain/gate, for the calibration screen
     static float publishedThreshold;
     static FFTFilter* fftFilters;          // CPU-only filter history in PSRAM
 
@@ -198,8 +201,10 @@ private:
         }
 
         averageMagnitude *= 10.0f;
-        threshold = powf(averageMagnitude, 2.0f);
-        threshold = threshold > 0.2f ? (threshold * 5.0f > 1.0f ? 1.0f : threshold * 5.0f) : 0.0f;
+        const float level = powf(averageMagnitude, 2.0f);
+        rawLevel = level;
+        threshold = level * gain * gain;
+        threshold = threshold > gate ? (threshold * 5.0f > 1.0f ? 1.0f : threshold * 5.0f) : 0.0f;
         
         PublishOutputFrame();
         processedFrameCount = processedFrameCount + 1;
@@ -368,6 +373,11 @@ public:
         return publishedOutputDataFilt;
     }
 
+    static void SetCalibration(float g, float gt){ gain = g; gate = gt; }
+    static float GetGain(){ return gain; }
+    static float GetGate(){ return gate; }
+    static float GetRawLevel(){ return rawLevel; }
+
     static float GetCurrentMagnitude(){
         //Serial.print(threshold);
         return publishedThreshold;
@@ -444,6 +454,9 @@ float* MicrophoneFourierIT::publishedOutputDataFilt = nullptr;
 float* MicrophoneFourierIT::noiseMagnitude = nullptr;
 float MicrophoneFourierIT::pendingThreshold = 0.0f;
 float MicrophoneFourierIT::publishedThreshold = 0.0f;
+float MicrophoneFourierIT::gain = 1.0f;
+float MicrophoneFourierIT::gate = 0.2f;
+volatile float MicrophoneFourierIT::rawLevel = 0.0f;
 FFTFilter* MicrophoneFourierIT::fftFilters = nullptr;
 
 //arm_cfft_radix4_instance_f32 MicrophoneFourierIT::RadixFFT;

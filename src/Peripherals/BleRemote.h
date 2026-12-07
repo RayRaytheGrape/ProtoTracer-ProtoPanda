@@ -6,10 +6,11 @@
 // to "any button = next expression". Every report is printed on the serial console
 // as "[REMOTE] ..." so a specific controller's buttons can be mapped later.
 //
-// Default mapping
-//   keyboard arrows right/left, media next/prev track, volume up/down -> next / previous expression
-//   keyboard up/down                                                  -> brightness up / down
-//   Enter, play/pause                                                 -> next LED strip mode
+// Every controller is reduced to six buttons (Up, Down, Left, Right, Ok, Back), like
+// proto-panda's keybinds; the OLED menu decides what each one does on each screen.
+//   BLE-M3: swipes = directions, centre tap = Ok, photo button = Back
+//   keyboard arrows, Enter = Ok, Esc/Backspace = Back
+//   media next/prev track and volume up/down = Right/Left, play/pause = Ok
 #pragma once
 
 #include <Arduino.h>
@@ -39,7 +40,7 @@
 class BleRemote
 {
 public:
-    enum Action : uint8_t { None = 0, NextFace, PrevFace, BrightUp, BrightDown, NextLedMode };
+    enum Action : uint8_t { None = 0, Up, Down, Left, Right, Ok, Back };
 
     // Call once after BLEDevice::init() (the menu's BLE server setup).
     static void Begin()
@@ -56,24 +57,18 @@ public:
 #endif
     }
 
-    // Call from loop(): applies queued button presses on the main core.
-    // stepFace(delta) and stepBrightness(delta) are supplied by the caller (Menu helpers).
-    template <typename StepFaceFn, typename StepBrightFn>
-    static void Update(StepFaceFn stepFace, StepBrightFn stepBrightness)
+    // Call from loop(): hands queued button presses to the caller on the main core.
+    template <typename HandlerFn>
+    static void Update(HandlerFn handler)
     {
         Action a;
-        while ((a = Pop()) != None)
-        {
-            switch (a)
-            {
-            case NextFace: stepFace(1); break;
-            case PrevFace: stepFace(-1); break;
-            case BrightUp: stepBrightness(25); break;
-            case BrightDown: stepBrightness(-25); break;
-            case NextLedMode: LedStrips::NextMode(); break;
-            default: break;
-            }
-        }
+        while ((a = Pop()) != None) handler(a);
+    }
+
+    static const char *ActionName(Action a)
+    {
+        static const char *const names[] = {"none", "up", "down", "left", "right", "ok", "back"};
+        return a <= Back ? names[a] : "?";
     }
 
     static bool Connected() { return connected_; }
@@ -370,12 +365,13 @@ private:
         if (state == 0x04)
         {
             active = false;
-            Push(NextLedMode);   // tap
+            Push(Ok);            // centre tap
             return;
         }
         if (state == 0x06)
         {
-            active = false;      // button press frame, not a swipe
+            active = false;      // photo button (it also sends consumer usage 0x0002; Push() drops the repeat)
+            Push(Back);
             return;
         }
         if (state != 0)
@@ -389,8 +385,8 @@ private:
         const int dx = x1 - x0, dy = y1 - y0;
         if (abs(dx) < 150 && abs(dy) < 150) return;   // too short to be a swipe
         // Directions match proto-panda's BLE-M3 driver (the remote is held sideways).
-        if (abs(dx) > abs(dy)) Push(dx > 0 ? PrevFace : NextFace);   // X up = "left", X down = "right"
-        else Push(dy > 0 ? BrightUp : BrightDown);                    // Y up = "up", Y down = "down"
+        if (abs(dx) > abs(dy)) Push(dx > 0 ? Left : Right);   // X up = "left", X down = "right"
+        else Push(dy > 0 ? Up : Down);                         // Y up = "up", Y down = "down"
     }
 
     static Action Classify(const uint8_t *d, size_t len)
@@ -401,11 +397,12 @@ private:
             const uint16_t u = d[0] | (d[1] << 8);
             switch (u)
             {
-            case 0x00E9: case 0x00B5: return NextFace;   // volume up, next track
-            case 0x00EA: case 0x00B6: return PrevFace;   // volume down, previous track
-            case 0x00CD: case 0x00B0: return NextLedMode; // play/pause
-            case 0x0001: return NextLedMode;              // BLE-M3 button A
-            case 0x0002: return NextFace;                 // BLE-M3 button B
+            case 0x00E9: case 0x00B5: return Right;   // volume up, next track
+            case 0x00EA: case 0x00B6: return Left;    // volume down, previous track
+            case 0x00CD: case 0x00B0: return Ok;      // play/pause
+            case 0x0001: return Ok;                   // BLE-M3 usage 1
+            case 0x0002: return Back;                 // BLE-M3 photo button
+            case 0x0000: return None;                 // release
             default: break;
             }
         }
@@ -416,20 +413,30 @@ private:
             {
                 switch (d[i])
                 {
-                case 0x4F: return NextFace;     // right arrow
-                case 0x50: return PrevFace;     // left arrow
-                case 0x52: return BrightUp;     // up arrow
-                case 0x51: return BrightDown;   // down arrow
-                case 0x28: return NextLedMode;  // enter
+                case 0x4F: return Right;   // right arrow
+                case 0x50: return Left;    // left arrow
+                case 0x52: return Up;      // up arrow
+                case 0x51: return Down;    // down arrow
+                case 0x28: case 0x58: return Ok;     // enter, keypad enter
+                case 0x29: case 0x2A: return Back;   // escape, backspace
                 default: break;
                 }
             }
         }
-        return NextFace;  // unknown controller: any button cycles expressions
+        return Right;  // unknown controller: any button steps forward
     }
 
     static void Push(Action a)
     {
+        if (a == None) return;
+        // One physical BLE-M3 press can arrive as two reports (pointer + consumer): drop the twin.
+        static Action lastA = None;
+        static uint32_t lastMs = 0;
+        const uint32_t now = millis();
+        if ((a == Ok || a == Back) && a == lastA && now - lastMs < 300) return;
+        lastA = a;
+        lastMs = now;
+        Serial.printf("[REMOTE] button %s\n", ActionName(a));
         const uint8_t h = head_.load();
         const uint8_t n = (h + 1) % kQueue;
         if (n == tail_.load()) return;  // full, drop
