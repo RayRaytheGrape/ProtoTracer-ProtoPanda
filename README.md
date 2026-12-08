@@ -1,3 +1,7 @@
+> **Proto Panda build:** this repository runs ProtoTracer on a [Proto Panda](https://github.com/mockthebear/proto-panda) ESP32-S3 board (two 64x32 HUB75 panels, SSD1306 OLED, BLE-M3 remote, IR boop sensor, side LED strips, micro SD). The Proto Panda changes live on the `protopanda` branch and are described in [PROTOPANDA.md](PROTOPANDA.md).
+>
+> Credits: [ProtoTracer](https://github.com/coelacant1/ProtoTracer) by coelacant1, the ESP32-S3 port by [BaiTian6641](https://github.com/BaiTian6641/ProtoTracer-ESP32S3-Port) and its fork by [Firaskh123](https://github.com/Firaskh123/ProtoTracer-ESP32S3-Port) that this is built on. Menu layout, boop timing, remote mapping and the expression set follow [Proto Panda](https://github.com/mockthebear/proto-panda) by mockthebear. The AGPL-3.0 license below is unchanged.
+
 > **Custom fork:** this is a personal fork of [BaiTian6641/ProtoTracer-ESP32S3-Port](https://github.com/BaiTian6641/ProtoTracer-ESP32S3-Port) set up for an ESP32-S3 N16R8 with two 64x32 HUB75 panels. Changes that are not upstream are listed in [CUSTOM_CHANGES.md](CUSTOM_CHANGES.md).
 
 # **ProtoTracer-ESP32: The ESP32S3 port of 3D Rendering and Animation Engine**
