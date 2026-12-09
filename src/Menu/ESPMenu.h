@@ -2055,9 +2055,12 @@ public:
     static void SetVoiceEnabled(bool on) { voiceenable = on ? 1 : 0; raw_data = 0; }
     static void SetHueShift(float deg) { tempHue = deg; raw_data = 0; }
 
+#ifndef MIN_PANEL_BRIGHTNESS
+#define MIN_PANEL_BRIGHTNESS 2   // was 10; below ~2 the HUB75 driver drops the dimmest colours
+#endif
     static void StepBrightness(int delta)
     {
-        bright = static_cast<uint8_t>(constrain(static_cast<int>(bright) + delta, 10, 255));
+        bright = static_cast<uint8_t>(constrain(static_cast<int>(bright) + delta, MIN_PANEL_BRIGHTNESS, 255));
     }
 
     // Last boop state without polling the sensor (safe to call from any core).

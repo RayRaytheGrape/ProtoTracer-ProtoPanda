@@ -25,14 +25,15 @@
 #include "../Peripherals/BleRemote.h"
 #include "../Peripherals/LedStrips.h"
 #include "../Controls/OledCare.h"
+#include "../Games/Games.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step3b"
+#define OLED_MENU_VERSION "pp-step5a"
 #endif
 
 namespace OledMenu
 {
-    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games };
+    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games, Playing };
     using NameFn = const char *(*)(uint8_t);
 
     inline M5GFX *gfx = nullptr;
@@ -90,6 +91,20 @@ namespace OledMenu
     }
     inline uint8_t FaceCount() { return Menu::GetFaceCount() ? Menu::GetFaceCount() : 1; }
     inline int Pct(uint8_t v) { return (int(v) * 100 + 127) / 255; }
+    // Brightness steps get finer near the bottom so the dim end is usable (down to 2/255).
+    inline int BrightStep(int dir, int coarse)
+    {
+        const int b = Menu::GetBrightness();
+        if (dir < 0) return b > 40 ? -coarse : (b > 12 ? -6 : -2);
+        return b >= 40 ? coarse : (b >= 12 ? 6 : 2);
+    }
+    // Percent with one decimal below 10% so the low end shows a change on every step.
+    inline void BrightText(char *buf, size_t cap, uint8_t v)
+    {
+        const float p = v * 100.0f / 255.0f;
+        if (p < 10.0f) snprintf(buf, cap, "%.1f%%", p);
+        else snprintf(buf, cap, "%d%%", Pct(v));
+    }
 
     inline const char *LedModeName(LedStrips::Mode m)
     {
@@ -141,7 +156,7 @@ namespace OledMenu
     {
         Preferences p;
         if (!p.begin("ppmenu", true)) { Serial.println("[MENU] no saved settings yet"); return; }
-        if (p.isKey("bright")) Menu::SetBrightness(std::max<uint8_t>(10, p.getUChar("bright", Menu::GetBrightness())));
+        if (p.isKey("bright")) Menu::SetBrightness(std::max<uint8_t>(MIN_PANEL_BRIGHTNESS, p.getUChar("bright", Menu::GetBrightness())));
         if (p.isKey("face")) Menu::SetFace(p.getUChar("face", 0));
         if (p.isKey("ledb")) LedStrips::SetBrightness(p.getUChar("ledb", LedStrips::GetBrightness()));
         if (p.isKey("ledm")) LedStrips::SetMode(static_cast<LedStrips::Mode>(p.getUChar("ledm", 1)));
@@ -188,7 +203,7 @@ namespace OledMenu
         value[0] = 0;
         switch (i)
         {
-        case SBright: strcpy(label, "Brightness"); snprintf(value, 10, "%d%%", Pct(Menu::GetBrightness())); break;
+        case SBright: strcpy(label, "Brightness"); BrightText(value, 10, Menu::GetBrightness()); break;
         case SLedBright: strcpy(label, "LED bright"); snprintf(value, 10, "%d%%", Pct(LedStrips::GetBrightness())); break;
         case SLedMode: strcpy(label, "LED mode"); strcpy(value, LedModeName(LedStrips::GetMode())); break;
         case SLedColor: strcpy(label, "LED color"); snprintf(value, 10, "%u", unsigned(LedStrips::GetHue())); break;
@@ -272,7 +287,7 @@ namespace OledMenu
     {
         switch (item)
         {
-        case SBright: if (dir) { Menu::StepBrightness(dir * 13); MarkDirty(); } break;
+        case SBright: if (dir) { Menu::StepBrightness(BrightStep(dir, 13)); MarkDirty(); } break;
         case SLedBright:
             if (dir) { LedStrips::SetBrightness(uint8_t(constrain(int(LedStrips::GetBrightness()) + dir * 13, 0, 255))); MarkDirty(); }
             break;
@@ -316,6 +331,17 @@ namespace OledMenu
         sel = (sel + dir + count) % count;
     }
 
+    constexpr int kGameCount = 3;
+    inline int gameSel = 0;
+    inline void GameRow(int i, char *label, char *value)
+    {
+        const Games::Id g = static_cast<Games::Id>(i + 1);
+        strcpy(label, Games::Name(g));
+        const uint32_t b = Games::Best(g);
+        if (b) snprintf(value, 12, "best %lu", static_cast<unsigned long>(b));
+        else value[0] = 0;
+    }
+
     inline void OnButton(BleRemote::Action a)
     {
         using A = BleRemote::Action;
@@ -334,8 +360,8 @@ namespace OledMenu
             {
             case A::Left: Menu::StepFace(-1); MarkDirty(); break;
             case A::Right: Menu::StepFace(1); MarkDirty(); break;
-            case A::Up: Menu::StepBrightness(25); MarkDirty(); break;
-            case A::Down: Menu::StepBrightness(-25); MarkDirty(); break;
+            case A::Up: Menu::StepBrightness(BrightStep(1, 25)); MarkDirty(); break;
+            case A::Down: Menu::StepBrightness(BrightStep(-1, 25)); MarkDirty(); break;
             case A::Ok: Go(Screen::Main); break;
             case A::Back:
             {
@@ -417,7 +443,18 @@ namespace OledMenu
             break;
 
         case Screen::Games:
-            if (a == A::Back || a == A::Left || a == A::Ok) Go(Screen::Main, MGames);
+            if (a == A::Up) ListNav(kGameCount, -1);
+            else if (a == A::Down) ListNav(kGameCount, 1);
+            else if (a == A::Back || a == A::Left) Go(Screen::Main, MGames);
+            else if (a == A::Ok || a == A::Right)
+            {
+                if (Games::Start(static_cast<Games::Id>(sel + 1))) { gameSel = sel; Go(Screen::Playing); }
+                else Toast("Not enough memory");
+            }
+            break;
+
+        case Screen::Playing:
+            if (!Games::OnButton(a)) Go(Screen::Games, gameSel);
             break;
         }
     }
@@ -480,7 +517,7 @@ namespace OledMenu
             case 0: snprintf(buf, sizeof(buf), "FPS %.1f", fps); break;
             case 1: snprintf(buf, sizeof(buf), "RAM %uK", unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024)); break;
             case 2: snprintf(buf, sizeof(buf), "LED %s", LedModeName(LedStrips::GetMode())); break;
-            default: snprintf(buf, sizeof(buf), "Bri %d%%", Pct(Menu::GetBrightness())); break;
+            default: { char p[10]; BrightText(p, sizeof(p), Menu::GetBrightness()); snprintf(buf, sizeof(buf), "Bri %s", p); break; }
             }
             Text(16, 51, buf);
             TextRight(125, 51, "OK=menu");
@@ -516,7 +553,7 @@ namespace OledMenu
     inline void MainRow(int i, char *label, char *value)
     {
         strcpy(label, MainLabel(i));
-        strcpy(value, i == MGames ? "soon" : ">");
+        strcpy(value, ">");
     }
 
     inline void DrawFaces()
@@ -599,13 +636,23 @@ namespace OledMenu
         }
     }
 
-    inline void DrawGames()
+    inline void DrawPlaying(uint32_t now)
     {
-        DrawTitle("Games");
-        Text(0, 16, "Snake, Tetris and");
-        Text(0, 26, "Breakout are coming");
-        Text(0, 36, "in a later update.");
-        Text(0, 54, "< back");
+        char buf[24];
+        const Games::Id g = Games::Current();
+        DrawTitle(Games::Name(g));
+        // small live view of the panels on the right
+        Rect(62, 12, 66, 34);
+        if (gHudBuffer) gfx->pushImage(63 + ox, 13 + oy, 64, 32, gHudBuffer);
+        snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(Games::Score()));
+        Text(0, 14, "Score");
+        Text(0, 24, buf);
+        snprintf(buf, sizeof(buf), "Best %lu", static_cast<unsigned long>(Games::Best(g)));
+        Text(0, 36, buf);
+        if (Games::IsOver()) Text(0, 54, (now / 500) % 2 ? "GAME OVER  OK=again" : "           OK=again");
+        else if (g == Games::Id::Snake) Text(0, 54, "swipe=steer  <quit");
+        else if (g == Games::Id::Breakout) Text(0, 54, "</>=move OK=go <quit");
+        else Text(0, 54, "^/OK=turn v=drop");
     }
 
     // Menu::Update() calls this through Menu::drawHook (inside startWrite/display/endWrite).
@@ -622,7 +669,7 @@ namespace OledMenu
         gfx->fillScreen(TFT_BLACK);
 
         // Leave menus after 30 s without input (not the calibration screen while it is running).
-        if (screen != Screen::Home && screen != Screen::MicCal && now - lastInputMs > 30000) Go(Screen::Home);
+        if (screen != Screen::Home && screen != Screen::MicCal && screen != Screen::Playing && now - lastInputMs > 30000) Go(Screen::Home);
 
         switch (screen)
         {
@@ -632,7 +679,11 @@ namespace OledMenu
         case Screen::Settings: DrawList("Settings", SCount, SettingRow); break;
         case Screen::MicCal: DrawMicCal(now); break;
         case Screen::Info: DrawInfo(); break;
-        case Screen::Games: DrawGames(); break;
+        case Screen::Games: DrawList("Games", kGameCount, GameRow); break;
+        case Screen::Playing:
+            if (!Games::Active()) Go(Screen::Games, gameSel);
+            else DrawPlaying(now);
+            break;
         }
     }
 

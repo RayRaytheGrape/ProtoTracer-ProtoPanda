@@ -38,6 +38,9 @@ uint8_t maxAccentBrightness = 100;
 #include "Peripherals/SdImport.h" // face/animation files from the SD card (Proto Panda)
 #ifdef PROTOPANDA
 #include "Display/OledMenu.h" // Proto Panda style OLED menu driven by the remote
+#define PANEL_GAME_ACTIVE() Games::Active()
+#else
+#define PANEL_GAME_ACTIVE() false
 #endif
 #include <Adafruit_NeoPixel.h>
 #if defined(__has_include)
@@ -1618,7 +1621,7 @@ void loop()
   // the animation task and written by MenuUpdate; on ESP32-S3 aligned
   // word accesses are hardware-atomic, so stale-read is the worst case.
 
-  if (MediaService::Active()) {
+  if (MediaService::Active() || PANEL_GAME_ACTIVE()) {
     animation.MenuUpdate();
   } else {
 #if ANIM_RENDER_PIPELINE
@@ -1690,7 +1693,11 @@ void loop()
           }
       }
     }
-  } else controller.Render(animation.GetScene());
+  }
+#ifdef PROTOPANDA
+  else if (Games::Active()) Games::Frame(controller.GetCameras()[0]->GetPixelGroup()->GetColors());  // mini game owns the panels
+#endif
+  else controller.Render(animation.GetScene());
 #ifdef PRINTINFO
   if (profileFace && gProfileMaterial) profileFace->SetMaterial(originalMaterial);
 #endif
