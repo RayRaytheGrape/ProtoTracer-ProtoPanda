@@ -27,7 +27,9 @@ struct View
 using Resolver = bool (*)(const char*, View&);
 using Stats = void (*)(char*, size_t);
 using MaterialProfile = bool (*)(const char*);
-inline char input[96] = {};
+inline char input[160] = {};
+// Lines starting with '{' go here instead (Pi companion JSON commands, see Peripherals/PiLink.h).
+inline void (*lineHook)(const char*) = nullptr;
 inline size_t inputLength = 0;
 inline bool overflow = false;
 inline char output[224] = {};
@@ -134,6 +136,7 @@ inline void Poll(Resolver resolve, Stats stats, uint32_t frame, MaterialProfile 
         if (ch == '\n') {
             input[inputLength] = 0;
             if (overflow) snprintf(output, sizeof(output), "@DBG ERROR line too long\n");
+            else if (input[0] == '{' && lineHook) lineHook(input);
             else Command(input, resolve, stats, frame, profile);
             inputLength = 0;
             overflow = false;

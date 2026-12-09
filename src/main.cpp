@@ -38,6 +38,7 @@ uint8_t maxAccentBrightness = 100;
 #include "Peripherals/SdImport.h" // face/animation files from the SD card (Proto Panda)
 #ifdef PROTOPANDA
 #include "Display/OledMenu.h" // Proto Panda style OLED menu driven by the remote
+#include "Peripherals/PiLink.h" // JSON commands from the Pi companion over the serial port
 #define PANEL_GAME_ACTIVE() Games::Active()
 #else
 #define PANEL_GAME_ACTIVE() false
@@ -621,6 +622,7 @@ static void DoWifiTeardownAndBleInit()
   if (BLEDevice::getInitialized()) BleRemote::Begin();  // no-op unless BLE_REMOTE_ENABLED
 #ifdef PROTOPANDA
   OledMenu::Begin(display, [](uint8_t i) { return animation.ExpressionNameForDisplay(i); });  // also loads saved settings
+  PiLink::Begin();
 #endif
   protogc::ProtoGC::collectLight("post-ble-init");
   Serial.println("[INFO] BLE initialised");
@@ -1450,6 +1452,7 @@ void loop()
 #ifdef PROTOPANDA
     BleRemote::Update([](BleRemote::Action a) { OledMenu::OnButton(a); });
     OledMenu::Tick();
+    PiLink::Tick();
 #endif
   }
 
