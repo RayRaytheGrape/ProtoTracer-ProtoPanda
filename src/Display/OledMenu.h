@@ -2,7 +2,8 @@
 //
 // Screens (all driven by the six remote buttons from BleRemote):
 //   Home      face preview, expression name, brightness, remote/mic status, rotating info
-//             Left/Right = previous/next face, Up/Down = brightness, Ok = faces grid, Back = menu
+//             Left/Right = previous/next face, Up/Down = brightness, Ok = favourites, Back = menu
+//   Quick     four favourite faces on Up/Down/Left/Right, Ok = full faces grid
 //   Menu      Faces / Settings / Calibrate mic / Games / System info
 //   Faces     grid of expression names (2 columns x 4 rows, paged like proto-panda's GRID view)
 //   Settings  brightness, LED strips, face colour, mic, boop, swap left/right, defaults
@@ -28,12 +29,12 @@
 #include "../Games/Games.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step5c"
+#define OLED_MENU_VERSION "pp-step5d"
 #endif
 
 namespace OledMenu
 {
-    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games, Playing };
+    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games, Playing, Quick };
     using NameFn = const char *(*)(uint8_t);
 
     inline M5GFX *gfx = nullptr;
@@ -68,6 +69,20 @@ namespace OledMenu
     inline uint8_t faceBefore = 0;
     inline bool facesFromHome = false;
     inline bool ledLink = true;
+
+    // Favourites: 0 = up, 1 = right, 2 = down, 3 = left. 255 = not chosen yet (filled from names at boot).
+    inline uint8_t fav[4] = {255, 255, 255, 255};
+
+    // Fan PWM (FAN_PIN in BoardPins.h). 0..10 = off..100%.
+    inline uint8_t fanLevel = 6;
+    inline bool fanReady = false;
+    inline void ApplyFan()
+    {
+#if defined(FAN_PIN) && FAN_PIN >= 0
+        if (!fanReady) { fanReady = ledcAttach(FAN_PIN, 25000, 8); }  // 25 kHz: above hearing, no whine
+        if (fanReady) ledcWrite(FAN_PIN, fanLevel >= 10 ? 255 : fanLevel * 255 / 10);
+#endif
+    }
 
     // ── Drawing helpers ──
     inline void Text(int x, int y, const char *s, bool inverted = false)
@@ -137,6 +152,26 @@ namespace OledMenu
         dirtyAtMs = millis();
     }
 
+    inline int FindFace(const char *name)
+    {
+        for (int i = 0; i < Menu::GetFaceCount(); ++i)
+        {
+            const char *n = faceName ? faceName(uint8_t(i)) : nullptr;
+            if (n && strcasecmp(n, name) == 0) return i;
+        }
+        return -1;
+    }
+    inline void DefaultFavourites()
+    {
+        static const char *const names[4] = {"Happy", "Angry", "Sad", "UwU"};
+        for (int k = 0; k < 4; ++k)
+        {
+            if (fav[k] != 255 && fav[k] < Menu::GetFaceCount()) continue;
+            const int i = FindFace(names[k]);
+            fav[k] = uint8_t(i >= 0 ? i : std::min(k + 1, Menu::GetFaceCount() - 1));
+        }
+    }
+
     inline void Save()
     {
         Preferences p;
@@ -149,6 +184,8 @@ namespace OledMenu
         p.putUChar("ledm2", static_cast<uint8_t>(LedStrips::GetMode(1)));
         p.putUShort("ledh2", LedStrips::GetHue(1));
         p.putBool("ledlink", ledLink);
+        p.putBytes("fav", fav, sizeof(fav));
+        p.putUChar("fan", fanLevel);
         p.putFloat("hue", Menu::GetHueShift());
         p.putBool("mic", Menu::GetvoiceDetectionEnable());
         p.putFloat("gain", MicrophoneFourierIT::GetGain());
@@ -171,6 +208,8 @@ namespace OledMenu
         if (p.isKey("ledm")) LedStrips::SetMode(static_cast<LedStrips::Mode>(p.getUChar("ledm", 1)));
         if (p.isKey("ledh")) LedStrips::SetHue(p.getUShort("ledh", LedStrips::GetHue()));
         ledLink = p.getBool("ledlink", true);
+        if (p.isKey("fav")) p.getBytes("fav", fav, sizeof(fav));
+        fanLevel = std::min<uint8_t>(10, p.getUChar("fan", fanLevel));
         if (!ledLink && p.isKey("ledm2")) LedStrips::SetMode(1, static_cast<LedStrips::Mode>(p.getUChar("ledm2", 1)));
         if (!ledLink && p.isKey("ledh2")) LedStrips::SetHue(1, p.getUShort("ledh2", LedStrips::GetHue(1)));
         if (p.isKey("hue")) Menu::SetHueShift(p.getFloat("hue", 0.0f));
@@ -194,6 +233,10 @@ namespace OledMenu
         LedStrips::SetMode(LedStrips::Mode::Pride);
         LedStrips::SetHue(200);
         ledLink = true;
+        fanLevel = 6;
+        ApplyFan();
+        for (auto &f : fav) f = 255;
+        DefaultFavourites();
         Menu::SetHueShift(0.0f);
         Menu::SetVoiceEnabled(MIC_DEFAULT_ENABLED);
         MicrophoneFourierIT::SetCalibration(1.0f, 0.2f, false);
@@ -210,7 +253,7 @@ namespace OledMenu
         return i >= 0 && i < MCount ? labels[i] : "";
     }
 
-    enum SetItem : uint8_t { SBright, SLedBright, SLedLink, SLedModeL, SLedColorL, SLedModeR, SLedColorR, SFaceColor, SMic, SMicCal, SMicGain, SBoop, SSwap, SDefaults, SCount };
+    enum SetItem : uint8_t { SBright, SLedBright, SLedLink, SLedModeL, SLedColorL, SLedModeR, SLedColorR, SFaceColor, SFavUp, SFavRight, SFavDown, SFavLeft, SMic, SMicCal, SMicGain, SBoop, SFan, SSwap, SDefaults, SCount };
     inline void HueText(char *buf, size_t cap, uint16_t h)
     {
         static const char *const names[] = {"Red", "Orange", "Yellow", "Lime", "Green", "Green2", "Mint", "Teal", "Cyan",
@@ -233,6 +276,17 @@ namespace OledMenu
         case SFaceColor: strcpy(label, "Face color");
             if (Menu::GetHueShift() < 1.0f) strcpy(value, "Stock");
             else snprintf(value, 10, "+%d", int(Menu::GetHueShift()));
+            break;
+        case SFavUp: case SFavRight: case SFavDown: case SFavLeft:
+        {
+            static const char *const labels[4] = {"Fav up", "Fav right", "Fav down", "Fav left"};
+            strcpy(label, labels[i - SFavUp]);
+            Fit(value, 11, FaceName(fav[i - SFavUp]), 10);
+            break;
+        }
+        case SFan: strcpy(label, "Fan");
+            if (fanLevel == 0) strcpy(value, "Off");
+            else snprintf(value, 10, "%d%%", fanLevel * 10);
             break;
         case SMic: strcpy(label, "Mic mouth"); strcpy(value, Menu::GetvoiceDetectionEnable() ? "ON" : "OFF"); break;
         case SMicCal: strcpy(label, "Calibrate mic"); strcpy(value, ">"); break;
@@ -408,6 +462,18 @@ namespace OledMenu
                 MarkDirty();
             }
             break;
+        case SFavUp: case SFavRight: case SFavDown: case SFavLeft:
+            if (dir || ok)
+            {
+                const int n = FaceCount();
+                uint8_t &f = fav[item - SFavUp];
+                f = uint8_t((f + (dir ? dir : 1) + n) % n);
+                MarkDirty();
+            }
+            break;
+        case SFan:
+            if (dir) { fanLevel = uint8_t(constrain(int(fanLevel) + dir, 0, 10)); ApplyFan(); MarkDirty(); }
+            break;
         case SMic: if (dir || ok) { Menu::SetVoiceEnabled(!Menu::GetvoiceDetectionEnable()); MarkDirty(); } break;
         case SMicCal: if (ok || dir > 0) StartMicCal(); break;
         case SMicGain:
@@ -461,7 +527,7 @@ namespace OledMenu
             case A::Right: Menu::StepFace(1); MarkDirty(); break;
             case A::Up: Menu::StepBrightness(BrightStep(1, 25)); MarkDirty(); break;
             case A::Down: Menu::StepBrightness(BrightStep(-1, 25)); MarkDirty(); break;
-            case A::Ok: OpenFaces(true); break;
+            case A::Ok: Go(Screen::Quick); break;
             case A::Back: Go(Screen::Main); break;
             default: break;
             }
@@ -552,6 +618,24 @@ namespace OledMenu
             else if (a == A::Back || a == A::Left || a == A::Ok) Go(Screen::Main, MInfo);
             break;
 
+        case Screen::Quick:
+        {
+            int k = -1;
+            if (a == A::Up) k = 0;
+            else if (a == A::Right) k = 1;
+            else if (a == A::Down) k = 2;
+            else if (a == A::Left) k = 3;
+            if (k >= 0)
+            {
+                Menu::SetFace(fav[k]);
+                MarkDirty();
+                Go(Screen::Home);
+            }
+            else if (a == A::Ok) OpenFaces(true);
+            else if (a == A::Back) Go(Screen::Home);
+            break;
+        }
+
         case Screen::Games:
             if (a == A::Up) ListNav(kGameCount, -1);
             else if (a == A::Down) ListNav(kGameCount, 1);
@@ -630,7 +714,7 @@ namespace OledMenu
             default: { char p[10]; BrightText(p, sizeof(p), Menu::GetBrightness()); snprintf(buf, sizeof(buf), "Bri %s", p); break; }
             }
             Text(16, 51, buf);
-            TextRight(125, 51, "OK=face");
+            TextRight(125, 51, "OK=favs");
         }
     }
 
@@ -747,6 +831,31 @@ namespace OledMenu
         }
     }
 
+    inline void DrawQuick()
+    {
+        char buf[12];
+        auto label = [&](int k, int cx, int y, size_t maxChars) {
+            Fit(buf, sizeof(buf), FaceName(fav[k]), maxChars);
+            const bool cur = fav[k] == Menu::GetFaceState();
+            const int w = int(strlen(buf)) * 6;
+            int x = cx - w / 2;
+            x = constrain(x, 0, 128 - w);
+            if (cur) Fill(x - 2, y - 1, w + 4, 10);
+            Text(x, y, buf, cur);
+        };
+        label(0, 64, 0, 10);    // up
+        label(2, 64, 46, 10);   // down
+        label(3, 26, 23, 8);    // left
+        label(1, 101, 23, 8);   // right
+        // arrows
+        gfx->fillTriangle(64 + ox, 11 + oy, 60 + ox, 15 + oy, 68 + ox, 15 + oy, TFT_WHITE);
+        gfx->fillTriangle(64 + ox, 43 + oy, 60 + ox, 39 + oy, 68 + ox, 39 + oy, TFT_WHITE);
+        gfx->fillTriangle(56 + ox, 27 + oy, 60 + ox, 23 + oy, 60 + ox, 31 + oy, TFT_WHITE);
+        gfx->fillTriangle(72 + ox, 27 + oy, 68 + ox, 23 + oy, 68 + ox, 31 + oy, TFT_WHITE);
+        Text(0, 56, "OK=all faces");
+        TextRight(128, 56, "photo=back");
+    }
+
     inline void DrawPlaying(uint32_t now)
     {
         char buf[24];
@@ -791,6 +900,7 @@ namespace OledMenu
         case Screen::MicCal: DrawMicCal(now); break;
         case Screen::Info: DrawInfo(); break;
         case Screen::Games: DrawList("Games", kGameCount, GameRow); break;
+        case Screen::Quick: DrawQuick(); break;
         case Screen::Playing:
             if (!Games::Active()) Go(Screen::Games, gameSel);
             else DrawPlaying(now);
@@ -818,6 +928,8 @@ namespace OledMenu
         gfx = display;
         faceName = names;
         Load();
+        DefaultFavourites();
+        ApplyFan();
         if (gfx) Menu::drawHook = Draw;
         fpsStartMs = millis();
     }

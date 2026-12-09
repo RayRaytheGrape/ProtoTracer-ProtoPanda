@@ -67,6 +67,7 @@
 #define BUZZER_PIN          40
 #define EDIT_MODE_PIN       39
 #define BATTERY_SENSE_PIN    3
+#define FAN_PIN              2    // fan PWM (needs a MOSFET for a 2-wire fan); free on the Proto Panda
 #define STATUS_NEOPIXEL_PIN 45   // not wired on the Proto Panda; the status-pixel output just goes nowhere
 #define BACKLIGHT_PIN       -1   // GPIO21 is the SD clock here, never drive it
 #define TFT_STATUS_ENABLED   0
