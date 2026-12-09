@@ -8,8 +8,12 @@ Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over U
 - its own **Wi-Fi hotspot** (`ProtoPanda`) when your home Wi-Fi is out of range
 
 ## Wiring
-- Pi **USB** port (the inner micro-USB, not PWR) → OTG adapter → small USB hub → ESP board's USB port.
-  Use a **data-only** cable or a USB power blocker so the Pi and the buck converter never back-feed each other.
+Either way, leave the USB **5 V wire unconnected** so the Pi and the buck converter never back-feed each other.
+- **Plug-in:** Pi **USB** port (the inner micro-USB, not PWR) → OTG adapter → small USB hub → ESP board's USB port,
+  with a data-only cable or a USB power blocker.
+- **Soldered:** from a cut USB cable on the ESP side, D+ (green) → Pi pad **USB_DP**, D− (white) → pad **USB_DM**,
+  GND (black) → any Pi **GND** pad. Don't swap D+ and D−. `install.sh` forces host mode (`dtoverlay=dwc2,dr_mode=host`),
+  since no OTG adapter grounds the ID pin. The RTL-SDR will later need a small hub spliced in on these lines.
 - Power the Pi from the 5 V buck: the PWR micro-USB, or pin 2 (5 V) and pin 6 (GND).
 
 ## Install

@@ -3,6 +3,7 @@
 #   cd ~/ProtoTracer-ProtoPanda/pi && sudo ./install.sh
 # Re-running it updates the files and keeps the hotspot password.
 set -euo pipefail
+NEED_REBOOT=0
 
 if [[ $EUID -ne 0 ]]; then echo "Run with sudo: sudo ./install.sh"; exit 1; fi
 SRC="$(cd "$(dirname "$0")" && pwd)"
@@ -26,6 +27,22 @@ echo "==> Serial access for $RUN_USER"
 usermod -aG dialout "$RUN_USER"
 # brltty grabs CH34x USB-serial chips on some Debian images
 if dpkg -s brltty >/dev/null 2>&1; then apt-get remove -y -qq brltty >/dev/null || true; fi
+
+echo "==> USB host mode"
+# The ESP's USB data lines can be soldered straight to the Pi's USB_DP / USB_DM test pads.
+# Without an OTG adapter nothing grounds the ID pin, so force the USB port into host mode.
+BOOTCFG=/boot/firmware/config.txt
+[[ -f "$BOOTCFG" ]] || BOOTCFG=/boot/config.txt
+if [[ -f "$BOOTCFG" ]]; then
+  if ! grep -q '^dtoverlay=dwc2,dr_mode=host' "$BOOTCFG"; then
+    cp "$BOOTCFG" "$BOOTCFG.protopanda.bak"
+    sed -i 's/^dtoverlay=dwc2\b.*/# &  (replaced by protopanda installer)/' "$BOOTCFG"
+    printf '\n[all]\n# ProtoPanda: USB port in host mode (ESP board wired to the USB pads)\ndtoverlay=dwc2,dr_mode=host\n' >>"$BOOTCFG"
+    NEED_REBOOT=1
+  fi
+else
+  echo "   config.txt not found; add 'dtoverlay=dwc2,dr_mode=host' yourself."
+fi
 
 echo "==> Service"
 cat >/etc/systemd/system/protopanda.service <<EOF
@@ -76,6 +93,6 @@ Done.
   Hotspot:       $AP_SSID   password: $AP_PSK   (saved in $CONF)
   Logs:          journalctl -u protopanda -f
 
-Plug the ESP board into the Pi's USB (data) port with a data-only cable.
-Log out and back in (or reboot) so $RUN_USER picks up the dialout group.
+Connect the ESP board's USB data lines to the Pi (USB port or the USB_DP/USB_DM pads), 5 V left unconnected.
+Reboot now (sudo reboot) so USB host mode and the dialout group take effect.
 EOF
