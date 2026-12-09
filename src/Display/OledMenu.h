@@ -2,7 +2,7 @@
 //
 // Screens (all driven by the six remote buttons from BleRemote):
 //   Home      face preview, expression name, brightness, remote/mic status, rotating info
-//             Left/Right = previous/next face, Up/Down = brightness, Ok = menu, Back = next LED mode
+//             Left/Right = previous/next face, Up/Down = brightness, Ok = faces grid, Back = menu
 //   Menu      Faces / Settings / Calibrate mic / Games / System info
 //   Faces     grid of expression names (2 columns x 4 rows, paged like proto-panda's GRID view)
 //   Settings  brightness, LED strips, face colour, mic, boop, swap left/right, defaults
@@ -28,7 +28,7 @@
 #include "../Games/Games.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step5a"
+#define OLED_MENU_VERSION "pp-step5c"
 #endif
 
 namespace OledMenu
@@ -55,9 +55,19 @@ namespace OledMenu
     enum class Cal : uint8_t { Quiet, Talk, Result, Failed };
     inline Cal calStep = Cal::Quiet;
     inline uint32_t calStartMs = 0;
-    inline float calNoise = 0.0f, calPeak = 0.0f;
+    inline float calNoise = 0.0f, calSpeech = 0.0f;
     inline float calOldGain = 1.0f, calOldGate = 0.2f;
-    constexpr uint32_t kCalQuietMs = 3000, kCalTalkMs = 4000;
+    inline bool calOldSoft = false;
+    constexpr uint32_t kCalQuietMs = 3000, kCalTalkMs = 5000;
+    constexpr int kCalMax = 600;               // samples per phase (the mic updates ~60x a second)
+    inline float *calSamples = nullptr;         // PSRAM, only while calibrating
+    inline int calCount = 0;
+    inline float calLastRaw = -1.0f;
+
+    // Faces grid: live preview while moving, Back puts the old face back
+    inline uint8_t faceBefore = 0;
+    inline bool facesFromHome = false;
+    inline bool ledLink = true;
 
     // ── Drawing helpers ──
     inline void Text(int x, int y, const char *s, bool inverted = false)
@@ -134,12 +144,16 @@ namespace OledMenu
         p.putUChar("bright", Menu::GetBrightness());
         p.putUChar("face", Menu::GetFaceState());
         p.putUChar("ledb", LedStrips::GetBrightness());
-        p.putUChar("ledm", static_cast<uint8_t>(LedStrips::GetMode()));
-        p.putUShort("ledh", LedStrips::GetHue());
+        p.putUChar("ledm", static_cast<uint8_t>(LedStrips::GetMode(0)));
+        p.putUShort("ledh", LedStrips::GetHue(0));
+        p.putUChar("ledm2", static_cast<uint8_t>(LedStrips::GetMode(1)));
+        p.putUShort("ledh2", LedStrips::GetHue(1));
+        p.putBool("ledlink", ledLink);
         p.putFloat("hue", Menu::GetHueShift());
         p.putBool("mic", Menu::GetvoiceDetectionEnable());
         p.putFloat("gain", MicrophoneFourierIT::GetGain());
         p.putFloat("gate", MicrophoneFourierIT::GetGate());
+        p.putBool("micsoft", MicrophoneFourierIT::IsSoftKnee());
         p.putBool("boop", Menu::boopEnabled);
         p.putBool("swap", swapLR);
         p.end();
@@ -156,9 +170,12 @@ namespace OledMenu
         if (p.isKey("ledb")) LedStrips::SetBrightness(p.getUChar("ledb", LedStrips::GetBrightness()));
         if (p.isKey("ledm")) LedStrips::SetMode(static_cast<LedStrips::Mode>(p.getUChar("ledm", 1)));
         if (p.isKey("ledh")) LedStrips::SetHue(p.getUShort("ledh", LedStrips::GetHue()));
+        ledLink = p.getBool("ledlink", true);
+        if (!ledLink && p.isKey("ledm2")) LedStrips::SetMode(1, static_cast<LedStrips::Mode>(p.getUChar("ledm2", 1)));
+        if (!ledLink && p.isKey("ledh2")) LedStrips::SetHue(1, p.getUShort("ledh2", LedStrips::GetHue(1)));
         if (p.isKey("hue")) Menu::SetHueShift(p.getFloat("hue", 0.0f));
         if (p.isKey("mic")) Menu::SetVoiceEnabled(p.getBool("mic", true));
-        if (p.isKey("gain")) MicrophoneFourierIT::SetCalibration(p.getFloat("gain", 1.0f), p.getFloat("gate", 0.2f));
+        if (p.isKey("gain")) MicrophoneFourierIT::SetCalibration(p.getFloat("gain", 1.0f), p.getFloat("gate", 0.2f), p.getBool("micsoft", false));
         if (p.isKey("boop")) Menu::boopEnabled = p.getBool("boop", true);
         swapLR = p.getBool("swap", false);
         p.end();
@@ -176,9 +193,10 @@ namespace OledMenu
         LedStrips::SetBrightness(LED_STRIP_BRIGHTNESS);
         LedStrips::SetMode(LedStrips::Mode::Pride);
         LedStrips::SetHue(200);
+        ledLink = true;
         Menu::SetHueShift(0.0f);
         Menu::SetVoiceEnabled(MIC_DEFAULT_ENABLED);
-        MicrophoneFourierIT::SetCalibration(1.0f, 0.2f);
+        MicrophoneFourierIT::SetCalibration(1.0f, 0.2f, false);
         Menu::boopEnabled = true;
         swapLR = false;
         dirty = false;
@@ -192,7 +210,14 @@ namespace OledMenu
         return i >= 0 && i < MCount ? labels[i] : "";
     }
 
-    enum SetItem : uint8_t { SBright, SLedBright, SLedMode, SLedColor, SFaceColor, SMic, SMicCal, SMicGain, SBoop, SSwap, SDefaults, SCount };
+    enum SetItem : uint8_t { SBright, SLedBright, SLedLink, SLedModeL, SLedColorL, SLedModeR, SLedColorR, SFaceColor, SMic, SMicCal, SMicGain, SBoop, SSwap, SDefaults, SCount };
+    inline void HueText(char *buf, size_t cap, uint16_t h)
+    {
+        static const char *const names[] = {"Red", "Orange", "Yellow", "Lime", "Green", "Green2", "Mint", "Teal", "Cyan",
+                                            "Sky", "Blue", "Blue2", "Indigo", "Purple", "Violet", "Magenta", "Pink", "Rose"};
+        if (h == LedStrips::kWhite) snprintf(buf, cap, "White");
+        else snprintf(buf, cap, "%s", names[(h / 20) % 18]);
+    }
     inline void SettingRow(int i, char *label, char *value)
     {
         value[0] = 0;
@@ -200,8 +225,11 @@ namespace OledMenu
         {
         case SBright: strcpy(label, "Brightness"); BrightText(value, 10, Menu::GetBrightness()); break;
         case SLedBright: strcpy(label, "LED bright"); snprintf(value, 10, "%d%%", Pct(LedStrips::GetBrightness())); break;
-        case SLedMode: strcpy(label, "LED mode"); strcpy(value, LedModeName(LedStrips::GetMode())); break;
-        case SLedColor: strcpy(label, "LED color"); snprintf(value, 10, "%u", unsigned(LedStrips::GetHue())); break;
+        case SLedLink: strcpy(label, "LED sides"); strcpy(value, ledLink ? "Same" : "Separate"); break;
+        case SLedModeL: strcpy(label, ledLink ? "LED mode" : "LED mode L"); strcpy(value, LedModeName(LedStrips::GetMode(0))); break;
+        case SLedColorL: strcpy(label, ledLink ? "LED color" : "LED color L"); HueText(value, 10, LedStrips::GetHue(0)); break;
+        case SLedModeR: strcpy(label, "LED mode R"); strcpy(value, ledLink ? "(same)" : LedModeName(LedStrips::GetMode(1))); break;
+        case SLedColorR: strcpy(label, "LED color R"); if (ledLink) strcpy(value, "(same)"); else HueText(value, 10, LedStrips::GetHue(1)); break;
         case SFaceColor: strcpy(label, "Face color");
             if (Menu::GetHueShift() < 1.0f) strcpy(value, "Stock");
             else snprintf(value, 10, "+%d", int(Menu::GetHueShift()));
@@ -249,33 +277,79 @@ namespace OledMenu
         top = 0;
     }
 
+    inline void OpenFaces(bool fromHome)
+    {
+        faceBefore = Menu::GetFaceState();
+        facesFromHome = fromHome;
+        Go(Screen::Faces, faceBefore);
+    }
+
     inline void StartMicCal()
     {
         calOldGain = MicrophoneFourierIT::GetGain();
         calOldGate = MicrophoneFourierIT::GetGate();
+        calOldSoft = MicrophoneFourierIT::IsSoftKnee();
+        if (!calSamples) calSamples = static_cast<float *>(heap_caps_malloc(kCalMax * sizeof(float), MALLOC_CAP_SPIRAM));
         calStep = Cal::Quiet;
         calStartMs = millis();
-        calNoise = 0.0f;
-        calPeak = 0.0f;
+        calCount = 0;
+        calNoise = calSpeech = 0.0f;
         Go(Screen::MicCal);
+    }
+
+    inline void EndMicCal()
+    {
+        if (calSamples) { heap_caps_free(calSamples); calSamples = nullptr; }
+    }
+
+    // Value at fraction q (0..1) of the collected samples, sorted ascending.
+    inline float CalPercentile(float q)
+    {
+        if (!calSamples || calCount == 0) return 0.0f;
+        std::sort(calSamples, calSamples + calCount);
+        return calSamples[std::min(calCount - 1, int(q * (calCount - 1) + 0.5f))];
     }
 
     inline void FinishMicCal()
     {
-        // ProcessReadySamples: output = clamp(5 * level * gain^2) when level * gain^2 > gate.
-        // Map the loudest talking to 1.5 (clipped to fully open) and put the gate above the quiet noise.
-        if (calPeak < 0.0005f || calPeak < calNoise * 1.5f)
+        // Mouth opening after calibration (MicrophoneFourier_MAX9814.h, soft knee):
+        //   open = clamp(5 * (level * gain^2 - gate))
+        // Put the gate at twice the quiet noise and make the loud parts of normal talking open ~80%:
+        //   5 * (S*g2 - 2*N*g2) = 0.8  ->  g2 = 0.16 / (S - 2N)
+        if (calSpeech < 0.0002f || calSpeech < calNoise * 2.5f)
         {
             calStep = Cal::Failed;
             return;
         }
-        const float g2 = 0.3f / calPeak;
+        float g2 = 0.16f / (calSpeech - 2.0f * calNoise);
         const float gain = constrain(sqrtf(g2), 0.2f, 10.0f);
-        const float scaled = gain * gain;
-        const float gate = constrain(calNoise * scaled * 1.5f, 0.01f, 0.15f);
-        MicrophoneFourierIT::SetCalibration(gain, gate);
+        g2 = gain * gain;
+        const float gate = constrain(2.0f * calNoise * g2, 0.002f, 0.15f);
+        MicrophoneFourierIT::SetCalibration(gain, gate, true);
         calStep = Cal::Result;
-        Serial.printf("[MIC] calibrated noise=%.4f peak=%.4f -> gain=%.2f gate=%.3f\n", calNoise, calPeak, gain, gate);
+        Serial.printf("[MIC] calibrated noise=%.5f speech=%.5f -> gain=%.2f gate=%.4f\n", calNoise, calSpeech, gain, gate);
+    }
+
+    // Collect samples at the mic's own rate (called every loop from Tick()).
+    inline void MicCalTick(uint32_t now)
+    {
+        if (screen != Screen::MicCal || !MicrophoneFourierIT::IsInitialized()) return;
+        if (calStep != Cal::Quiet && calStep != Cal::Talk) return;
+        const float raw = MicrophoneFourierIT::GetRawLevel();
+        if (raw != calLastRaw && calSamples && calCount < kCalMax) calSamples[calCount++] = raw;
+        calLastRaw = raw;
+        if (calStep == Cal::Quiet && now - calStartMs >= kCalQuietMs)
+        {
+            calNoise = CalPercentile(0.95f);  // ignore the odd click
+            calStep = Cal::Talk;
+            calStartMs = now;
+            calCount = 0;
+        }
+        else if (calStep == Cal::Talk && now - calStartMs >= kCalTalkMs)
+        {
+            calSpeech = CalPercentile(0.85f);  // the loud parts of talking, not one pop
+            FinishMicCal();
+        }
     }
 
     inline void ChangeSetting(int item, int dir, bool ok)
@@ -286,16 +360,46 @@ namespace OledMenu
         case SLedBright:
             if (dir) { LedStrips::SetBrightness(uint8_t(constrain(int(LedStrips::GetBrightness()) + dir * 13, 0, 255))); MarkDirty(); }
             break;
-        case SLedMode:
+        case SLedLink:
             if (dir || ok)
             {
-                const int n = static_cast<int>(LedStrips::Mode::Count);
-                const int m = (static_cast<int>(LedStrips::GetMode()) + (dir ? dir : 1) + n) % n;
-                LedStrips::SetMode(static_cast<LedStrips::Mode>(m));
+                ledLink = !ledLink;
+                if (ledLink) { LedStrips::SetMode(1, LedStrips::GetMode(0)); LedStrips::SetHue(1, LedStrips::GetHue(0)); }
                 MarkDirty();
             }
             break;
-        case SLedColor: if (dir) { LedStrips::SetHue(uint16_t((LedStrips::GetHue() + 360 + dir * 20) % 360)); MarkDirty(); } break;
+        case SLedModeL:
+        case SLedModeR:
+            if ((dir || ok) && !(item == SLedModeR && ledLink))
+            {
+                const int side = item == SLedModeR ? 1 : 0;
+                const int n = static_cast<int>(LedStrips::Mode::Count);
+                const int m = (static_cast<int>(LedStrips::GetMode(side)) + (dir ? dir : 1) + n) % n;
+                if (ledLink) LedStrips::SetMode(static_cast<LedStrips::Mode>(m));
+                else LedStrips::SetMode(side, static_cast<LedStrips::Mode>(m));
+                MarkDirty();
+            }
+            break;
+        case SLedColorL:
+        case SLedColorR:
+            if ((dir || ok) && !(item == SLedColorR && ledLink))
+            {
+                // 18 colours 20 degrees apart, then white
+                const int side = item == SLedColorR ? 1 : 0;
+                int idx = LedStrips::GetHue(side) == LedStrips::kWhite ? 18 : LedStrips::GetHue(side) / 20;
+                idx = (idx + (dir ? dir : 1) + 19) % 19;
+                const uint16_t h = idx == 18 ? LedStrips::kWhite : uint16_t(idx * 20);
+                if (ledLink) LedStrips::SetHue(h);
+                else LedStrips::SetHue(side, h);
+                // Solid colour is easier to judge than the rainbow while picking
+                if (LedStrips::GetMode(side) == LedStrips::Mode::Pride || LedStrips::GetMode(side) == LedStrips::Mode::Off)
+                {
+                    if (ledLink) LedStrips::SetMode(LedStrips::Mode::Solid);
+                    else LedStrips::SetMode(side, LedStrips::Mode::Solid);
+                }
+                MarkDirty();
+            }
+            break;
         case SFaceColor:
             if (dir || ok)
             {
@@ -310,7 +414,7 @@ namespace OledMenu
             if (dir)
             {
                 MicrophoneFourierIT::SetCalibration(constrain(MicrophoneFourierIT::GetGain() + dir * 0.1f, 0.2f, 10.0f),
-                                                    MicrophoneFourierIT::GetGate());
+                                                    MicrophoneFourierIT::GetGate(), MicrophoneFourierIT::IsSoftKnee());
                 MarkDirty();
             }
             break;
@@ -357,16 +461,8 @@ namespace OledMenu
             case A::Right: Menu::StepFace(1); MarkDirty(); break;
             case A::Up: Menu::StepBrightness(BrightStep(1, 25)); MarkDirty(); break;
             case A::Down: Menu::StepBrightness(BrightStep(-1, 25)); MarkDirty(); break;
-            case A::Ok: Go(Screen::Main); break;
-            case A::Back:
-            {
-                LedStrips::NextMode();
-                char msg[22];
-                snprintf(msg, sizeof(msg), "LEDs: %s", LedModeName(LedStrips::GetMode()));
-                Toast(msg);
-                MarkDirty();
-                break;
-            }
+            case A::Ok: OpenFaces(true); break;
+            case A::Back: Go(Screen::Main); break;
             default: break;
             }
             break;
@@ -379,7 +475,7 @@ namespace OledMenu
             {
                 switch (sel)
                 {
-                case MFaces: Go(Screen::Faces, Menu::GetFaceState()); break;
+                case MFaces: OpenFaces(false); break;
                 case MSettings: Go(Screen::Settings); break;
                 case MMic: StartMicCal(); break;
                 case MGames: Go(Screen::Games); break;
@@ -391,12 +487,23 @@ namespace OledMenu
         case Screen::Faces:
         {
             const int n = FaceCount();
+            const int before = sel;
             if (a == A::Up) sel = (sel - 1 + n) % n;
             else if (a == A::Down) sel = (sel + 1) % n;
-            else if (a == A::Left) sel = sel >= 4 ? sel - 4 : sel;
-            else if (a == A::Right) sel = sel + 4 < n ? sel + 4 : sel;
-            else if (a == A::Ok) { Menu::SetFace(uint8_t(sel)); MarkDirty(); Go(Screen::Home); }
-            else if (a == A::Back) Go(Screen::Main, MFaces);
+            else if (a == A::Left)
+            {
+                if (sel >= 4) sel -= 4;
+                else { int t = ((n - 1) / 4) * 4 + sel; if (t >= n) t -= 4; sel = std::max(0, t); }  // wrap to the last column
+            }
+            else if (a == A::Right) sel = sel + 4 < n ? sel + 4 : sel % 4;
+            else if (a == A::Ok) { MarkDirty(); Go(facesFromHome ? Screen::Home : Screen::Main, MFaces); break; }
+            else if (a == A::Back)
+            {
+                Menu::SetFace(faceBefore);  // cancel: put the old face back
+                Go(facesFromHome ? Screen::Home : Screen::Main, MFaces);
+                break;
+            }
+            if (sel != before) Menu::SetFace(uint8_t(sel));  // live preview on the panels
             break;
         }
 
@@ -412,22 +519,30 @@ namespace OledMenu
         case Screen::MicCal:
             if (a == A::Back)
             {
-                MicrophoneFourierIT::SetCalibration(calOldGain, calOldGate);  // cancel
+                MicrophoneFourierIT::SetCalibration(calOldGain, calOldGate, calOldSoft);  // cancel
+                EndMicCal();
                 Toast("Mic: not changed");
                 Go(Screen::Main, MMic);
             }
             else if (calStep == Cal::Result && a == A::Ok)
             {
                 MarkDirty();
+                EndMicCal();
                 Toast("Mic calibrated");
                 Go(Screen::Home);
             }
             else if (calStep == Cal::Failed && a == A::Ok) StartMicCal();
             else if (calStep == Cal::Result && (a == A::Up || a == A::Down))
             {
-                MicrophoneFourierIT::SetCalibration(
-                    constrain(MicrophoneFourierIT::GetGain() + (a == A::Up ? 0.1f : -0.1f), 0.2f, 10.0f),
-                    MicrophoneFourierIT::GetGate());
+                // sensitivity: +-10% gain
+                const float g = MicrophoneFourierIT::GetGain() * (a == A::Up ? 1.1f : 1.0f / 1.1f);
+                MicrophoneFourierIT::SetCalibration(constrain(g, 0.2f, 10.0f), MicrophoneFourierIT::GetGate(), true);
+            }
+            else if (calStep == Cal::Result && (a == A::Left || a == A::Right))
+            {
+                // noise gate: higher ignores more background noise
+                const float gt = MicrophoneFourierIT::GetGate() * (a == A::Right ? 1.25f : 0.8f);
+                MicrophoneFourierIT::SetCalibration(MicrophoneFourierIT::GetGain(), constrain(gt, 0.002f, 0.3f), true);
             }
             break;
 
@@ -515,7 +630,7 @@ namespace OledMenu
             default: { char p[10]; BrightText(p, sizeof(p), Menu::GetBrightness()); snprintf(buf, sizeof(buf), "Bri %s", p); break; }
             }
             Text(16, 51, buf);
-            TextRight(125, 51, "OK=menu");
+            TextRight(125, 51, "OK=face");
         }
     }
 
@@ -580,43 +695,44 @@ namespace OledMenu
         if (!MicrophoneFourierIT::IsInitialized())
         {
             Text(0, 16, "Mic not running");
-            Text(0, 54, "< back");
+            Text(0, 54, "photo = back");
             return;
         }
-        if (calStep == Cal::Quiet)
+        // what the mouth would do right now: level * gain^2 against the gate
+        const float g2 = MicrophoneFourierIT::GetGain() * MicrophoneFourierIT::GetGain();
+        if (calStep == Cal::Quiet || calStep == Cal::Talk)
         {
-            calNoise = std::max(calNoise, raw);
-            Text(0, 14, "Stay quiet...");
-            Bar(0, 28, 128, 8, float(now - calStartMs) / kCalQuietMs);
-            Text(0, 54, "< cancel");
-            if (now - calStartMs >= kCalQuietMs) { calStep = Cal::Talk; calStartMs = now; }
-        }
-        else if (calStep == Cal::Talk)
-        {
-            calPeak = std::max(calPeak, raw);
-            Text(0, 14, "Now talk normally!");
-            Bar(0, 28, 128, 8, float(now - calStartMs) / kCalTalkMs);
-            snprintf(buf, sizeof(buf), "level %.3f", raw);
-            Text(0, 40, buf);
-            Text(0, 54, "< cancel");
-            if (now - calStartMs >= kCalTalkMs) FinishMicCal();
+            const bool quiet = calStep == Cal::Quiet;
+            Text(0, 13, quiet ? "1/2 Stay quiet..." : "2/2 Talk normally!");
+            if (!quiet) Text(0, 23, "say a few sentences");
+            Bar(0, 33, 128, 6, float(now - calStartMs) / (quiet ? kCalQuietMs : kCalTalkMs));
+            Text(0, 43, "mic");
+            Bar(22, 43, 106, 7, raw * g2 * 5.0f);
+            Text(0, 55, "photo = cancel");
         }
         else if (calStep == Cal::Result)
         {
-            snprintf(buf, sizeof(buf), "gain x%.2f", MicrophoneFourierIT::GetGain());
+            snprintf(buf, sizeof(buf), "sens x%.2f", MicrophoneFourierIT::GetGain());
             Text(0, 12, buf);
             snprintf(buf, sizeof(buf), "gate %.3f", MicrophoneFourierIT::GetGate());
-            Text(66, 12, buf);
-            Text(0, 24, "Mouth:");
-            Bar(40, 24, 88, 8, MicrophoneFourierIT::GetCurrentMagnitude());
-            Text(0, 36, "Talk to test ^v=gain");
-            Text(0, 54, "OK save   < cancel");
+            Text(68, 12, buf);
+            Text(0, 24, "mouth");
+            Bar(34, 24, 94, 8, MicrophoneFourierIT::GetCurrentMagnitude());
+            Text(0, 35, "level");
+            const float level = std::min(1.0f, raw * g2 * 5.0f);
+            Bar(34, 35, 94, 6, level);
+            // gate marker: below this line the mouth stays shut
+            const int gx = 34 + int(93 * std::min(1.0f, MicrophoneFourierIT::GetGate() * 5.0f));
+            gfx->drawFastVLine(gx + ox, 33 + oy, 10, TFT_WHITE);
+            Text(0, 45, "^v sens  <> gate");
+            Text(0, 55, "OK save  photo=undo");
         }
         else
         {
-            Text(0, 14, "Didn't hear you.");
-            Text(0, 26, "Talk closer to mic.");
-            Text(0, 54, "OK retry  < cancel");
+            Text(0, 14, "Didn't hear enough");
+            Text(0, 24, "difference. Talk");
+            Text(0, 34, "louder or closer.");
+            Text(0, 54, "OK retry photo=cancel");
         }
     }
 
@@ -645,8 +761,8 @@ namespace OledMenu
         snprintf(buf, sizeof(buf), "Best %lu", static_cast<unsigned long>(Games::Best(g)));
         Text(0, 36, buf);
         if (Games::IsOver()) Text(0, 54, (now / 500) % 2 ? "GAME OVER  OK=again" : "           OK=again");
-        else if (g == Games::Id::Snake) Text(0, 54, "swipe=steer  <quit");
-        else if (g == Games::Id::Breakout) Text(0, 54, "</>=move OK=go <quit");
+        else if (g == Games::Id::Snake) Text(0, 54, "steer  photo=quit");
+        else if (g == Games::Id::Breakout) Text(0, 54, "</>=move  OK=launch");
         else Text(0, 54, "^/OK=turn v=drop");
     }
 
@@ -693,6 +809,7 @@ namespace OledMenu
             frameCount = 0;
             fpsStartMs = now;
         }
+        MicCalTick(now);
         if (dirty && now - dirtyAtMs > 2500) Save();
     }
 
