@@ -2056,7 +2056,7 @@ public:
     static void SetHueShift(float deg) { tempHue = deg; raw_data = 0; }
 
 #ifndef MIN_PANEL_BRIGHTNESS
-#define MIN_PANEL_BRIGHTNESS 2   // was 10; below ~2 the HUB75 driver drops the dimmest colours
+#define MIN_PANEL_BRIGHTNESS 10
 #endif
     static void StepBrightness(int delta)
     {

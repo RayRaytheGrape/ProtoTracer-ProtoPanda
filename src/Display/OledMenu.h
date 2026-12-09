@@ -91,13 +91,8 @@ namespace OledMenu
     }
     inline uint8_t FaceCount() { return Menu::GetFaceCount() ? Menu::GetFaceCount() : 1; }
     inline int Pct(uint8_t v) { return (int(v) * 100 + 127) / 255; }
-    // Brightness steps get finer near the bottom so the dim end is usable (down to 2/255).
-    inline int BrightStep(int dir, int coarse)
-    {
-        const int b = Menu::GetBrightness();
-        if (dir < 0) return b > 40 ? -coarse : (b > 12 ? -6 : -2);
-        return b >= 40 ? coarse : (b >= 12 ? 6 : 2);
-    }
+    // Brightness step for the remote (fixed steps, 10..255 as before).
+    inline int BrightStep(int dir, int coarse) { return dir * coarse; }
     // Percent with one decimal below 10% so the low end shows a change on every step.
     inline void BrightText(char *buf, size_t cap, uint8_t v)
     {
@@ -156,7 +151,7 @@ namespace OledMenu
     {
         Preferences p;
         if (!p.begin("ppmenu", true)) { Serial.println("[MENU] no saved settings yet"); return; }
-        if (p.isKey("bright")) Menu::SetBrightness(std::max<uint8_t>(MIN_PANEL_BRIGHTNESS, p.getUChar("bright", Menu::GetBrightness())));
+        if (p.isKey("bright")) Menu::SetBrightness(std::max<uint8_t>(10, p.getUChar("bright", Menu::GetBrightness())));
         if (p.isKey("face")) Menu::SetFace(p.getUChar("face", 0));
         if (p.isKey("ledb")) LedStrips::SetBrightness(p.getUChar("ledb", LedStrips::GetBrightness()));
         if (p.isKey("ledm")) LedStrips::SetMode(static_cast<LedStrips::Mode>(p.getUChar("ledm", 1)));
