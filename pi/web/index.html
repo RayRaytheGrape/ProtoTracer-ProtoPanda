@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0f17">
+<title>ProtoPanda</title>
+<style>
+  :root { --bg:#0b0f17; --card:#151b27; --line:#263044; --text:#e8edf6; --dim:#8b97ad; --acc:#3ad6c4; --warn:#ff6b6b; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 -apple-system, system-ui, sans-serif;
+         padding:env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 24px); }
+  header { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 0 8px; display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  .pill { font-size:12px; padding:3px 8px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); }
+  .pill.on { color:#062; background:var(--acc); border-color:var(--acc); }
+  .pill.bad { color:#fff; background:var(--warn); border-color:var(--warn); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin:10px 0; }
+  section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; }
+  .now { font-size:24px; font-weight:600; }
+  .sub { color:var(--dim); font-size:13px; }
+  button { font:inherit; color:var(--text); background:#1d2535; border:1px solid var(--line); border-radius:10px; padding:10px 6px; }
+  button:active { background:#2a3550; }
+  button.sel { background:var(--acc); color:#04201c; border-color:var(--acc); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .grid4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+  .cross { display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 52px); gap:6px; }
+  .cross button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row { display:flex; align-items:center; gap:10px; margin:8px 0; }
+  .row label { flex:0 0 92px; color:var(--dim); font-size:13px; }
+  input[type=range] { flex:1; accent-color:var(--acc); height:28px; }
+  .val { width:44px; text-align:right; font-variant-numeric:tabular-nums; color:var(--dim); font-size:13px; }
+  .swatches { display:grid; grid-template-columns:repeat(10, 1fr); gap:5px; }
+  .sw { aspect-ratio:1; border-radius:8px; border:2px solid transparent; padding:0; }
+  .sw.sel { border-color:#fff; }
+  .seg { display:flex; gap:6px; } .seg button { flex:1; }
+  .meter { flex:1; height:10px; background:#0e131d; border-radius:99px; overflow:hidden; }
+  .meter i { display:block; height:100%; width:0; background:var(--acc); transition:width .1s; }
+  pre { background:#06090f; border-radius:10px; padding:8px; height:260px; overflow:auto; font:11px/1.35 ui-monospace, Menlo, monospace; margin:0; white-space:pre-wrap; word-break:break-all; }
+  .small { font-size:12px; color:var(--dim); }
+  details summary { cursor:pointer; color:var(--dim); font-size:13px; margin:4px 0; }
+  .hidden { display:none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ProtoPanda</h1>
+  <span id="remote" class="pill">remote</span>
+  <span id="link" class="pill bad">offline</span>
+</header>
+
+<section>
+  <div class="now" id="faceName">–</div>
+  <div class="sub" id="nowSub">waiting for the ESP…</div>
+</section>
+
+<section>
+  <h2>Favourites</h2>
+  <div class="cross">
+    <span></span><button data-fav="0">–</button><span></span>
+    <button data-fav="3">–</button><button id="randomFace">Random</button><button data-fav="1">–</button>
+    <span></span><button data-fav="2">–</button><span></span>
+  </div>
+  <details><summary>Change favourites</summary>
+    <div class="small">Pick a slot, then tap a face below.</div>
+    <div class="seg" style="margin-top:6px">
+      <button data-favslot="0">Up</button><button data-favslot="1">Right</button><button data-favslot="2">Down</button><button data-favslot="3">Left</button>
+    </div>
+  </details>
+</section>
+
+<section>
+  <h2>Faces</h2>
+  <div class="grid" id="faces"></div>
+</section>
+
+<section>
+  <h2>Panels</h2>
+  <div class="row"><label>Brightness</label><input id="bright" type="range" min="10" max="255"><span class="val" id="brightV"></span></div>
+  <div class="row"><label>Mic mouth</label><div class="seg" style="flex:1"><button data-mic="1">On</button><button data-mic="0">Off</button></div></div>
+  <div class="row"><label>Mic level</label><div class="meter"><i id="micBar"></i></div></div>
+  <div class="row"><label>Boop</label><div class="seg" style="flex:1"><button data-boop="1">On</button><button data-boop="0">Off</button></div></div>
+  <div class="row"><label>Fan</label><input id="fan" type="range" min="0" max="10"><span class="val" id="fanV"></span></div>
+</section>
+
+<section>
+  <h2>LED strips</h2>
+  <div class="seg"><button data-side="both" class="sel">Both</button><button data-side="left">Left</button><button data-side="right">Right</button></div>
+  <div class="grid" style="margin-top:8px" id="modes"></div>
+  <div class="swatches" style="margin-top:8px" id="swatches"></div>
+  <div class="row"><label>LED brightness</label><input id="ledBright" type="range" min="0" max="255"><span class="val" id="ledBrightV"></span></div>
+</section>
+
+<section>
+  <h2>Games &amp; remote</h2>
+  <div class="grid">
+    <button data-game="snake">Snake</button><button data-game="breakout">Breakout</button><button data-game="tetris">Tetris</button>
+  </div>
+  <div class="sub" id="gameInfo" style="margin:8px 0">Not playing</div>
+  <div class="cross">
+    <button data-btn="back">Back</button><button data-btn="up">▲</button><span></span>
+    <button data-btn="left">◀</button><button data-btn="ok">OK</button><button data-btn="right">▶</button>
+    <span></span><button data-btn="down">▼</button><button id="stopGame">Stop</button>
+  </div>
+  <div class="small" style="margin-top:6px">These buttons act exactly like the Bluetooth remote, so they drive the OLED menu too.</div>
+</section>
+
+<section>
+  <h2>Firmware</h2>
+  <input type="file" id="fw" accept=".bin">
+  <div class="seg" style="margin-top:8px">
+    <button data-fwmode="update" class="sel">Update (0x10000)</button><button data-fwmode="full">Full image (0x0)</button>
+  </div>
+  <div class="small" style="margin:6px 0">Update keeps your settings. Full image erases them; use it only for a first install or when the faces changed.</div>
+  <button id="flashBtn" style="width:100%">Flash ESP</button>
+  <div class="sub" id="flashState" style="margin-top:6px"></div>
+</section>
+
+<section>
+  <h2>Serial log</h2>
+  <div class="seg" style="margin-bottom:6px"><button id="logPause">Pause</button><button id="logClear">Clear</button></div>
+  <pre id="log"></pre>
+</section>
+
+<section class="small" id="sys">–</section>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+let status = {}, faces = [], ledSide = "both", fwMode = "update", favSlot = -1, logPaused = false;
+const MODES = ["off","pride","solid","breathe","audio"];
+const HUES = [0,20,40,60,80,100,120,140,160,180,200,220,240,260,280,300,320,340];
+
+async function cmd(obj) {
+  try {
+    const r = await fetch("/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(obj)});
+    if (!r.ok) { const j = await r.json().catch(()=>({})); toast(j.error || "failed"); }
+  } catch (e) { toast("Pi not reachable"); }
+}
+function toast(t) { $("#nowSub").textContent = t; }
+
+function renderFaces() {
+  const box = $("#faces"); box.innerHTML = "";
+  faces.forEach((n, i) => {
+    const b = document.createElement("button"); b.textContent = n; b.dataset.face = i;
+    b.onclick = () => {
+      if (favSlot >= 0) { cmd({cmd:"fav", slot:favSlot, i}); favSlot = -1; $$("[data-favslot]").forEach(x=>x.classList.remove("sel")); }
+      else cmd({cmd:"face", i});
+    };
+    box.appendChild(b);
+  });
+  renderStatus();
+}
+
+function renderStatus() {
+  const s = status;
+  if (s.faceName !== undefined) {
+    $("#faceName").textContent = s.faceName;
+    $("#nowSub").textContent = `Face ${s.face+1}/${s.faces} · ${s.fps?.toFixed?.(0) ?? "?"} fps`;
+  }
+  $$("#faces button").forEach(b => b.classList.toggle("sel", +b.dataset.face === s.face));
+  (s.fav || []).forEach((f, k) => { const b = $(`[data-fav="${k}"]`); if (b) { b.textContent = faces[f] || `#${f+1}`; b.classList.toggle("sel", f === s.face); } });
+  if (document.activeElement !== $("#bright") && s.bright !== undefined) { $("#bright").value = s.bright; }
+  $("#brightV").textContent = Math.round(($("#bright").value / 255) * 100) + "%";
+  if (document.activeElement !== $("#fan") && s.fan !== undefined) $("#fan").value = s.fan;
+  $("#fanV").textContent = $("#fan").value == 0 ? "off" : $("#fan").value * 10 + "%";
+  if (document.activeElement !== $("#ledBright") && s.ledBright !== undefined) $("#ledBright").value = s.ledBright;
+  $("#ledBrightV").textContent = Math.round(($("#ledBright").value / 255) * 100) + "%";
+  $$("[data-mic]").forEach(b => b.classList.toggle("sel", (b.dataset.mic === "1") === !!s.mic));
+  $$("[data-boop]").forEach(b => b.classList.toggle("sel", (b.dataset.boop === "1") === !!s.boop));
+  $("#micBar").style.width = Math.round((s.micLevel || 0) * 100) + "%";
+  const led = s.led ? s.led[ledSide === "right" ? 1 : 0] : null;
+  $$("#modes button").forEach(b => b.classList.toggle("sel", led && b.dataset.mode === led.mode));
+  $$("#swatches button").forEach(b => b.classList.toggle("sel", led && +b.dataset.hue === led.hue));
+  $("#remote").className = "pill" + (s.remote ? " on" : "");
+  $("#gameInfo").textContent = s.game ? `${s.game}: score ${s.score}${s.gameOver ? " · game over (OK = again)" : ""}` : "Not playing";
+  if (s.uptime !== undefined) $("#sys").textContent = `Firmware ${s.fw} · up ${Math.floor(s.uptime/3600)}h${String(Math.floor(s.uptime/60)%60).padStart(2,"0")}m · internal RAM ${(s.ram/1024).toFixed(1)} KB`;
+}
+
+function setLink(on) { const l = $("#link"); l.textContent = on ? "online" : "offline"; l.className = "pill " + (on ? "on" : "bad"); }
+
+function addLog(line) {
+  if (logPaused) return;
+  const pre = $("#log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  pre.textContent += line + "\n";
+  if (pre.textContent.length > 60000) pre.textContent = pre.textContent.slice(-40000);
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+// build static controls
+MODES.forEach(m => { const b = document.createElement("button"); b.textContent = m[0].toUpperCase()+m.slice(1); b.dataset.mode = m;
+  b.onclick = () => cmd({cmd:"led", side:ledSide, mode:m}); $("#modes").appendChild(b); });
+HUES.concat([360]).forEach(h => { const b = document.createElement("button"); b.className = "sw"; b.dataset.hue = h;
+  b.style.background = h === 360 ? "#fff" : `hsl(${h},100%,50%)`;
+  b.onclick = () => cmd({cmd:"led", side:ledSide, hue: h === 360 ? "white" : h}); $("#swatches").appendChild(b); });
+$$("[data-side]").forEach(b => b.onclick = () => { ledSide = b.dataset.side; $$("[data-side]").forEach(x=>x.classList.toggle("sel", x===b)); renderStatus(); });
+$$("[data-fav]").forEach(b => b.onclick = () => { const f = (status.fav||[])[+b.dataset.fav]; if (f !== undefined) cmd({cmd:"face", i:f}); });
+$$("[data-favslot]").forEach(b => b.onclick = () => { favSlot = +b.dataset.favslot; $$("[data-favslot]").forEach(x=>x.classList.toggle("sel", x===b)); toast("Now tap a face for that slot"); });
+$("#randomFace").onclick = () => faces.length && cmd({cmd:"face", i:Math.floor(Math.random()*faces.length)});
+$$("[data-mic]").forEach(b => b.onclick = () => cmd({cmd:"mic", on: b.dataset.mic === "1"}));
+$$("[data-boop]").forEach(b => b.onclick = () => cmd({cmd:"boop", on: b.dataset.boop === "1"}));
+$$("[data-game]").forEach(b => b.onclick = () => cmd({cmd:"game", name:b.dataset.game}));
+$$("[data-btn]").forEach(b => b.onclick = () => cmd({cmd:"button", b:b.dataset.btn}));
+$("#stopGame").onclick = () => cmd({cmd:"game", stop:true});
+function slider(el, fn) { let t; el.oninput = () => { renderStatus(); clearTimeout(t); t = setTimeout(() => fn(+el.value), 120); }; }
+slider($("#bright"), v => cmd({cmd:"bright", v}));
+slider($("#fan"), v => cmd({cmd:"fan", level:v}));
+slider($("#ledBright"), v => cmd({cmd:"led", side:"both", bright:v}));
+$$("[data-fwmode]").forEach(b => b.onclick = () => { fwMode = b.dataset.fwmode; $$("[data-fwmode]").forEach(x=>x.classList.toggle("sel", x===b)); });
+$("#flashBtn").onclick = async () => {
+  const f = $("#fw").files[0];
+  if (!f) return $("#flashState").textContent = "Choose a .bin file first.";
+  if (fwMode === "full" && !confirm("A full image erases saved settings and best scores. Continue?")) return;
+  $("#flashState").textContent = `Uploading ${(f.size/1048576).toFixed(1)} MB…`;
+  const r = await fetch(`/api/flash?mode=${fwMode}`, {method:"POST", body:f}).catch(() => null);
+  const j = r ? await r.json().catch(()=>({})) : {error:"Pi not reachable"};
+  $("#flashState").textContent = r && r.ok ? "Flashing… watch the log below." : (j.error || "failed");
+};
+$("#logPause").onclick = () => { logPaused = !logPaused; $("#logPause").textContent = logPaused ? "Resume" : "Pause"; };
+$("#logClear").onclick = () => $("#log").textContent = "";
+
+// initial state + live events
+fetch("/api/state").then(r => r.json()).then(s => {
+  setLink(s.connected); status = s.status || {}; faces = s.faces || [];
+  (s.log || []).forEach(e => addLog(e.line)); renderFaces();
+});
+function connectEvents() {
+  const es = new EventSource("/events");
+  es.addEventListener("status", e => { status = JSON.parse(e.data); setLink(true); renderStatus(); });
+  es.addEventListener("faces", e => { faces = JSON.parse(e.data); renderFaces(); });
+  es.addEventListener("log", e => addLog(JSON.parse(e.data).line));
+  es.addEventListener("link", e => setLink(JSON.parse(e.data).connected));
+  es.addEventListener("flash", e => { const st = JSON.parse(e.data).state;
+    $("#flashState").textContent = st === "running" ? "Flashing…" : st === "ok" ? "Done. The ESP is restarting." : "Flash failed, see the log."; });
+  es.onerror = () => { setLink(false); es.close(); setTimeout(connectEvents, 3000); };
+}
+connectEvents();
+</script>
+</body>
+</html>
