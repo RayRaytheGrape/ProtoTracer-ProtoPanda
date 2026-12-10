@@ -29,7 +29,7 @@
 #include "../Games/Games.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step5d"
+#define OLED_MENU_VERSION "pp-step4c"
 #endif
 
 namespace OledMenu
@@ -74,14 +74,40 @@ namespace OledMenu
     inline uint8_t fav[4] = {255, 255, 255, 255};
 
     // Fan PWM (FAN_PIN in BoardPins.h). 0..10 = off..100%.
+    // A 2-wire fan has its own driver chip inside. Fast PWM (25 kHz) cuts that chip's power thousands of times
+    // a second and it just stops, so it ran at 100% and died at 90%. Slow PWM (50 Hz) lets the chip run during
+    // each on-pulse while the rotor coasts through the off-gap. Levels 1..9 map to 40..88% duty (below ~40% a
+    // small fan stalls), and the fan gets a 1 s full-power kick whenever it starts from off.
     inline uint8_t fanLevel = 6;
     inline bool fanReady = false;
-    inline void ApplyFan()
+    inline uint8_t fanLastLevel = 0;
+    inline uint32_t fanKickUntilMs = 0;
+    constexpr uint32_t FAN_PWM_HZ = 50;
+    constexpr uint8_t FAN_PWM_BITS = 12;
+    constexpr uint32_t FAN_PWM_MAX = (1u << FAN_PWM_BITS) - 1;
+    inline uint32_t FanDuty(uint8_t level)
+    {
+        if (level == 0) return 0;
+        if (level >= 10) return FAN_PWM_MAX;
+        return FAN_PWM_MAX * (40u + 6u * (level - 1u)) / 100u;  // 1 = 40% ... 9 = 88%
+    }
+    inline void FanWrite(uint32_t duty)
     {
 #if defined(FAN_PIN) && FAN_PIN >= 0
-        if (!fanReady) { fanReady = ledcAttach(FAN_PIN, 25000, 8); }  // 25 kHz: above hearing, no whine
-        if (fanReady) ledcWrite(FAN_PIN, fanLevel >= 10 ? 255 : fanLevel * 255 / 10);
+        if (!fanReady) { fanReady = ledcAttach(FAN_PIN, FAN_PWM_HZ, FAN_PWM_BITS); }
+        if (fanReady) ledcWrite(FAN_PIN, duty);
 #endif
+    }
+    inline void ApplyFan()
+    {
+        if (fanLevel > 0 && fanLevel < 10 && fanLastLevel == 0) fanKickUntilMs = millis() + 1000;  // spin-up kick
+        fanLastLevel = fanLevel;
+        if (fanLevel > 0 && fanKickUntilMs && int32_t(millis() - fanKickUntilMs) < 0) FanWrite(FAN_PWM_MAX);
+        else { fanKickUntilMs = 0; FanWrite(FanDuty(fanLevel)); }
+    }
+    inline void FanTick()
+    {
+        if (fanKickUntilMs && int32_t(millis() - fanKickUntilMs) >= 0) { fanKickUntilMs = 0; FanWrite(FanDuty(fanLevel)); }
     }
 
     // ── Drawing helpers ──
@@ -912,6 +938,7 @@ namespace OledMenu
     inline void Tick()
     {
         const uint32_t now = millis();
+        FanTick();
         ++frameCount;
         if (now - fpsStartMs >= 2000)
         {
