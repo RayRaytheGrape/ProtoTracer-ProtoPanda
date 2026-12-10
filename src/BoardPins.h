@@ -67,8 +67,10 @@
 #define BUZZER_PIN          40
 #define EDIT_MODE_PIN       39
 #define BATTERY_SENSE_PIN    3
-#define FAN_PIN              2    // fan PWM (needs a MOSFET for a 2-wire fan); free on the Proto Panda
-#define STATUS_NEOPIXEL_PIN 45   // not wired on the Proto Panda; the status-pixel output just goes nowhere
+#define FAN_PIN             45    // fan PWM via a transistor; near the USB end of the board. GPIO45 is a strap pin
+                                     // (flash voltage), but a transistor base only pulls it low, which is the normal 3.3 V setting
+#define STATUS_NEOPIXEL_PIN -1   // not wired on the Proto Panda; GPIO45 is the fan now
+#define STATUS_NEOPIXEL_COUNT 0  // zero pixels: the status-pixel calls do nothing
 #define BACKLIGHT_PIN       -1   // GPIO21 is the SD clock here, never drive it
 #define TFT_STATUS_ENABLED   0
 #define STATUS_DISPLAY_ROTATION 3   // OLED is mounted flipped vs the M5 units (Ray confirmed upside down at 1)   // ILI9341 pins collide with I2C and SD

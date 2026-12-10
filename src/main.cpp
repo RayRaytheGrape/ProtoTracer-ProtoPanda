@@ -18,6 +18,9 @@
 
 #include <Arduino.h>
 #include "BoardPins.h" // all board GPIOs (-D PROTOPANDA selects the Proto Panda map)
+#ifndef STATUS_NEOPIXEL_COUNT
+#define STATUS_NEOPIXEL_COUNT 1
+#endif
 #include <string>
 
 uint8_t maxBrightness = 50;
@@ -339,10 +342,10 @@ void GestureBusRecovery()
 // Controller selection per target
 #if defined(TASESP32S3)
 TasESP32S3KitV1 controller = TasESP32S3KitV1(maxBrightness);
-Adafruit_NeoPixel nowpixels(1, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel nowpixels(STATUS_NEOPIXEL_COUNT, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #elif defined(TASESP32P4)
 TasESP32P4KitV0 controller = TasESP32P4KitV0(maxBrightness);
-Adafruit_NeoPixel nowpixels(1, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel nowpixels(STATUS_NEOPIXEL_COUNT, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #endif
 
 JsonDrivenProtogenAnimation animation = JsonDrivenProtogenAnimation();
