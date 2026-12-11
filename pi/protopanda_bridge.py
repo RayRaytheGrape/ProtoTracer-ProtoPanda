@@ -36,10 +36,8 @@ import serial  # pyserial
 from media import Media, safe_name
 from updater import Updater
 
-try:  # radio (RTL-SDR) page and panel views; optional, needs numpy
-    from protopanda_sdr import SdrService
-except ImportError:
-    SdrService = None
+# The radio (RTL-SDR) module is optional and needs numpy, which takes a second or two to import on
+# a Pi Zero 2 W. It is loaded in the background once the page is already up (see load_sdr).
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
@@ -711,12 +709,24 @@ def main():
     ap.add_argument("--boot-gpio", type=int, help="Pi GPIO wired to the ESP's IO0 pin (optional, for recovery)")
     args = ap.parse_args()
     bridge = Bridge(args.port, args.baud, os.path.join(args.data, "media"), args.en_gpio, args.boot_gpio)
-    bridge.sdr = SdrService(bridge) if SdrService else None
     bridge.updater = Updater(bridge, args.data)
     server = ThreadingHTTPServer(("0.0.0.0", args.http), make_handler(bridge))
     server.daemon_threads = True
     print(f"ProtoPanda bridge on http://0.0.0.0:{args.http}/", flush=True)
+    threading.Thread(target=load_sdr, args=(bridge,), daemon=True).start()
     server.serve_forever()
+
+
+def load_sdr(bridge):
+    """Radio page: import and start it after the page is serving, so boot isn't held up by numpy."""
+    try:
+        from protopanda_sdr import SdrService
+    except ImportError:
+        return                                  # radio not installed (install-sdr.sh): no radio page
+    try:
+        bridge.sdr = SdrService(bridge)
+    except Exception as e:                      # never take the bridge down for the optional radio
+        print(f"radio module failed to start: {e}", flush=True)
 
 
 if __name__ == "__main__":
