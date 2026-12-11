@@ -176,6 +176,9 @@
   <details><summary>Planes radar position</summary>
     <div class="small">The radar is centred on you. Tap to use this phone's location.</div>
     <button id="sdrHere" style="width:100%;margin-top:6px">Use my location</button>
+    <div class="row"><label>Head turn</label><div class="seg" style="flex:1"><button data-turn="1">Turns with me</button><button data-turn="0">North up</button></div></div>
+    <div class="small" id="sdrHdg">No head sensor (MPU6050) seen yet.</div>
+    <div class="seg" style="margin-top:6px"><button id="sdrNorth">I'm facing north</button><button id="sdrRecenter">Recenter</button></div>
   </details>
 </section>
 
@@ -422,6 +425,8 @@ connectEvents();
     $$("[data-theme]").forEach(b => b.classList.toggle("sel", b.dataset.theme === c.theme));
     $$("[data-zoom]").forEach(b => b.classList.toggle("sel", +b.dataset.zoom === c.zoom));
     $$("[data-panels]").forEach(b => b.classList.toggle("sel", (b.dataset.panels === "1") === !!c.panels));
+    $$("[data-turn]").forEach(b => b.classList.toggle("sel", (b.dataset.turn === "1") === (c.radar_turn !== false)));
+    if (sdr.heading != null) $("#sdrHdg").textContent = `Heading ${Math.round(sdr.heading)}° (gyro only: drifts a little, press "I'm facing north" now and then)`;
     $("#sdrRange").value = c.range; $("#sdrRangeV").textContent = c.range + " dB";
     $("#sdrSpeed").value = c.speed; $("#sdrSpeedV").textContent = c.speed + "/s";
     $("#sdrListen").textContent = audio ? "Mute" : "Listen";
@@ -439,6 +444,9 @@ connectEvents();
   $$("[data-theme]").forEach(b => b.onclick = () => set({theme:b.dataset.theme}));
   $$("[data-zoom]").forEach(b => b.onclick = () => set({zoom:+b.dataset.zoom}));
   $$("[data-panels]").forEach(b => b.onclick = () => set({panels: b.dataset.panels === "1"}));
+  $$("[data-turn]").forEach(b => b.onclick = () => set({radar_turn: b.dataset.turn === "1"}));
+  $("#sdrNorth").onclick = () => api({action:"north"});
+  $("#sdrRecenter").onclick = () => api({action:"recenter"});
   slider($("#sdrRange"), v => set({range:v}));
   slider($("#sdrSpeed"), v => set({speed:v}));
   $("#sdrHere").onclick = () => navigator.geolocation && navigator.geolocation.getCurrentPosition(
@@ -480,6 +488,10 @@ connectEvents();
       }
       g.putImageData(img, 0, 0);
       if (sdr && d.planes != null) { sdr.planes = d.planes; render(); }
+    });
+    es.addEventListener("imu", e => {
+      const d = JSON.parse(e.data);
+      if (sdr) { sdr.heading = ((d.hdg + (sdr.conf.north || 0)) % 360 + 360) % 360; render(); }
     });
     es.onerror = () => { es.close(); setTimeout(hook, 3000); };
   }

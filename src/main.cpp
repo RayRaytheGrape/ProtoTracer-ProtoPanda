@@ -1483,6 +1483,7 @@ void loop()
     LedStrips::Update(millis());
 #ifdef PROTOPANDA
     BleRemote::Update([](BleRemote::Action a) { OledMenu::OnButton(a); });
+    HeadMotion::Tick();  // MPU6050 on the OLED's I2C bus (same task as the OLED drawing)
     OledMenu::Tick();
     PiLink::Tick();
 #endif

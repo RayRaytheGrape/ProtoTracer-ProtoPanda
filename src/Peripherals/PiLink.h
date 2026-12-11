@@ -15,6 +15,10 @@
 //   {"cmd":"reboot"}
 //   {"cmd":"sdr","l1":"FM 101.1","l2":"-42 dB","s":"<32 hex digits>","lv":60}   radio summary for the OLED
 //   {"cmd":"sdr","off":true}             (silent: no reply, sent a few times a second)
+//   {"cmd":"imu","recenter":true}        level + zero the heading (MPU6050, Peripherals/HeadMotion.h)
+//   {"cmd":"imu","on":false}             head-motion face reactions off/on
+// With an MPU6050 fitted, the ESP sends #PP {"type":"imu","hdg":..,"pitch":..,"roll":..} about 10x a second
+// once the Pi has sent anything (heading is clockwise degrees from the last recenter).
 //   {"op":"media.stream","name":"cat.gif"} and the other media.* ops (see Media/MediaService.h)
 //   {"cmd":"download"}                    reboot into the ROM bootloader so the Pi can run esptool
 // Replies and status are single lines starting with "#PP " followed by JSON, so the Pi can
@@ -223,7 +227,7 @@ namespace PiLink
             "\"led\":[{\"mode\":\"%s\",\"hue\":%u},{\"mode\":\"%s\",\"hue\":%u}],\"ledBright\":%u,\"ledLink\":%s,"
             "\"mic\":%s,\"micLevel\":%.2f,\"boop\":%s,\"booped\":%s,\"remote\":%s,\"fan\":%u,"
             "\"fav\":[%u,%u,%u,%u],\"game\":\"%s\",\"score\":%lu,\"gameOver\":%s,"
-            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s,\"colorOrder\":\"%s\"}",
+            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s,\"colorOrder\":\"%s\",\"imu\":%s}",
             unsigned(Menu::GetFaceState()), name, unsigned(OledMenu::FaceCount()), unsigned(Menu::GetBrightness()),
             ModeKey(LedStrips::GetMode(0)), unsigned(LedStrips::GetHue(0)), ModeKey(LedStrips::GetMode(1)), unsigned(LedStrips::GetHue(1)),
             unsigned(LedStrips::GetBrightness()), OledMenu::ledLink ? "true" : "false",
@@ -235,7 +239,8 @@ namespace PiLink
             g == Games::Id::None ? "" : Games::Name(g), static_cast<unsigned long>(Games::Score()), Games::IsOver() ? "true" : "false",
             OledMenu::fps, unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
             static_cast<unsigned long>(millis() / 1000), OLED_MENU_VERSION,
-            MediaService::ModeName(), mediaName, MediaService::OnCard() ? "true" : "false", gHub75ColorOrder.c_str());
+            MediaService::ModeName(), mediaName, MediaService::OnCard() ? "true" : "false", gHub75ColorOrder.c_str(),
+            !HeadMotion::found ? "null" : HeadMotion::enabled ? "\"on\"" : "\"off\"");
         Send(n);
         lastStatusMs = millis();
     }
@@ -305,6 +310,14 @@ namespace PiLink
 
         if (!strcmp(cmd, "sdr")) { OledMenu::SdrUpdate(doc["off"] | false, doc["l1"] | "", doc["l2"] | "", doc["s"] | "", doc["lv"] | 0); return; }
         if (!strcmp(cmd, "status")) { SendStatus(); return; }
+        if (!strcmp(cmd, "imu"))
+        {
+            if (!HeadMotion::found) { Reply(false, cmd, "no MPU6050"); return; }
+            if (doc["recenter"] | false) HeadMotion::Recenter();
+            if (!doc["on"].isNull()) { HeadMotion::enabled = doc["on"] | true; if (!HeadMotion::enabled) HeadMotion::EndReaction(); OledMenu::MarkDirty(); }
+            Reply(true, cmd);
+            return;
+        }
         if (!strcmp(cmd, "faces")) { SendFaces(); return; }
         if (!strcmp(cmd, "face"))
         {
@@ -458,6 +471,10 @@ namespace PiLink
         PiRx::Begin();
         MediaService::piReply = MediaReply;
         PiRx::otaPacket = OtaPacket;
+        HeadMotion::sendLine = [](const char *l) {
+            if (!lastCommandMs) return;   // nobody listening yet (no Pi): keep the console quiet
+            Serial.write(reinterpret_cast<const uint8_t *>(l), strlen(l));  // one write, ends in \n
+        };
         PiRx::nack = [] { MediaReply(String("{\"op\":\"media.ack\",\"ok\":false,\"error\":\"not_open\",\"mode\":\"") + MediaService::ModeName() + "\"}"); };
 #if SERIAL_DEBUG_ENABLED
         SerialDebug::lineHook = OnLine;

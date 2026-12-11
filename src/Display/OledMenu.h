@@ -29,14 +29,15 @@
 #include "../Peripherals/LedStrips.h"
 #include "../Controls/OledCare.h"
 #include "../Games/Games.h"
+#include "../Peripherals/HeadMotion.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step6c"
+#define OLED_MENU_VERSION "pp-step6c-imu1"
 #endif
 
 namespace OledMenu
 {
-    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games, Playing, Quick };
+    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games, Playing, Quick, ImuSetup };
     using NameFn = const char *(*)(uint8_t);
 
     inline M5GFX *gfx = nullptr;
@@ -231,7 +232,7 @@ namespace OledMenu
         Preferences p;
         if (!p.begin("ppmenu", false)) return;
         p.putUChar("bright", Menu::GetBrightness());
-        p.putUChar("face", Menu::GetFaceState());
+        p.putUChar("face", HeadMotion::BaseFace(Menu::GetFaceState()));
         p.putUChar("ledb", LedStrips::GetBrightness());
         p.putUChar("ledm", static_cast<uint8_t>(LedStrips::GetMode(0)));
         p.putUShort("ledh", LedStrips::GetHue(0));
@@ -248,6 +249,7 @@ namespace OledMenu
         p.putBool("boop", Menu::boopEnabled);
         p.putBool("swap", swapLR);
         p.end();
+        HeadMotion::Save();
         dirty = false;
         Serial.println("[MENU] settings saved");
     }
@@ -296,6 +298,9 @@ namespace OledMenu
         MicrophoneFourierIT::SetCalibration(1.0f, 0.2f, false);
         Menu::boopEnabled = true;
         swapLR = false;
+        HeadMotion::enabled = true;
+        for (auto &f : HeadMotion::reactFace) f = 255;
+        HeadMotion::Save();
         dirty = false;
     }
 
@@ -307,7 +312,7 @@ namespace OledMenu
         return i >= 0 && i < MCount ? labels[i] : "";
     }
 
-    enum SetItem : uint8_t { SBright, SLedBright, SLedLink, SLedModeL, SLedColorL, SLedModeR, SLedColorR, SFaceColor, SFavUp, SFavRight, SFavDown, SFavLeft, SMic, SMicCal, SMicGain, SBoop, SFan, SSwap, SDefaults, SCount };
+    enum SetItem : uint8_t { SBright, SLedBright, SLedLink, SLedModeL, SLedColorL, SLedModeR, SLedColorR, SFaceColor, SFavUp, SFavRight, SFavDown, SFavLeft, SMic, SMicCal, SMicGain, SBoop, SFan, SSwap, SImu, SImuNod, SImuShake, SImuTilt, SImuDizzy, SImuSetup, SImuRecenter, SDefaults, SCount };
     inline void HueText(char *buf, size_t cap, uint16_t h)
     {
         static const char *const names[] = {"Red", "Orange", "Yellow", "Lime", "Green", "Green2", "Mint", "Teal", "Cyan",
@@ -347,11 +352,26 @@ namespace OledMenu
         case SMicGain: strcpy(label, "Mic gain"); snprintf(value, 10, "x%.2f", MicrophoneFourierIT::GetGain()); break;
         case SBoop: strcpy(label, "Boop"); strcpy(value, Menu::boopEnabled ? "ON" : "OFF"); break;
         case SSwap: strcpy(label, "Swap L/R"); strcpy(value, swapLR ? "ON" : "OFF"); break;
+        case SImu: strcpy(label, "Head motion");
+            strcpy(value, !HeadMotion::found ? "no IMU" : HeadMotion::enabled ? "ON" : "OFF");
+            break;
+        case SImuNod: case SImuShake: case SImuTilt: case SImuDizzy:
+        {
+            const auto r = static_cast<HeadMotion::React>(i - SImuNod);
+            strcpy(label, HeadMotion::ReactLabel(r));
+            const uint8_t f = HeadMotion::FaceFor(r);
+            if (f == HeadMotion::kOff) strcpy(value, "Off");
+            else Fit(value, 11, FaceName(f), 10);
+            break;
+        }
+        case SImuSetup: strcpy(label, "Set up motion"); strcpy(value, HeadMotion::learned ? "done >" : ">"); break;
+        case SImuRecenter: strcpy(label, "Recenter IMU"); strcpy(value, "OK"); break;
         case SDefaults: strcpy(label, "Reset defaults"); strcpy(value, "OK"); break;
         default: label[0] = 0; break;
         }
     }
 
+    constexpr int kInfoLines = 12;
     inline int InfoLines(int i, char *buf, size_t cap)
     {
         static const char *const reasons[] = {"unknown", "power on", "external", "software", "crash", "int wdt",
@@ -371,11 +391,16 @@ namespace OledMenu
         case 7: snprintf(buf, cap, "Faces: %u", unsigned(FaceCount())); break;
         case 8: snprintf(buf, cap, "Mic g%.2f gate%.3f", MicrophoneFourierIT::GetGain(), MicrophoneFourierIT::GetGate()); break;
         case 9: snprintf(buf, cap, "Boop: %s", Menu::IsBoopActive() ? "booped" : "idle"); break;
-        default: return 10;
+        case 10:
+            if (HeadMotion::found) snprintf(buf, cap, "IMU 0x%02X %.0fC", HeadMotion::addr, HeadMotion::tempC);
+            else snprintf(buf, cap, "IMU: not found");
+            break;
+        case 11: snprintf(buf, cap, "H%3.0f P%+3.0f R%+3.0f", HeadMotion::heading, HeadMotion::pitch, HeadMotion::roll); break;
+        default: return kInfoLines;
         }
-        return 10;
+        return kInfoLines;
     }
-    constexpr int kInfoCount = 10;
+    constexpr int kInfoCount = 12;
 
     // ── Navigation ──
     inline void Go(Screen s, int selection = 0)
@@ -540,6 +565,34 @@ namespace OledMenu
             break;
         case SBoop: if (dir || ok) { Menu::boopEnabled = !Menu::boopEnabled; MarkDirty(); } break;
         case SSwap: if (dir || ok) { swapLR = !swapLR; MarkDirty(); } break;
+        case SImu: if (dir || ok) { HeadMotion::enabled = !HeadMotion::enabled; if (!HeadMotion::enabled) HeadMotion::EndReaction(); MarkDirty(); } break;
+        case SImuNod: case SImuShake: case SImuTilt: case SImuDizzy:
+            if (dir || ok)
+            {
+                // faces 0..n-1, then Off
+                const auto r = static_cast<HeadMotion::React>(item - SImuNod);
+                const int n = FaceCount();
+                const uint8_t cur = HeadMotion::FaceFor(r);
+                int idx = cur == HeadMotion::kOff ? n : int(cur);
+                idx = (idx + (dir ? dir : 1) + n + 1) % (n + 1);
+                HeadMotion::reactFace[item - SImuNod] = idx == n ? HeadMotion::kOff : uint8_t(idx);
+                MarkDirty();
+            }
+            break;
+        case SImuSetup:
+            if (ok || dir > 0)
+            {
+                if (!HeadMotion::found) Toast("No MPU6050 found");
+                else { HeadMotion::EndReaction(); HeadMotion::StartSetup(); Go(Screen::ImuSetup); }
+            }
+            break;
+        case SImuRecenter:
+            if (ok)
+            {
+                if (!HeadMotion::found) Toast("No MPU6050 found");
+                else { HeadMotion::Recenter(); Toast("IMU recentered"); }
+            }
+            break;
         case SDefaults: if (ok) { RestoreDefaults(); Toast("Defaults restored"); } break;
         default: break;
         }
@@ -672,6 +725,11 @@ namespace OledMenu
                 const float gt = MicrophoneFourierIT::GetGate() * (a == A::Right ? 1.25f : 0.8f);
                 MicrophoneFourierIT::SetCalibration(MicrophoneFourierIT::GetGain(), constrain(gt, 0.002f, 0.3f), true);
             }
+            break;
+
+        case Screen::ImuSetup:
+            if (a == A::Back || HeadMotion::setup == HeadMotion::Setup::None) { HeadMotion::CancelSetup(); Go(Screen::Settings, SImuSetup); }
+            else if (a == A::Ok && HeadMotion::setup == HeadMotion::Setup::Failed) HeadMotion::StartSetup();
             break;
 
         case Screen::Info:
@@ -965,6 +1023,24 @@ namespace OledMenu
         else Text(0, 54, "^/OK=turn v=drop");
     }
 
+    inline void DrawImuSetup()
+    {
+        DrawTitle("Head motion");
+        if (HeadMotion::setup == HeadMotion::Setup::None) { Go(Screen::Settings, SImuSetup); return; }
+        char l1[24], l2[24];
+        HeadMotion::SetupText(l1, l2, sizeof(l1));
+        Text(0, 16, l1);
+        Text(0, 28, l2);
+        // live horizon: a line that tilts with roll and moves with pitch
+        const float r = HeadMotion::roll * 0.017453f;
+        const int cx = 100, cy = 34 + int(constrain(HeadMotion::pitch * 0.3f, -10.0f, 10.0f));
+        gfx->drawLine(cx - int(14 * cosf(r)) + ox, cy - int(14 * sinf(r)) + oy, cx + int(14 * cosf(r)) + ox, cy + int(14 * sinf(r)) + oy, TFT_WHITE);
+        char buf[24];
+        snprintf(buf, sizeof(buf), "P%+.0f R%+.0f", HeadMotion::pitch, HeadMotion::roll);
+        Text(0, 44, buf);
+        Text(0, 56, "photo=cancel");
+    }
+
     // Menu::Update() calls this through Menu::drawHook (inside startWrite/display/endWrite).
     inline void Draw(int dx, int dy)
     {
@@ -991,6 +1067,7 @@ namespace OledMenu
         case Screen::Info: DrawInfo(); break;
         case Screen::Games: DrawList("Games", kGameCount, GameRow); break;
         case Screen::Quick: DrawQuick(); break;
+        case Screen::ImuSetup: DrawImuSetup(); break;
         case Screen::Playing:
             if (!Games::Active()) Go(Screen::Games, gameSel);
             else DrawPlaying(now);
@@ -1023,5 +1100,10 @@ namespace OledMenu
         ApplyFan();
         if (gfx) Menu::drawHook = Draw;
         fpsStartMs = millis();
+        HeadMotion::findFace = FindFace;
+        HeadMotion::getFace = [] { return Menu::GetFaceState(); };
+        HeadMotion::setFace = [](uint8_t f) { Menu::SetFace(f); };
+        HeadMotion::busy = [] { return MediaService::Active() || Games::Active() || Menu::IsBoopActive() || screen == Screen::Faces || screen == Screen::MicCal; };
+        HeadMotion::Begin(gfx != nullptr);
     }
 }

@@ -88,6 +88,9 @@ class Bridge:
         self.clients_lock = threading.Lock()
         self.media = Media(self, data_dir)
         self.sdr = None             # SdrService, set in main()
+        self.imu = None             # last {"type":"imu"} from the ESP (MPU6050 heading/pitch/roll)
+        self.imu_at = 0.0
+        self.imu_published = 0.0
         threading.Thread(target=self._reader, daemon=True).start()
 
     # ── events to the web page ──
@@ -220,6 +223,13 @@ class Bridge:
                     self.add_log(line)
                 return
             kind = msg.get("type")
+            if kind == "imu":               # ~10 per second while an MPU6050 is fitted; keep it out of the log
+                self.imu = msg
+                self.imu_at = time.time()
+                if self.imu_at - self.imu_published > 0.25:
+                    self.imu_published = self.imu_at
+                    self.publish("imu", msg)
+                return
             if kind == "status":
                 self.status = msg
                 self.publish("status", msg)

@@ -110,3 +110,10 @@ Open **Radio** on the page:
 
 With the ESP on the GPIO UART the USB bus runs at 480 Mbit/s and everything works, planes included. If `dwc_otg.speed=1` is still set (ESP on USB), the dongle is held to 250 kHz and planes are off.
 Panel frames use the media player's path (UDP 127.0.0.1:5005, 64x32 RGB24). The face comes back about 2.5 s after you stop the radio.
+
+### Radar and the head sensor (MPU6050)
+With an MPU6050 in the head (wiring in PROTOPANDA.md), the ESP sends its heading and the planes radar turns with your
+head: the top of the radar is where you are looking, and a red N marks north. Under "Planes radar position":
+"Turns with me" / "North up", "I'm facing north" (face north, press once) and "Recenter". The heading comes from
+the gyro only, so press "I'm facing north" again if it has drifted.
+

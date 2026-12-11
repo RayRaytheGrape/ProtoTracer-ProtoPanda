@@ -67,6 +67,8 @@ DEFAULTS = {
     "source": "auto",        # auto / rtl / demo
     "panels": True,          # push frames to the panels (else page + OLED only)
     "lat": None, "lon": None, "radar_km": 50,
+    "radar_turn": True,      # planes radar turns with the head (MPU6050 heading from the ESP)
+    "north": 0.0,            # degrees added to the ESP heading so 0 = north (set with "I'm facing north")
 }
 
 
@@ -426,7 +428,16 @@ class SdrService:
                 "usb": self.speed, "source": self.source.name if self.source else None,
                 "level": round(self.level_db, 1), "planes": self.planes_n,
                 "presets": [{"name": n, "freq": f, "audio": a} for n, f, a in PRESETS],
+                "heading": self.heading(),
                 "adsb_ok": Adsb.binary() is not None}
+
+    def heading(self):
+        """True heading in degrees (0 = north, clockwise) from the ESP's MPU6050, or None."""
+        b = self.bridge
+        imu = getattr(b, "imu", None) if b else None
+        if not imu or time.time() - getattr(b, "imu_at", 0) > 3 or imu.get("hdg") is None:
+            return None
+        return (float(imu["hdg"]) + float(self.conf.get("north") or 0)) % 360
 
     def update(self, changes):
         allowed = {k: v for k, v in changes.items() if k in DEFAULTS}
@@ -627,11 +638,22 @@ class SdrService:
             if pts:
                 lat0, lon0 = float(np.mean([p[0] for p in pts])), float(np.mean([p[1] for p in pts]))
         km = float(self.conf.get("radar_km") or 50)
+        # Heading-up: the top of the radar is where the head points (MPU6050), else north-up.
+        hdg = self.heading() if self.conf.get("radar_turn", True) else None
+        ch, sh = (math.cos(math.radians(hdg)), math.sin(math.radians(hdg))) if hdg is not None else (1.0, 0.0)
+        if hdg is not None:
+            # "N" on the ring where north is
+            nx, ny = -sh, ch
+            x = int(round(cx + nx * (r - 2) * 1.9)) - 1
+            y = int(round(cy - ny * (r - 2))) - 2
+            draw_text(img, max(0, min(W - 3, x)), max(0, min(H - 5, y)), "N", (200, 60, 60))
+            img[0, cx] = (255, 255, 255)        # facing mark at the top
         for p in planes:
             if "lat" not in p or lat0 is None:
                 continue
             dy = (p["lat"] - lat0) * 111.0
             dx = (p["lon"] - lon0) * 111.0 * math.cos(math.radians(lat0))
+            dx, dy = dx * ch - dy * sh, dx * sh + dy * ch      # rotate into the head's frame
             x = int(round(cx + dx / km * r * 1.9))
             y = int(round(cy - dy / km * r))
             if not (0 <= x < W - 1 and 0 <= y < H - 1):
@@ -710,6 +732,14 @@ class SdrService:
             action = obj.pop("action", None)
             if obj:
                 self.update(obj)
+            if action == "north":
+                # the wearer is facing north right now
+                imu = getattr(self.bridge, "imu", None) if self.bridge else None
+                if imu and imu.get("hdg") is not None:
+                    self.update({"north": round((-float(imu["hdg"])) % 360, 1)})
+            elif action == "recenter" and self.bridge:
+                self.bridge.send({"cmd": "imu", "recenter": True})
+                self.update({"north": 0.0})
             if action == "start":
                 self.start()
             elif action == "stop":
