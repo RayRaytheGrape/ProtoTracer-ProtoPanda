@@ -34,6 +34,7 @@ from urllib.parse import parse_qs, urlparse
 import serial  # pyserial
 
 from media import Media, safe_name
+from updater import Updater
 
 try:  # radio (RTL-SDR) page and panel views; optional, needs numpy
     from protopanda_sdr import SdrService
@@ -88,6 +89,7 @@ class Bridge:
         self.clients_lock = threading.Lock()
         self.media = Media(self, data_dir)
         self.sdr = None             # SdrService, set in main()
+        self.updater = None         # Updater, set in main()
         self.imu = None             # last {"type":"imu"} from the ESP (MPU6050 heading/pitch/roll)
         self.imu_at = 0.0
         self.imu_published = 0.0
@@ -472,6 +474,8 @@ class Bridge:
             self.faces = []
             self.flashing = False
             self.publish("flash", {"state": "ok" if ok else "failed"})
+            if self.updater:
+                self.updater.on_flash_done(ok)
 
 
 def make_handler(bridge):
@@ -501,6 +505,17 @@ def make_handler(bridge):
                                         "log": list(bridge.log)[-200:]})
             if url.path == "/events":
                 return self._events()
+            if url.path == "/api/update":
+                u = bridge.updater
+                if parse_qs(url.query).get("check"):
+                    u.check(force=parse_qs(url.query).get("check") == ["force"])
+                return self._send(200, u.info())
+            if url.path == "/api/update/log":
+                try:
+                    with open(os.path.join(bridge.updater.dir, "apply.log"), "rb") as f:
+                        return self._send(200, f.read()[-20000:], "text/plain; charset=utf-8")
+                except OSError:
+                    return self._send(404, {"error": "no update log yet"})
             if url.path == "/api/media":
                 if parse_qs(url.query).get("head"):
                     bridge.media.refresh_head()
@@ -642,6 +657,15 @@ def make_handler(bridge):
                     return self._send(400, {"error": "missing cmd"})
                 ok, err = bridge.send(obj)
                 return self._send(200 if ok else 503, {"ok": ok, "error": err})
+            if url.path == "/api/update/online":
+                obj = self._json(length) or {}
+                ok, err = bridge.updater.update_online(bool(obj.get("force")))
+                return self._send(200 if ok else 409, {"ok": ok, "error": err})
+            if url.path == "/api/update/upload":
+                q = parse_qs(url.query)
+                ok, err = bridge.updater.upload(self.rfile, length, q.get("name", [""])[0][:100],
+                                                q.get("force", ["0"])[0] == "1")
+                return self._send(200 if ok else 409, {"ok": ok, "error": err})
             if url.path == "/api/flash":
                 if length <= 0 or length > MAX_UPLOAD:
                     return self._send(413, {"error": "file missing or too large"})
@@ -688,6 +712,7 @@ def main():
     args = ap.parse_args()
     bridge = Bridge(args.port, args.baud, os.path.join(args.data, "media"), args.en_gpio, args.boot_gpio)
     bridge.sdr = SdrService(bridge) if SdrService else None
+    bridge.updater = Updater(bridge, args.data)
     server = ThreadingHTTPServer(("0.0.0.0", args.http), make_handler(bridge))
     server.daemon_threads = True
     print(f"ProtoPanda bridge on http://0.0.0.0:{args.http}/", flush=True)

@@ -6,6 +6,10 @@
 # Safe to run over SSH: it never changes the Wi-Fi you are connected through and never reboots.
 # Safe to re-run: it updates the files and keeps the hotspot password.
 # Everything is also written to /var/log/protopanda-install.log.
+#
+# After this, updates come from the page (Update section): it pulls the latest release from GitHub,
+# or takes an uploaded .ppu bundle, and runs this script itself in quick mode (PP_UPDATE=1: apt and
+# pip only when something is missing, boot files only rewritten when they change).
 
 set -uo pipefail          # no "set -e": every step reports its own failure instead of dying silently
 trap '' HUP PIPE          # keep going even if the SSH session drops
@@ -30,6 +34,13 @@ warn() { echo "   WARNING: $*"; WARNINGS+=("$*"); }
 die()  { echo; echo "!!! FAILED: $*"; echo "!!! Nothing was rebooted. Full log: $LOG"; exit 1; }
 
 [[ -f "$SRC/protopanda_bridge.py" && -d "$SRC/web" ]] || die "run this from the unpacked protopanda-pi folder"
+QUICK="${PP_UPDATE:-0}"
+REBOOT_NEEDED=0
+# Replaces a file only when its content changes (the boot partition is FAT: fewer writes, fewer risks).
+put_if_changed() {   # put_if_changed NEW_TMP TARGET
+  if cmp -s "$1" "$2"; then rm -f "$1"; return 1; fi
+  cat "$1" >"$2"; rm -f "$1"; REBOOT_NEEDED=1; return 0
+}
 
 # ─── settings kept between runs ────────────────────────────────────────────
 AP_SSID_ENV="${AP_SSID:-}"
@@ -52,15 +63,23 @@ umask 022
 step "Packages (this takes a few minutes on a Pi Zero)"
 export DEBIAN_FRONTEND=noninteractive
 ONLINE=0
-for i in 1 2 3; do apt-get update -q && { ONLINE=1; break; }; echo "   apt update failed, retrying in 10 s"; sleep 10; done
-if [[ $ONLINE == 0 ]]; then
+NEED_PKGS=1
+if [[ $QUICK == 1 ]] && dpkg -s python3-venv avahi-daemon dnsmasq-base >/dev/null 2>&1 && command -v ffmpeg >/dev/null; then
+  NEED_PKGS=0; echo "   quick update: packages already installed, skipping apt"
+fi
+for i in 1 2 3; do
+  [[ $NEED_PKGS == 0 ]] && break apt-get update -q && { ONLINE=1; break; }; echo "   apt update failed, retrying in 10 s"; sleep 10; done
+if [[ $NEED_PKGS == 0 ]]; then :
+elif [[ $ONLINE == 0 ]]; then
   warn "no internet (on the hotspot?). Installing the app anyway; media conversion needs ffmpeg/Pillow, so re-run this once the Pi is online"
 fi
+if [[ $NEED_PKGS == 1 ]]; then
 if ! apt-get install -y -q python3-venv python3-pip avahi-daemon dnsmasq-base; then
   dpkg -s python3-venv avahi-daemon >/dev/null 2>&1 || die "apt-get install failed (is the Pi online?  try: ping -c3 deb.debian.org)"
   warn "apt-get failed; the basic packages are already there, carrying on"
 fi
 apt-get install -y -q ffmpeg fonts-dejavu-core || warn "ffmpeg not installed: videos won't play until you re-run this online"
+fi
 if dpkg -s brltty >/dev/null 2>&1; then
   echo "   removing brltty (it grabs USB-serial chips)"
   apt-get remove -y -q brltty || warn "could not remove brltty"
@@ -69,10 +88,19 @@ fi
 # ─── 2. app + python venv ──────────────────────────────────────────────────
 step "App files in $APP"
 mkdir -p "$APP"
-cp -r "$SRC/protopanda_bridge.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/web" "$APP/" || die "copying app files"
+cp -r "$SRC/protopanda_bridge.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/updater.py" "$SRC/web" "$APP/" || die "copying app files"
+# The radio module is optional (needs numpy from install-sdr.sh); keep it in step with the bridge.
+[[ -f "$SRC/protopanda_sdr.py" ]] && cp "$SRC/protopanda_sdr.py" "$APP/"
+cp "$SRC/install.sh" "$SRC/install-sdr.sh" "$SRC/README.md" "$APP/" 2>/dev/null
+if [[ -f "$SRC/VERSION" ]]; then cp "$SRC/VERSION" "$APP/VERSION"; else echo "manual-$(date +%Y%m%d)" >"$APP/VERSION"; fi
+echo "   version $(cat "$APP/VERSION")"
 [[ -x "$APP/venv/bin/python" ]] || python3 -m venv "$APP/venv" || die "creating python venv"
 ok=0
+if [[ $QUICK == 1 ]] && "$APP/venv/bin/python" -c "import serial, esptool, PIL, sys; sys.exit(int(esptool.__version__.split('.')[0]) < 5)" 2>/dev/null; then
+  ok=1; echo "   quick update: python packages already installed, skipping pip"
+fi
 for i in 1 2 3; do
+  [[ $ok == 1 ]] && break
   [[ $ONLINE == 0 && $i -gt 1 ]] && break
   "$APP/venv/bin/pip" install -q --disable-pip-version-check --upgrade "pyserial>=3.5" "esptool>=5.0" "pillow>=10" && { ok=1; break; }
   echo "   pip failed, retrying in 10 s"; sleep 10
@@ -110,15 +138,18 @@ if [[ -f "$BOOTCFG" ]]; then
     /^\[/ { sect=$0 }
     (sect=="" || sect=="[all]" || sect ~ /^\[pi0/ || sect ~ /^\[pi02/) && /^[[:space:]]*dtoverlay=dwc2/ {
       print "# " $0 "   # disabled by ProtoPanda installer (uses dwc_otg)"; next }
-    { print }' "$BOOTCFG" >"$BOOTCFG.tmp" && [[ -s "$BOOTCFG.tmp" || ! -s "$BOOTCFG" ]] && cat "$BOOTCFG.tmp" >"$BOOTCFG"; rm -f "$BOOTCFG.tmp"
-  sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BOOTCFG"
+    { print }' "$BOOTCFG" >"$BOOTCFG.tmp" || cp "$BOOTCFG" "$BOOTCFG.tmp"
+  [[ -s "$BOOTCFG.tmp" || ! -s "$BOOTCFG" ]] || cp "$BOOTCFG" "$BOOTCFG.tmp"
+  sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BOOTCFG.tmp"
   GPIO_CFG=""
   # The Pi's default pull-down on the IO0 wire could make the ESP boot into its bootloader at
   # power-on; switch it to a pull-up as early as the Pi firmware allows.
   [[ -n "$ESP_BOOT_GPIO" ]] && GPIO_CFG="gpio=$ESP_BOOT_GPIO=ip,pu\n"
   [[ -n "$ESP_EN_GPIO" ]] && GPIO_CFG+="gpio=$ESP_EN_GPIO=ip,pu\n"
-  printf "\n# >>> ProtoPanda: ESP link on the GPIO UART\n[all]\nenable_uart=1\ndtoverlay=disable-bt\n${GPIO_CFG}# <<< ProtoPanda\n" >>"$BOOTCFG"
-  echo "   config.txt: enable_uart=1, dtoverlay=disable-bt (Bluetooth off, full UART on GPIO14/15)"
+  printf "\n# >>> ProtoPanda: ESP link on the GPIO UART\n[all]\nenable_uart=1\ndtoverlay=disable-bt\n${GPIO_CFG}# <<< ProtoPanda\n" >>"$BOOTCFG.tmp"
+  if put_if_changed "$BOOTCFG.tmp" "$BOOTCFG"; then
+    echo "   config.txt: enable_uart=1, dtoverlay=disable-bt (Bluetooth off, full UART on GPIO14/15)"
+  else echo "   config.txt already set up"; fi
 else
   warn "config.txt not found; add enable_uart=1 and dtoverlay=disable-bt yourself"
 fi
@@ -126,7 +157,7 @@ if [[ -f "$CMDLINE" ]]; then
   [[ -f "$CMDLINE.protopanda.bak" ]] || cp "$CMDLINE" "$CMDLINE.protopanda.bak"
   LINE="$(head -n1 "$CMDLINE" | tr -d '\r')"
   NEW="$(echo "$LINE" | sed -E 's/(^| )dwc_otg\.speed=[0-9]+//g; s/(^| )console=(serial0|ttyAMA0|ttyS0)(,[0-9]+)?//g; s/  +/ /g; s/^ +//; s/ +$//')"
-  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; echo "   cmdline.txt: removed the serial console and dwc_otg.speed"
+  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; REBOOT_NEEDED=1; echo "   cmdline.txt: removed the serial console and dwc_otg.speed"
   else echo "   cmdline.txt already clean"; fi
   if grep -Eq 'modules-load=[^ ]*(dwc2|g_ether|g_serial|libcomposite)' "$CMDLINE"; then
     warn "USB gadget mode is enabled in $CMDLINE (modules-load=dwc2/g_ether). Remove that part, or USB devices will not be seen."
@@ -301,14 +332,50 @@ if [[ "${FAST_BOOT:-1}" == 1 ]]; then
   if [[ -f "$BOOTCFG" ]]; then
     for kv in disable_splash=1 boot_delay=0 camera_auto_detect=0 display_auto_detect=0; do
       k="${kv%%=*}"
-      if grep -q "^$k=" "$BOOTCFG"; then sed -i "s/^$k=.*/$kv/" "$BOOTCFG"; else printf '%s\n' "$kv" >>"$BOOTCFG.pp_add"; fi
+      if grep -q "^$k=" "$BOOTCFG"; then
+        grep -qx "$kv" "$BOOTCFG" || { sed -i "s/^$k=.*/$kv/" "$BOOTCFG"; REBOOT_NEEDED=1; }
+      else printf '%s\n' "$kv" >>"$BOOTCFG.pp_add"; fi
     done
     if [[ -f "$BOOTCFG.pp_add" ]]; then
       { printf '\n[all]\n# ProtoPanda: faster boot\n'; cat "$BOOTCFG.pp_add"; } >>"$BOOTCFG"; rm -f "$BOOTCFG.pp_add"
+      REBOOT_NEEDED=1
     fi
     echo "   config.txt: no splash, no boot delay, no camera/display probing"
   fi
 fi
+
+# ─── 6c. one-click updates from the page ───────────────────────────────────
+# The bridge (not root) drops a checked bundle at $DATA/update/pending.ppu; this path unit then runs
+# the root updater, which installs it with this script in quick mode and rolls back if the page
+# doesn't come back.
+step "One-click updates (Update section on the page)"
+install -m 755 "$SRC/apply_update.py" /usr/local/sbin/protopanda-apply-update || warn "could not install the updater"
+mkdir -p "$DATA/update"; chown "$RUN_USER" "$DATA/update"
+cat >/etc/systemd/system/protopanda-update.path <<EOF
+[Unit]
+Description=Install a ProtoPanda update dropped by the web page
+
+[Path]
+PathExists=$DATA/update/pending.ppu
+Unit=protopanda-update.service
+
+[Install]
+WantedBy=multi-user.target
+EOF
+cat >/etc/systemd/system/protopanda-update.service <<EOF
+[Unit]
+Description=Install a ProtoPanda update (Pi app, then the bridge flashes the ESP)
+
+[Service]
+Type=oneshot
+Environment=PROTOPANDA_DATA=$DATA
+ExecStart=/usr/bin/python3 /usr/local/sbin/protopanda-apply-update
+TimeoutStartSec=1800
+EOF
+systemctl daemon-reload
+systemctl enable protopanda-update.path >/dev/null 2>&1 || warn "could not enable protopanda-update.path"
+[[ $QUICK == 1 ]] || systemctl restart protopanda-update.path >/dev/null 2>&1
+echo "   updates: page -> Update (GitHub when online, or upload a .ppu file)"
 
 # ─── 7. status helper ──────────────────────────────────────────────────────
 cat >/usr/local/bin/protopanda-status <<'EOF'
@@ -317,6 +384,7 @@ source /etc/protopanda.conf 2>/dev/null
 echo "Page:     http://$(hostname).local/   (on the hotspot: http://10.42.0.1/)"
 echo "Hotspot:  ${AP_SSID:-?}   password: $(sudo -n grep -s '^AP_PSK=' /etc/protopanda.conf | cut -d= -f2 || echo 'run with sudo')"
 echo "Wi-Fi:    $(nmcli -g GENERAL.CONNECTION dev show wlan0 2>/dev/null)  $(hostname -I)"
+echo "Version:  $(cat /opt/protopanda/VERSION 2>/dev/null || echo unknown)"
 echo "Service:  $(systemctl is-active protopanda)"
 echo "ESP link: $(readlink -f /dev/serial0 2>/dev/null || echo '/dev/serial0 missing (reboot after install?)')  console on it: $(grep -Eo 'console=(serial0|ttyAMA0)[^ ]*' /boot/firmware/cmdline.txt 2>/dev/null || echo none)"
 echo "USB:      $(grep -o 'dwc_otg.speed=[0-9]' /boot/firmware/cmdline.txt 2>/dev/null || echo 'high speed')"
@@ -328,6 +396,14 @@ EOF
 chmod 755 /usr/local/bin/protopanda-status
 
 # ─── done ──────────────────────────────────────────────────────────────────
+[[ $REBOOT_NEEDED == 1 ]] && touch /run/protopanda-reboot-needed
+if [[ $QUICK == 1 ]]; then
+  echo; echo "Quick update done: version $(cat "$APP/VERSION"), service $(systemctl is-active protopanda)."
+  ((${#WARNINGS[@]})) && for w in "${WARNINGS[@]}"; do echo "   warning: $w"; done
+  [[ $REBOOT_NEEDED == 1 ]] && echo "Boot settings changed: reboot once when convenient."
+  sync
+  exit 0
+fi
 HOST="$(hostname)"
 sleep 2
 SVC="$(systemctl is-active protopanda)"

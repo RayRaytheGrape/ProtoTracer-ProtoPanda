@@ -183,15 +183,30 @@
   </details>
 </section>
 
-<section>
-  <h2>Firmware</h2>
-  <input type="file" id="fw" accept=".bin">
+<section id="update">
+  <h2>Update</h2>
+  <div class="sub" id="updVer">Pi – · ESP –</div>
+  <div class="seg" style="margin-top:8px">
+    <button id="updCheck">Check for updates</button><button id="updOnline" class="sel">Update from GitHub</button>
+  </div>
+  <div class="small" id="updLatest" style="margin:6px 0"></div>
+  <div class="small" style="margin:8px 0 4px">No internet (hotspot)? Get the <b>.ppu</b> file on your phone from
+    <a id="updRelLink" href="#" target="_blank" style="color:var(--acc)">the releases page</a>, then pick it here:</div>
+  <input type="file" id="updFile" accept=".ppu,.gz,.tgz,.bin,application/gzip,application/octet-stream">
+  <button id="updUpload" style="width:100%;margin-top:6px">Install this file</button>
+  <label class="small" style="display:block;margin-top:6px"><input type="checkbox" id="updForce"> Reinstall even if it's the same version</label>
+  <div class="sub" id="updState" style="margin-top:8px"></div>
+  <div class="bar hidden" id="updBar"><i></i></div>
+  <details style="margin-top:8px"><summary>Last update log</summary><pre id="updLog" style="height:180px"></pre></details>
+  <details style="margin-top:4px"><summary>Flash a firmware .bin by hand</summary>
+  <input type="file" id="fw" accept=".bin" style="margin-top:6px">
   <div class="seg" style="margin-top:8px">
     <button data-fwmode="update" class="sel">Update (0x10000)</button><button data-fwmode="full">Full image (0x0)</button>
   </div>
   <div class="small" style="margin:6px 0">Update keeps your settings. Full image erases them; use it only for a first install or when the faces changed.</div>
   <button id="flashBtn" style="width:100%">Flash ESP</button>
   <div class="sub" id="flashState" style="margin-top:6px"></div>
+  </details>
 </section>
 
 <section>
@@ -404,6 +419,75 @@ function connectEvents() {
   es.onerror = () => { setLink(false); es.close(); setTimeout(connectEvents, 3000); };
 }
 connectEvents();
+
+// ── one-click update ──
+(() => {
+  let upd = null, waitBack = 0;
+  const show = (t) => $("#updState").textContent = t;
+  function render() {
+    if (!upd) return;
+    $("#updVer").textContent = `Pi ${upd.pi} · ESP ${status.fw || upd.fw || "?"}`;
+    $("#updRelLink").href = upd.releases;
+    const L = upd.latest;
+    if (L) $("#updLatest").textContent = L.error ? L.error
+      : `Latest: ${L.name}${L.tag && L.tag !== L.name ? " (" + L.tag + ")" : ""} · ${(L.size/1048576).toFixed(1)} MB`
+        + (L.tag === upd.pi ? " · this Pi already has it" : "");
+    const st = upd.state || {};
+    if (st.msg) show(st.msg);
+    else if (upd.result) show(upd.result.msg);
+    const bar = $("#updBar"); bar.classList.toggle("hidden", st.pct == null);
+    bar.querySelector("i").style.width = (st.pct || 0) + "%";
+  }
+  async function load(q) {
+    const r = await fetch("/api/update" + (q || "")).catch(() => null);
+    if (r && r.ok) { upd = await r.json(); render(); return true; }
+    return false;
+  }
+  async function loadLog() {
+    const r = await fetch("/api/update/log").catch(() => null);
+    if (r && r.ok) $("#updLog").textContent = await r.text();
+  }
+  // While the Pi installs, the bridge restarts: keep polling until it answers again.
+  async function waitForRestart() {
+    if (waitBack) return;
+    waitBack = Date.now();
+    await new Promise(r => setTimeout(r, 4000));
+    while (Date.now() - waitBack < 240000) {
+      const ok = await load();
+      if (ok && upd && !upd.applying && upd.state.phase !== "installing") break;
+      if (!ok) show("Installing… the Pi page restarts, it comes back by itself.");
+      await new Promise(r => setTimeout(r, 3000));
+    }
+    waitBack = 0; loadLog();
+  }
+  $("#updCheck").onclick = async () => { show("Checking GitHub…"); await load("?check=force"); if (upd && !upd.state.msg) show(""); };
+  $("#updOnline").onclick = async () => {
+    show("Starting…");
+    const r = await fetch("/api/update/online", {method:"POST", body: JSON.stringify({force: $("#updForce").checked})}).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {error: "Pi not reachable"};
+    if (!r || !r.ok) show(j.error || "failed");
+  };
+  $("#updUpload").onclick = async () => {
+    const f = $("#updFile").files[0];
+    if (!f) return show("Pick the .ppu file first (or a firmware .bin).");
+    show(`Uploading ${(f.size/1048576).toFixed(1)} MB…`);
+    const r = await fetch(`/api/update/upload?name=${encodeURIComponent(f.name)}&force=${$("#updForce").checked ? 1 : 0}`,
+                          {method:"POST", body:f}).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {error: "Pi not reachable"};
+    if (!r || !r.ok) show(j.error || "upload failed");
+  };
+  const hook = () => {
+    // the main EventSource is recreated on errors; listen on our own for update events
+    const es = new EventSource("/events");
+    es.addEventListener("update", e => { upd = JSON.parse(e.data); render();
+      if (upd.state.phase === "installing") waitForRestart();
+      if (["done","error"].includes(upd.state.phase)) loadLog(); });
+    es.addEventListener("status", e => { const s = JSON.parse(e.data); if (upd && s.fw !== upd.fw) { upd.fw = s.fw; render(); } });
+    es.onerror = () => { es.close(); setTimeout(hook, 3000); };
+  };
+  load().then(() => { loadLog(); if (upd && upd.applying) waitForRestart(); });
+  hook();
+})();
 </script>
 <script>
 // ── Radio (SDR) ──
