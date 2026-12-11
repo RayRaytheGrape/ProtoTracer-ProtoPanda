@@ -459,6 +459,8 @@ def make_handler(bridge):
             fit = obj.get("fit") if obj.get("fit") in ("fit", "fill", "stretch") else "fit"
             if url.path == "/api/media/play":
                 ok, err = m.play(obj.get("name", ""), fit)
+            elif url.path == "/api/media/testcard":
+                ok, err = m.play_testcard()
             elif url.path == "/api/media/orient":
                 ok, err = m.set_orient(obj.get("rotate"), obj.get("mirror")), None
             elif url.path == "/api/media/stop":

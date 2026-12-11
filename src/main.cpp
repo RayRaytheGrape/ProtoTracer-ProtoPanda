@@ -750,6 +750,15 @@ void setup()
   // HUB75 boot tests, asset checks and the factory indicator delay.
   const bool fsReady = RemoteFileSync::EnsureFsMounted();
   if (fsReady) SdImport::Run();  // no-op unless BoardPins.h defines SD pins
+#ifdef PROTOPANDA
+  PiLink::setColorOrder = [](const char *order) {
+    String o(order);
+    o.toUpperCase();
+    if (o.indexOf('R') < 0 || o.indexOf('G') < 0 || o.indexOf('B') < 0) return false;
+    userConfig.hub75_color_order = o;
+    return SaveUserConfig(userConfig);
+  };
+#endif
   MediaService::card = SdImport::Card();  // saved clips go to the SD card when one is mounted
   MediaService::cardFree = SdImport::FreeBytes;
   const bool hadLocalUserConfig = fsReady && LittleFS.exists(kUserConfigPath);

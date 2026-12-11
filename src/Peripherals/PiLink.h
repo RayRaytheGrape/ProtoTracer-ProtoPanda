@@ -154,6 +154,8 @@ namespace PiLink
     inline uint32_t lastStatusMs = 0;
     inline uint32_t lastSignature = 0;
     inline uint32_t lastCommandMs = 0;
+    // Set from main.cpp (needs the user config): saves the HUB75 colour order, applied on reboot.
+    inline bool (*setColorOrder)(const char *) = nullptr;
 
     inline void Send(size_t len)
     {
@@ -208,7 +210,7 @@ namespace PiLink
             "\"led\":[{\"mode\":\"%s\",\"hue\":%u},{\"mode\":\"%s\",\"hue\":%u}],\"ledBright\":%u,\"ledLink\":%s,"
             "\"mic\":%s,\"micLevel\":%.2f,\"boop\":%s,\"booped\":%s,\"remote\":%s,\"fan\":%u,"
             "\"fav\":[%u,%u,%u,%u],\"game\":\"%s\",\"score\":%lu,\"gameOver\":%s,"
-            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s}",
+            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s,\"colorOrder\":\"%s\"}",
             unsigned(Menu::GetFaceState()), name, unsigned(OledMenu::FaceCount()), unsigned(Menu::GetBrightness()),
             ModeKey(LedStrips::GetMode(0)), unsigned(LedStrips::GetHue(0)), ModeKey(LedStrips::GetMode(1)), unsigned(LedStrips::GetHue(1)),
             unsigned(LedStrips::GetBrightness()), OledMenu::ledLink ? "true" : "false",
@@ -220,7 +222,7 @@ namespace PiLink
             g == Games::Id::None ? "" : Games::Name(g), static_cast<unsigned long>(Games::Score()), Games::IsOver() ? "true" : "false",
             OledMenu::fps, unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
             static_cast<unsigned long>(millis() / 1000), OLED_MENU_VERSION,
-            MediaService::ModeName(), mediaName, MediaService::OnCard() ? "true" : "false");
+            MediaService::ModeName(), mediaName, MediaService::OnCard() ? "true" : "false", gHub75ColorOrder.c_str());
         Send(n);
         lastStatusMs = millis();
     }
@@ -351,6 +353,19 @@ namespace PiLink
                 OledMenu::Go(OledMenu::Screen::Playing);
                 OledMenu::lastInputMs = millis();
             }
+        }
+        else if (!strcmp(cmd, "colororder"))
+        {
+            // Panel colour order as seen in the boot test (R, G, B shown in this order), e.g. "RBG".
+            const char *v = doc["v"] | "";
+            bool valid = strlen(v) == 3;
+            for (int i = 0; valid && i < 3; ++i) valid = strchr("RGBrgb", v[i]) != nullptr;
+            if (!valid || !setColorOrder || !setColorOrder(v)) { Reply(false, cmd, "bad order"); return; }
+            Reply(true, cmd);
+            if (OledMenu::dirty) OledMenu::Save();
+            Serial.flush();
+            delay(100);
+            ESP.restart();
         }
         else if (!strcmp(cmd, "download"))
         {

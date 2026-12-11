@@ -125,6 +125,14 @@
   <div class="row"><label>Mic level</label><div class="meter"><i id="micBar"></i></div></div>
   <div class="row"><label>Boop</label><div class="seg" style="flex:1"><button data-boop="1">On</button><button data-boop="0">Off</button></div></div>
   <div class="row"><label>Fan</label><input id="fan" type="range" min="0" max="10"><span class="val" id="fanV"></span></div>
+  <details style="margin-top:8px"><summary>Colours look wrong?</summary>
+    <div class="small" style="margin:6px 0">Tap Colour test: the panels should show <b style="color:#f55">red</b> | <b style="color:#5f5">green</b> | <b style="color:#59f">blue</b> from left to right. Pick the colours you actually see, in that order, and apply. The head restarts with the fix for faces, games and media alike.</div>
+    <div class="row"><button id="testCard" style="flex:1">Colour test</button>
+      <select id="colorOrder" style="flex:1;font:inherit;color:var(--text);background:#1d2535;border:1px solid var(--line);border-radius:10px;padding:9px">
+        <option value="RGB">red green blue (normal)</option><option value="RBG">red blue green</option><option value="GRB">green red blue</option>
+        <option value="GBR">green blue red</option><option value="BRG">blue red green</option><option value="BGR">blue green red</option></select></div>
+    <button id="colorApply" style="width:100%">Apply &amp; restart head</button>
+  </details>
 </section>
 
 <section>
@@ -336,6 +344,16 @@ $("#syncGo").onclick = async () => {
 };
 fetch("/api/media?head=1").then(r => r.json()).then(m => { media = m; renderMedia(); }).catch(() => {});
 
+$("#testCard").onclick = () => mpost("testcard");
+$("#colorApply").onclick = async () => {
+  const order = $("#colorOrder").value;
+  // what you saw is relative to the current fix, so combine the two
+  const cur = (status.colorOrder || "RGB").toUpperCase(), seen = order;
+  const combined = [0,1,2].map(i => seen["RGB".indexOf(cur[i])]).join("");
+  if (combined === cur && !confirm("That matches the current setting. Restart anyway?")) return;
+  await cmd({cmd:"colororder", v: combined});
+  toast(`Colour order ${combined} saved, the head is restarting…`);
+};
 $("#logPause").onclick = () => { logPaused = !logPaused; $("#logPause").textContent = logPaused ? "Resume" : "Pause"; };
 $("#logClear").onclick = () => $("#log").textContent = "";
 

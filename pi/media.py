@@ -473,6 +473,12 @@ class Media:
         self._start_source({"name": "Text: " + text[:24], "frames": frames, "replay": ("text", (text, color, speed))})
         return True, None
 
+    def play_testcard(self):
+        """Three bars, red | green | blue, to read the panel's colour order."""
+        row = bytes([255, 0, 0]) * 21 + bytes([0, 255, 0]) * 22 + bytes([0, 0, 255]) * 21
+        self._start_source({"name": "Colour test", "frames": [(row * H, 1000)]})
+        return True, None
+
     def _start_source(self, src):
         self.source = src
         self.source_gen += 1
