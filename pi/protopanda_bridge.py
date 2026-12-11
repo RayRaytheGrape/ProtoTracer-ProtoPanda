@@ -263,9 +263,13 @@ class Bridge:
             self.add_log("[flash] asking the firmware to reboot into the bootloader")
             self.send({"cmd": "download"})
             if self.boot_gpio is not None and self.en_gpio is None:
-                # backup in case the firmware is crash-looping and missed the command
+                # Backup for firmware that can't do "download" (older than pp-step6a) or is
+                # crash-looping: hold IO0 low and restart it, then wait for a reset (RESET button).
                 self._pin(self.boot_gpio, True)
                 self.holding_boot = True
+                time.sleep(0.2)
+                self.send({"cmd": "reboot"})
+                self.add_log("[flash] holding BOOT low; if nothing happens, press RESET on the board once")
             time.sleep(1.0)
             return True
         if self.en_gpio is not None and self.boot_gpio is not None:
@@ -330,7 +334,7 @@ class Bridge:
                 cmd = [sys.executable, os.path.join(HERE, "esp_flash.py"), "--port", port,
                        "--offset", offset, "--file", path]
                 if self.holding_boot:
-                    cmd += ["--wait", "30", "--release-gpio", str(self.boot_gpio)]
+                    cmd += ["--wait", "60", "--release-gpio", str(self.boot_gpio)]
             self.add_log(f"[flash] {' '.join(cmd[2:])}")
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             for line in proc.stdout:
