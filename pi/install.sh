@@ -110,7 +110,7 @@ if [[ -f "$BOOTCFG" ]]; then
     /^\[/ { sect=$0 }
     (sect=="" || sect=="[all]" || sect ~ /^\[pi0/ || sect ~ /^\[pi02/) && /^[[:space:]]*dtoverlay=dwc2/ {
       print "# " $0 "   # disabled by ProtoPanda installer (uses dwc_otg)"; next }
-    { print }' "$BOOTCFG" >"$BOOTCFG.tmp" && cat "$BOOTCFG.tmp" >"$BOOTCFG" && rm -f "$BOOTCFG.tmp"
+    { print }' "$BOOTCFG" >"$BOOTCFG.tmp" && [[ -s "$BOOTCFG.tmp" || ! -s "$BOOTCFG" ]] && cat "$BOOTCFG.tmp" >"$BOOTCFG"; rm -f "$BOOTCFG.tmp"
   sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BOOTCFG"
   GPIO_CFG=""
   # The Pi's default pull-down on the IO0 wire could make the ESP boot into its bootloader at
@@ -355,3 +355,4 @@ cat <<EOF
 ================================================================
 EOF
 sleep 1   # let the log finish writing
+sync      # the boot partition is FAT: make sure config.txt is on the card before any power cut
