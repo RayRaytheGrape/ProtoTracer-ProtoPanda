@@ -101,7 +101,12 @@ if [[ -f "$BOOTCFG" ]]; then
       print "# " $0 "   # disabled by ProtoPanda installer (uses dwc_otg)"; next }
     { print }' "$BOOTCFG" >"$BOOTCFG.tmp" && cat "$BOOTCFG.tmp" >"$BOOTCFG" && rm -f "$BOOTCFG.tmp"
   sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BOOTCFG"
-  printf '\n# >>> ProtoPanda: ESP link on the GPIO UART\n[all]\nenable_uart=1\ndtoverlay=disable-bt\n# <<< ProtoPanda\n' >>"$BOOTCFG"
+  GPIO_CFG=""
+  # The Pi's default pull-down on the IO0 wire could make the ESP boot into its bootloader at
+  # power-on; switch it to a pull-up as early as the Pi firmware allows.
+  [[ -n "$ESP_BOOT_GPIO" ]] && GPIO_CFG="gpio=$ESP_BOOT_GPIO=ip,pu\n"
+  [[ -n "$ESP_EN_GPIO" ]] && GPIO_CFG+="gpio=$ESP_EN_GPIO=ip,pu\n"
+  printf "\n# >>> ProtoPanda: ESP link on the GPIO UART\n[all]\nenable_uart=1\ndtoverlay=disable-bt\n${GPIO_CFG}# <<< ProtoPanda\n" >>"$BOOTCFG"
   echo "   config.txt: enable_uart=1, dtoverlay=disable-bt (Bluetooth off, full UART on GPIO14/15)"
 else
   warn "config.txt not found; add enable_uart=1 and dtoverlay=disable-bt yourself"

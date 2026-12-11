@@ -63,6 +63,8 @@ class Bridge:
         self.baud_locked = bool(baud)    # --baud given: never switch
         self.opened_at = 0.0
         self.last_pp = 0.0
+        self.silent_tries = 0
+        self.last_kick = 0.0
         self.en_gpio = en_gpio
         self.boot_gpio = boot_gpio
         self.ser = None
@@ -155,8 +157,18 @@ class Bridge:
                 self._close()
                 continue
             # No "#PP" line for a while: the firmware may use the other speed (old builds: 115200).
+            # Still silent after trying both speeds: the ESP may be sitting in its ROM bootloader
+            # (e.g. IO0 read low at power-on through the recovery wire). Restart it, once a minute.
+            if (self.connected and not self.last_pp and self.silent_tries >= 2
+                    and time.time() - self.last_kick > 60 and not is_usb_port(self.ser.port)):
+                self.last_kick = time.time()
+                self.silent_tries = 0
+                self._kick(self.ser.port)
+                buf = b""
+                continue
             if (not self.baud_locked and self.connected and not self.last_pp
                     and time.time() - self.opened_at > 4):
+                self.silent_tries += 1
                 self.baud = OLD_BAUD if self.baud == FAST_BAUD else FAST_BAUD
                 self.add_log(f"[bridge] no answer, trying {self.baud} baud")
                 self._close()
@@ -242,7 +254,7 @@ class Bridge:
         """Open-drain style: drive low to assert, input (released) otherwise. Never drives high."""
         if gpio is None:
             return
-        subprocess.run(["pinctrl", "set", str(gpio)] + (["op", "dl"] if low else ["ip", "pn"]),
+        subprocess.run(["pinctrl", "set", str(gpio)] + (["op", "dl"] if low else ["ip", "pu"]),
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _enter_bootloader(self, port):
@@ -277,6 +289,16 @@ class Bridge:
         self.add_log("[flash] firmware not answering. Hold BOOT, tap RESET, release BOOT on the board, then retry"
                      " (or wire Pi GPIO17 to EN and GPIO27 to IO0 for automatic recovery). Trying anyway...")
         return False
+
+    def _kick(self, port):
+        self._close()
+        self._pin(self.boot_gpio, False)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "esp_flash.py"), "--port", port, "--kick"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        if "restarted it" in r.stdout:
+            self.add_log("[bridge] the ESP was stuck in its bootloader (IO0 low at power-on?); restarted it")
+        else:
+            self.add_log("[bridge] ESP not answering at 921600 or 115200 baud; check the TX/RX/GND wires")
 
     def _reset_esp(self):
         if self.en_gpio is not None:
