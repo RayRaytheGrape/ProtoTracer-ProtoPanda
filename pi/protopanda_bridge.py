@@ -3,7 +3,7 @@
 
 - Talks to the ESP32-S3 over its USB-serial port (the same port you flash from).
 - Serves a phone-friendly control page (faces, favourites, brightness, LEDs, mic,
-  fan, games, remote buttons) on http://protopanda.local/ .
+  fan, games, remote buttons) on http://<hostname>.local/ .
 - Streams the ESP's serial log live to the page.
 - Flashes new firmware wirelessly: upload a .bin on the page, the bridge closes the
   serial port, runs esptool, and reopens it.
