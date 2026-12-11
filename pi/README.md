@@ -105,7 +105,7 @@ How it works: the bridge (normal user) checks the file and drops it at `/var/lib
 so keep the hotspot password private.
 
 Making a release: run the **ProtoPanda update bundle** workflow in the repo's Actions tab, or push a tag named
-`pp-...`; it builds the firmware, makes the bundle and publishes the release. By hand:
+`pp-...`, or change `RELEASE.txt` at the repo root and push; it builds the firmware, makes the bundle and publishes the release. By hand:
 `python3 tools/make_update_bundle.py` (after `pio run -e protopanda`) writes `dist/protopanda-update-<version>.ppu`
 and `dist/protopanda-pi.tar.gz`. Bump `OLED_MENU_VERSION` for new firmware: that's what the Pi compares.
 

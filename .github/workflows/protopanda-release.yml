@@ -4,7 +4,8 @@ name: ProtoPanda update bundle
 # The Pi page's "Update from GitHub" button installs the latest release (Pi app first, then it
 # flashes the ESP over the wires if the firmware changed).
 #
-# Start it from the Actions tab (Run workflow, pick the branch), or push a tag named pp-...
+# Start it from the Actions tab (Run workflow, pick the branch), push a tag named pp-..., or change
+# RELEASE.txt (its first line is the version, e.g. pp-20261211a) on any branch and push.
 on:
   workflow_dispatch:
     inputs:
@@ -14,6 +15,8 @@ on:
         default: ""
   push:
     tags: ["pp-*"]
+    branches: ["**"]
+    paths: ["RELEASE.txt"]
 
 permissions:
   contents: write
@@ -51,6 +54,7 @@ jobs:
         id: v
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then V="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == push && -f RELEASE.txt ]]; then V="$(head -n1 RELEASE.txt | tr -d '[:space:]')"
           else V="pp-$(date -u +%Y%m%d-%H%M)-$(git rev-parse --short HEAD)"; fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
 
