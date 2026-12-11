@@ -28,7 +28,7 @@ import threading
 import time
 
 try:
-    from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
+    from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageSequence
 except ImportError:  # the page still works for live frames; conversions report the error
     Image = None
 
@@ -85,7 +85,7 @@ def safe_name(name):
 
 def _orient_img(im, orient):
     """orient = (rotate degrees clockwise: 0/90/180/270, mirror: bool)."""
-    rot, mirror = orient or (0, False)
+    rot, mirror = (orient or (0, False))[:2]
     if mirror:
         im = ImageOps.mirror(im)
     if rot == 90:
@@ -103,8 +103,53 @@ def orient_frame(rgb, orient, fit="fit"):
         return rgb
     im = _orient_img(Image.frombytes("RGB", (W, H), bytes(rgb)), orient)
     if im.size != (W, H):
-        im = _fit_image(im, fit)
+        im = _fit_image(im, fit, (0, False, False))
     return im.tobytes()
+
+
+# ── making 64x32 look good on LEDs ──
+# Shrinking a picture to 64x32 averages neighbouring colours together, which makes it look
+# washed out and soft on the panels. "Enhance" (on by default) puts some of that back:
+# a little more saturation and contrast, a light sharpen, near-black pushed to real black
+# (dim noise glows on LEDs), and an ordered dither so gradients don't band when the frame is
+# cut down to RGB565 for the ESP. Pixel art (small sources) is scaled with hard edges instead.
+_BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
+_DITHER = None
+
+
+def _dither_pattern():
+    global _DITHER
+    if _DITHER is None:
+        im = Image.new("RGB", (W, H))
+        im.putdata([(_BAYER4[y & 3][x & 3] // 2, _BAYER4[y & 3][x & 3] // 4, _BAYER4[y & 3][x & 3] // 2)
+                    for y in range(H) for x in range(W)])
+        _DITHER = im
+    return _DITHER
+
+
+_BLACK_LUT = [0 if v < 8 else v for v in range(256)] * 3
+
+
+def finish_frame(im, enhance=True, pixel_art=False):
+    """Final touch for a 64x32 RGB frame (PIL image)."""
+    if not enhance:
+        return im
+    im = ImageEnhance.Color(im).enhance(1.3)
+    im = ImageEnhance.Contrast(im).enhance(1.08)
+    if not pixel_art:
+        im = im.filter(ImageFilter.UnsharpMask(radius=1, percent=60, threshold=2))
+    im = im.point(_BLACK_LUT)
+    return ImageChops.add(im, _dither_pattern())
+
+
+def finish_bytes(rgb, enhance=True):
+    if not enhance or Image is None:
+        return rgb
+    return finish_frame(Image.frombytes("RGB", (W, H), bytes(rgb)), True).tobytes()
+
+
+def _enhance_of(orient):
+    return bool(orient[2]) if orient and len(orient) > 2 else True
 
 
 def _fit_image(im, fit, orient=None):
@@ -113,14 +158,18 @@ def _fit_image(im, fit, orient=None):
     im = Image.alpha_composite(bg, im).convert("RGB")
     if orient:
         im = _orient_img(im, orient)
+    # Small sources (sprites, pixel art, emoji) keep hard pixel edges; photos get Lanczos.
+    pixel_art = im.width <= 2 * W and im.height <= 2 * H
+    rs = Image.NEAREST if pixel_art else Image.LANCZOS
     if fit == "stretch":
-        return im.resize((W, H), Image.LANCZOS)
-    if fit == "fill":
-        return ImageOps.fit(im, (W, H), Image.LANCZOS)
-    im = ImageOps.contain(im, (W, H), Image.LANCZOS)
-    canvas = Image.new("RGB", (W, H))
-    canvas.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
-    return canvas
+        out = im.resize((W, H), rs)
+    elif fit == "fill":
+        out = ImageOps.fit(im, (W, H), rs)
+    else:
+        im = ImageOps.contain(im, (W, H), rs)
+        out = Image.new("RGB", (W, H))
+        out.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
+    return finish_frame(out, _enhance_of(orient), pixel_art)
 
 
 def image_frames(path, fit="fit", orient=None):
@@ -138,7 +187,7 @@ def image_frames(path, fit="fit", orient=None):
 
 
 def _ffmpeg_filter(fit, fps, orient=None):
-    rot, mirror = orient or (0, False)
+    rot, mirror = (orient or (0, False))[:2]
     pre = ["hflip"] if mirror else []
     pre += {90: ["transpose=1"], 180: ["hflip", "vflip"], 270: ["transpose=2"]}.get(rot, [])
     if fit == "stretch":
@@ -160,13 +209,14 @@ def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False, ori
     cmd += ["-i", path, "-an", "-sn", "-vf", _ffmpeg_filter(fit, fps, orient), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     count = 0
+    enhance = _enhance_of(orient)
     try:
         while limit is None or count < limit:
             data = proc.stdout.read(FRAME_BYTES)
             if len(data) < FRAME_BYTES:
                 break
             count += 1
-            yield data
+            yield finish_bytes(data, enhance)
     finally:
         proc.kill()
         proc.wait()
@@ -306,16 +356,21 @@ class Media:
         return {"playing": src["name"] if src else ("Live feed" if live else ""),
                 "loading": self.loading, "streaming": self.streaming, "fps": round(self.fps, 1), "job": self.job,
                 "rotate": self.settings["rotate"], "mirror": self.settings["mirror"],
+                "enhance": self.settings.get("enhance", True),
                 "head": self.head, "library": self.library()}
 
     def orient(self):
-        return (int(self.settings.get("rotate", 0)) % 360, bool(self.settings.get("mirror")))
+        """(rotate, mirror, enhance): everything that changes how a file is converted."""
+        return (int(self.settings.get("rotate", 0)) % 360, bool(self.settings.get("mirror")),
+                bool(self.settings.get("enhance", True)))
 
-    def set_orient(self, rotate=None, mirror=None):
+    def set_orient(self, rotate=None, mirror=None, enhance=None):
         if rotate is not None:
             self.settings["rotate"] = int(rotate) % 360 // 90 * 90
         if mirror is not None:
             self.settings["mirror"] = bool(mirror)
+        if enhance is not None:
+            self.settings["enhance"] = bool(enhance)
         try:
             with open(self.settings_path, "w") as f:
                 json.dump(self.settings, f)
@@ -710,6 +765,24 @@ class Media:
             return False, "another transfer is running"
         threading.Thread(target=self._save_worker, args=(name, slot, fit), daemon=True).start()
         return True, None
+
+    def save_all_to_head(self, fit="fit"):
+        """Copies every library item that isn't on the head yet, one after another."""
+        if self.job:
+            return False, "another transfer is running"
+        threading.Thread(target=self._save_all_worker, args=(fit,), daemon=True).start()
+        return True, None
+
+    def _save_all_worker(self, fit):
+        self.refresh_head()
+        have = {str(c.get("name", "")) for c in self.head.get("clips", [])}
+        todo = [i["name"] for i in self.library() if os.path.splitext(i["name"])[0] not in have]
+        self.bridge.add_log(f"[media] copying {len(todo)} item(s) onto the head")
+        for name in todo:
+            if self.free_slot() is None:
+                self.bridge.add_log("[media] the head is full; stopped copying")
+                break
+            self._save_worker(name, None, fit)
 
     def _save_worker(self, name, slot, fit):
         try:

@@ -574,7 +574,7 @@ def make_handler(bridge):
             elif url.path == "/api/media/testcard":
                 ok, err = m.play_testcard()
             elif url.path == "/api/media/orient":
-                ok, err = m.set_orient(obj.get("rotate"), obj.get("mirror")), None
+                ok, err = m.set_orient(obj.get("rotate"), obj.get("mirror"), obj.get("enhance")), None
             elif url.path == "/api/media/stop":
                 ok, err = m.stop(), None
             elif url.path == "/api/media/delete":
@@ -586,6 +586,8 @@ def make_handler(bridge):
             elif url.path == "/api/media/save":
                 slot = obj.get("slot")
                 ok, err = m.save_to_head(obj.get("name", ""), None if slot is None else int(slot), fit)
+            elif url.path == "/api/media/save_all":
+                ok, err = m.save_all_to_head(fit)
             elif url.path == "/api/media/head/play":
                 r = m.head_play(obj.get("slot"), obj.get("builtin"))
                 ok, err = bool(r.get("ok")), r.get("error")

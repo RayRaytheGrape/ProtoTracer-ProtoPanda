@@ -74,6 +74,14 @@ sudo protopanda-status     # same, plus the hotspot password
   15 fps and trimmed to fit. Saved clips are listed under *On the head* with the built-in ones.
 - Back, Left or Right on the remote (on the home screen) returns to the face.
 
+## Media look and the head's SD card
+- **Enhance** (on by default, next to the rotate buttons): a bit more saturation and contrast, a light sharpen,
+  near-black pushed to black, and an ordered dither so gradients don't band. Small sources (pixel art,
+  sprites up to 128x64) are scaled with hard edges. Turn it off for already-tuned 64x32 art.
+- **Copy whole library to the head** saves everything that isn't on the head yet, so it all plays with the Pi off.
+- The head's SD card must be **FAT32** (exFAT isn't supported by the firmware). Cards up to 32 GB format as FAT32
+  normally; for bigger ones use a FAT32 formatter. Clips go in `/media`, faces in `/prototracer/`.
+
 ## Flashing from the page
 - **Update (0x10000)**: the normal firmware file (`...-update-0x10000.bin`). Keeps settings.
 - **Full image (0x0)**: the merged image (`...-full.bin`). Erases saved settings.
