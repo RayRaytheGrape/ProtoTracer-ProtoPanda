@@ -83,10 +83,36 @@ def safe_name(name):
 
 # ── conversion ──────────────────────────────────────────────────────────────
 
-def _fit_image(im, fit):
+def _orient_img(im, orient):
+    """orient = (rotate degrees clockwise: 0/90/180/270, mirror: bool)."""
+    rot, mirror = orient or (0, False)
+    if mirror:
+        im = ImageOps.mirror(im)
+    if rot == 90:
+        im = im.transpose(Image.ROTATE_270)     # PIL's ROTATE_* turn counter-clockwise
+    elif rot == 180:
+        im = im.transpose(Image.ROTATE_180)
+    elif rot == 270:
+        im = im.transpose(Image.ROTATE_90)
+    return im
+
+
+def orient_frame(rgb, orient, fit="fit"):
+    """Applies rotation/mirror to a finished 64x32 RGB24 frame (text, live feeds)."""
+    if not orient or (orient[0] == 0 and not orient[1]) or Image is None:
+        return rgb
+    im = _orient_img(Image.frombytes("RGB", (W, H), bytes(rgb)), orient)
+    if im.size != (W, H):
+        im = _fit_image(im, fit)
+    return im.tobytes()
+
+
+def _fit_image(im, fit, orient=None):
     im = im.convert("RGBA")
     bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
     im = Image.alpha_composite(bg, im).convert("RGB")
+    if orient:
+        im = _orient_img(im, orient)
     if fit == "stretch":
         return im.resize((W, H), Image.LANCZOS)
     if fit == "fill":
@@ -97,7 +123,7 @@ def _fit_image(im, fit):
     return canvas
 
 
-def image_frames(path, fit="fit"):
+def image_frames(path, fit="fit", orient=None):
     """[(rgb bytes, delay ms)] for a still image or animated GIF/WebP/PNG."""
     if Image is None:
         raise RuntimeError("Pillow is not installed (re-run install.sh)")
@@ -105,30 +131,33 @@ def image_frames(path, fit="fit"):
     with Image.open(path) as im:
         for frame in ImageSequence.Iterator(im):
             delay = int(frame.info.get("duration", im.info.get("duration", 100)) or 100)
-            frames.append((_fit_image(frame, fit).tobytes(), max(20, min(delay, 60000))))
+            frames.append((_fit_image(frame, fit, orient).tobytes(), max(20, min(delay, 60000))))
             if len(frames) >= MAX_CLIP_FRAMES:
                 break
     return frames
 
 
-def _ffmpeg_filter(fit, fps):
+def _ffmpeg_filter(fit, fps, orient=None):
+    rot, mirror = orient or (0, False)
+    pre = ["hflip"] if mirror else []
+    pre += {90: ["transpose=1"], 180: ["hflip", "vflip"], 270: ["transpose=2"]}.get(rot, [])
     if fit == "stretch":
         scale = f"scale={W}:{H}:flags=area"
     elif fit == "fill":
         scale = f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=area,crop={W}:{H}"
     else:
         scale = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=area,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
-    return f"fps={fps},{scale}"
+    return ",".join([f"fps={fps}"] + pre + [scale])
 
 
-def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False):
+def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False, orient=None):
     """Yields 64x32 RGB24 frames decoded by ffmpeg."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg is not installed (re-run install.sh)")
     cmd = ["ffmpeg", "-loglevel", "error", "-nostdin"]
     if realtime:
         cmd += ["-re"]
-    cmd += ["-i", path, "-an", "-vf", _ffmpeg_filter(fit, fps), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    cmd += ["-i", path, "-an", "-sn", "-vf", _ffmpeg_filter(fit, fps, orient), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     count = 0
     try:
@@ -193,6 +222,19 @@ class Media:
         self.job = None                          # save/sync progress
         self.head = {"clips": [], "builtins": [], "card": False, "free_bytes": 0, "slots": 0}
         self.fps = 0.0
+        self.loading = ""                         # name shown as "loading" until its first frame is on the panels
+        self.cache = {}                           # (path, mtime, fit, orient) -> frames, a few recent clips
+        self.cache_order = []
+        self.thumbs = os.path.join(self.dir, ".thumbs")
+        os.makedirs(self.thumbs, exist_ok=True)
+        self.settings_path = os.path.join(os.path.dirname(self.dir.rstrip("/")) or self.dir, "media-settings.json")
+        self.settings = {"rotate": 0, "mirror": False}
+        try:
+            with open(self.settings_path) as f:
+                self.settings.update(json.load(f))
+        except (OSError, ValueError):
+            pass
+        self.stream_started = 0.0
         threading.Thread(target=self._worker, daemon=True).start()
         threading.Thread(target=self._udp, daemon=True).start()
 
@@ -262,8 +304,67 @@ class Media:
         src = self.source
         live = self.live_frame is not None and time.time() - self.live_t < STREAM_TIMEOUT_S
         return {"playing": src["name"] if src else ("Live feed" if live else ""),
-                "streaming": self.streaming, "fps": round(self.fps, 1), "job": self.job,
+                "loading": self.loading, "streaming": self.streaming, "fps": round(self.fps, 1), "job": self.job,
+                "rotate": self.settings["rotate"], "mirror": self.settings["mirror"],
                 "head": self.head, "library": self.library()}
+
+    def orient(self):
+        return (int(self.settings.get("rotate", 0)) % 360, bool(self.settings.get("mirror")))
+
+    def set_orient(self, rotate=None, mirror=None):
+        if rotate is not None:
+            self.settings["rotate"] = int(rotate) % 360 // 90 * 90
+        if mirror is not None:
+            self.settings["mirror"] = bool(mirror)
+        try:
+            with open(self.settings_path, "w") as f:
+                json.dump(self.settings, f)
+        except OSError:
+            pass
+        src = self.source
+        if src and src.get("replay"):      # re-make what is playing with the new orientation
+            kind, args = src["replay"]
+            if kind == "file":
+                self.play(*args)
+            elif kind == "text":
+                self.play_text(*args)
+        self.publish()
+        return True
+
+    def _cached_frames(self, path, fit, orient):
+        key = (path, os.path.getmtime(path), fit, orient)
+        frames = self.cache.get(key)
+        if frames is None:
+            frames = image_frames(path, fit, orient)
+            self.cache[key] = frames
+            self.cache_order.append(key)
+            while len(self.cache_order) > 6:
+                self.cache.pop(self.cache_order.pop(0), None)
+        return frames
+
+    def thumb(self, name):
+        """Path of a small PNG preview (first frame, panel-sized), made once and kept."""
+        p = self.path(name)
+        if not p or Image is None:
+            return None
+        out = os.path.join(self.thumbs, os.path.basename(p) + ".png")
+        try:
+            if os.path.getmtime(out) >= os.path.getmtime(p):
+                return out
+        except OSError:
+            pass
+        try:
+            if os.path.splitext(p)[1].lower() in VIDEO_EXT:
+                rgb = next(iter(video_frames(p, "fit", 1, limit=1)), None)
+            else:
+                with Image.open(p) as im:
+                    rgb = _fit_image(im, "fit").tobytes()
+            if rgb is None:
+                return None
+            Image.frombytes("RGB", (W, H), rgb).save(out)
+            return out
+        except Exception:
+            return None
 
     # ── library on the Pi ──
     def library(self):
@@ -323,48 +424,69 @@ class Media:
         if not p:
             raise FileNotFoundError(name)
         if os.path.splitext(p)[1].lower() in VIDEO_EXT:
-            return [(f, int(1000 / fps)) for f in video_frames(p, fit, fps, limit or MAX_CLIP_FRAMES)]
-        return image_frames(p, fit)
+            return [(f, int(1000 / fps)) for f in video_frames(p, fit, fps, limit or MAX_CLIP_FRAMES, orient=self.orient())]
+        return self._cached_frames(p, fit, self.orient())
 
     # ── playback from the Pi ──
     def play(self, name, fit="fit"):
+        """Returns at once; the page shows "loading" until the first frame is on the panels."""
         p = self.path(name)
         if not p:
             return False, "no such file"
         ext = os.path.splitext(p)[1].lower()
-        if ext in VIDEO_EXT:
-            if not shutil.which("ffmpeg"):
-                return False, "ffmpeg is not installed (re-run install.sh)"
-            src = {"name": os.path.basename(p), "file": os.path.basename(p), "video": p, "fit": fit}
-        else:
-            try:
-                frames = image_frames(p, fit)
-            except Exception as e:
-                return False, f"cannot read {name}: {e}"
-            src = {"name": os.path.basename(p), "file": os.path.basename(p), "frames": frames}
-        self._start_source(src)
+        if ext in VIDEO_EXT and not shutil.which("ffmpeg"):
+            return False, "ffmpeg is not installed (re-run install.sh online)"
+        base = os.path.basename(p)
+        self.loading = base
+        self.source_gen += 1              # stop whatever was playing right away
+        self.source = None
+        self.publish()
+        gen = self.source_gen
+        threading.Thread(target=self._load, args=(p, base, ext, fit, gen), daemon=True).start()
         return True, None
+
+    def _load(self, p, base, ext, fit, gen):
+        orient = self.orient()
+        replay = ("file", (base, fit))
+        try:
+            if ext in VIDEO_EXT:
+                src = {"name": base, "file": base, "video": p, "fit": fit, "orient": orient, "replay": replay}
+            else:
+                src = {"name": base, "file": base, "frames": self._cached_frames(p, fit, orient), "replay": replay}
+        except Exception as e:
+            if gen == self.source_gen:
+                self.loading = ""
+                self.publish()
+                self.bridge.publish("media_error", {"error": f"cannot read {base}: {e}"})
+            return
+        if gen == self.source_gen:         # nobody picked something else meanwhile
+            self.source = src
+            self.live_blocked_until = 0
+            self.publish()
 
     def play_text(self, text, color, speed):
         try:
-            frames = text_frames(text[:200], color, speed)
+            orient = self.orient()
+            frames = [(orient_frame(f, orient), d) for f, d in text_frames(text[:200], color, speed)]
         except Exception as e:
             return False, str(e)
-        self._start_source({"name": "Text: " + text[:24], "frames": frames})
+        self._start_source({"name": "Text: " + text[:24], "frames": frames, "replay": ("text", (text, color, speed))})
         return True, None
 
     def _start_source(self, src):
         self.source = src
         self.source_gen += 1
+        self.loading = src["name"]
         self.live_blocked_until = 0
         self.publish()
 
     def stop(self):
         self.source = None
         self.source_gen += 1
+        self.loading = ""
         self.live_frame = None
-        if self.streaming:
-            self.streaming = False
+        self.streaming = False
+        if self.bridge.connected:          # also stops a clip the head plays from its own card
             with self.req_lock:
                 self.request("media.stop", timeout=2)
         self.publish()
@@ -377,7 +499,8 @@ class Media:
         now = time.time()
         if now - self.live_t > 3.0:
             self.live_blocked_until = 0     # a new live session may take over again
-        self.live_frame = bytes(rgb)
+        orient = self.orient()
+        self.live_frame = orient_frame(rgb, orient) if (orient[0] or orient[1]) else bytes(rgb)
         self.live_t = now
 
     def _udp(self):
@@ -407,6 +530,10 @@ class Media:
             self._drain_acks()
             return True
         self.bridge.add_log(f"[media] stream refused: {r.get('error')}")
+        if self.loading:
+            self.loading = ""
+            self.publish()
+            self.bridge.publish("media_error", {"error": f"the head did not answer: {r.get('error')}"})
         return False
 
     def _send_frame(self, rgb, name):
@@ -431,7 +558,7 @@ class Media:
                     yield f
             else:
                 got = False
-                for f in video_frames(src["video"], src.get("fit", "fit"), VIDEO_FPS):
+                for f in video_frames(src["video"], src.get("fit", "fit"), VIDEO_FPS, orient=src.get("orient")):
                     got = True
                     yield f, 1000 // VIDEO_FPS
                     if gen != self.source_gen:
@@ -483,6 +610,7 @@ class Media:
                 rgb, delay = next(it)
             except StopIteration:
                 self.source = None
+                self.loading = ""
                 it = None
                 self.publish()
                 continue
@@ -494,6 +622,9 @@ class Media:
                 continue
             if self._send_frame(rgb, src["name"]):
                 sent += 1
+                if self.loading:
+                    self.loading = ""
+                    self.publish()
             next_t += delay / 1000.0
             if time.time() - next_t > 0.3:     # link slower than the clip: drop time, not frames
                 next_t = time.time()

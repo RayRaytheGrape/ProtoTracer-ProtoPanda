@@ -22,7 +22,9 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", required=True)
     ap.add_argument("--offset", default="0x10000")
-    ap.add_argument("--file", required=True)
+    ap.add_argument("--file")
+    ap.add_argument("--kick", action="store_true",
+                    help="no flashing: if the ESP sits in the bootloader, restart it into the firmware")
     ap.add_argument("--baud", type=int, default=460800)
     ap.add_argument("--wait", type=float, default=0, help="keep trying to connect this many seconds")
     ap.add_argument("--release-gpio", type=int, help="Pi GPIO holding IO0 low; released before the restart")
@@ -30,7 +32,7 @@ def main():
 
     def release():
         if args.release_gpio is not None:
-            subprocess.run(["pinctrl", "set", str(args.release_gpio), "ip", "pn"],
+            subprocess.run(["pinctrl", "set", str(args.release_gpio), "ip", "pu"],
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     esp = None
@@ -43,7 +45,7 @@ def main():
             break
         except Exception as e:
             print(f"connect attempt {attempt} failed: {e}", flush=True)
-            if attempt >= 3 and time.time() >= deadline:
+            if attempt >= (1 if args.kick else 3) and time.time() >= deadline:
                 break
             time.sleep(0.5)
     if esp is None:
@@ -52,6 +54,13 @@ def main():
         return 1
     try:
         print(f"connected to {esp.CHIP_NAME}", flush=True)
+        if args.kick:
+            esp.write_reg(RTC_CNTL_OPTION1_REG, 0, FORCE_DOWNLOAD_BOOT)
+            release()
+            time.sleep(0.05)
+            reset_chip(esp, "watchdog-reset")
+            print("the ESP was waiting in the bootloader; restarted it", flush=True)
+            return 0
         esp = run_stub(esp)
         if args.baud != 115200:
             esp.change_baud(args.baud)

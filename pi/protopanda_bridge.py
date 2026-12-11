@@ -68,6 +68,9 @@ class Bridge:
         self.baud_locked = bool(baud)    # --baud given: never switch
         self.opened_at = 0.0
         self.last_pp = 0.0
+        self.silent_tries = 0
+        self.last_kick = 0.0
+        self.rx_bytes = 0
         self.en_gpio = en_gpio
         self.boot_gpio = boot_gpio
         self.ser = None
@@ -115,6 +118,7 @@ class Bridge:
         self.connected = True
         self.opened_at = time.time()
         self.last_pp = 0.0
+        self.rx_bytes = 0
         self.add_log(f"[bridge] connected to {port} at {self.baud} baud")
         self.publish("link", {"connected": True, "port": port})
         self.send({"cmd": "faces"})
@@ -161,10 +165,21 @@ class Bridge:
                 self._close()
                 continue
             # No "#PP" line for a while: the firmware may use the other speed (old builds: 115200).
+            # Still silent after trying both speeds: the ESP may be sitting in its ROM bootloader
+            # (e.g. IO0 read low at power-on through the recovery wire). Restart it, once a minute.
+            if (self.connected and not self.last_pp and self.silent_tries >= 2
+                    and time.time() - self.last_kick > 60 and not is_usb_port(self.ser.port)):
+                self.last_kick = time.time()
+                self.silent_tries = 0
+                self._kick(self.ser.port)
+                buf = b""
+                continue
             if (not self.baud_locked and self.connected and not self.last_pp
                     and time.time() - self.opened_at > 4):
+                self.silent_tries += 1
+                heard = self.rx_bytes
                 self.baud = OLD_BAUD if self.baud == FAST_BAUD else FAST_BAUD
-                self.add_log(f"[bridge] no answer, trying {self.baud} baud")
+                self.add_log(f"[bridge] no answer ({'received nothing at all' if not heard else f'{heard} bytes of noise'}), trying {self.baud} baud")
                 self._close()
                 buf = b""
                 continue
@@ -174,6 +189,7 @@ class Bridge:
                     last_faces_ask = time.time()
                     self.send({"cmd": "faces"})
                 continue
+            self.rx_bytes += len(chunk)
             buf += chunk
             while b"\n" in buf:
                 raw, buf = buf.split(b"\n", 1)
@@ -248,7 +264,7 @@ class Bridge:
         """Open-drain style: drive low to assert, input (released) otherwise. Never drives high."""
         if gpio is None:
             return
-        subprocess.run(["pinctrl", "set", str(gpio)] + (["op", "dl"] if low else ["ip", "pn"]),
+        subprocess.run(["pinctrl", "set", str(gpio)] + (["op", "dl"] if low else ["ip", "pu"]),
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     def _enter_bootloader(self, port):
@@ -257,9 +273,13 @@ class Bridge:
             self.add_log("[flash] asking the firmware to reboot into the bootloader")
             self.send({"cmd": "download"})
             if self.boot_gpio is not None and self.en_gpio is None:
-                # backup in case the firmware is crash-looping and missed the command
+                # Backup for firmware that can't do "download" (older than pp-step6a) or is
+                # crash-looping: hold IO0 low and restart it, then wait for a reset (RESET button).
                 self._pin(self.boot_gpio, True)
                 self.holding_boot = True
+                time.sleep(0.2)
+                self.send({"cmd": "reboot"})
+                self.add_log("[flash] holding BOOT low; if nothing happens, press RESET on the board once")
             time.sleep(1.0)
             return True
         if self.en_gpio is not None and self.boot_gpio is not None:
@@ -283,6 +303,16 @@ class Bridge:
         self.add_log("[flash] firmware not answering. Hold BOOT, tap RESET, release BOOT on the board, then retry"
                      " (or wire Pi GPIO17 to EN and GPIO27 to IO0 for automatic recovery). Trying anyway...")
         return False
+
+    def _kick(self, port):
+        self._close()
+        self._pin(self.boot_gpio, False)
+        r = subprocess.run([sys.executable, os.path.join(HERE, "esp_flash.py"), "--port", port, "--kick"],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
+        if "restarted it" in r.stdout:
+            self.add_log("[bridge] the ESP was stuck in its bootloader (IO0 low at power-on?); restarted it")
+        else:
+            self.add_log("[bridge] ESP not answering at 921600 or 115200 baud; check the TX/RX/GND wires")
 
     def _reset_esp(self):
         if self.en_gpio is not None:
@@ -314,7 +344,7 @@ class Bridge:
                 cmd = [sys.executable, os.path.join(HERE, "esp_flash.py"), "--port", port,
                        "--offset", offset, "--file", path]
                 if self.holding_boot:
-                    cmd += ["--wait", "30", "--release-gpio", str(self.boot_gpio)]
+                    cmd += ["--wait", "60", "--release-gpio", str(self.boot_gpio)]
             self.add_log(f"[flash] {' '.join(cmd[2:])}")
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             for line in proc.stdout:
@@ -371,8 +401,23 @@ def make_handler(bridge):
                 if parse_qs(url.query).get("head"):
                     bridge.media.refresh_head()
                 return self._send(200, bridge.media.state())
+            if url.path.startswith("/media/thumb/"):
+                from urllib.parse import unquote
+                t = bridge.media.thumb(unquote(url.path[len("/media/thumb/"):]))
+                if not t:
+                    return self._send(404, {"error": "no preview"})
+                with open(t, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if url.path.startswith("/media/file/"):
-                p = bridge.media.path(url.path[len("/media/file/"):])
+                from urllib.parse import unquote
+                p = bridge.media.path(unquote(url.path[len("/media/file/"):]))
                 if not p:
                     return self._send(404, {"error": "not found"})
                 ext = os.path.splitext(p)[1].lower()
@@ -422,6 +467,8 @@ def make_handler(bridge):
             fit = obj.get("fit") if obj.get("fit") in ("fit", "fill", "stretch") else "fit"
             if url.path == "/api/media/play":
                 ok, err = m.play(obj.get("name", ""), fit)
+            elif url.path == "/api/media/orient":
+                ok, err = m.set_orient(obj.get("rotate"), obj.get("mirror")), None
             elif url.path == "/api/media/stop":
                 ok, err = m.stop(), None
             elif url.path == "/api/media/delete":

@@ -45,6 +45,13 @@
   .lib { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
   .item { background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:4px; display:flex; flex-direction:column; gap:4px; min-width:0; }
   .item.sel { border-color:var(--acc); }
+  .item { position:relative; }
+  .item.loading::after { content:""; position:absolute; left:50%; top:22%; width:22px; height:22px; margin-left:-11px;
+    border:3px solid rgba(255,255,255,.25); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .spin { display:inline-block; width:12px; height:12px; border:2px solid rgba(255,255,255,.25); border-top-color:var(--acc);
+    border-radius:50%; animation:spin .8s linear infinite; vertical-align:-1px; margin-right:6px; }
+  button { transition:transform .06s; } button:active { transform:scale(.96); }
   .thumb { width:100%; aspect-ratio:2/1; object-fit:contain; background:#000; border-radius:6px; image-rendering:pixelated; }
   .item .nm { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .item .acts { display:flex; gap:4px; } .item .acts button { flex:1; padding:6px 2px; font-size:12px; }
@@ -67,8 +74,11 @@
 <section>
   <h2>Media</h2>
   <div class="row" style="margin-top:0"><div class="sub" id="mediaNow" style="flex:1">Nothing playing</div><button id="mediaStop" style="padding:8px 14px">Stop</button></div>
-  <div class="seg" style="margin-bottom:8px">
+  <div class="seg" style="margin-bottom:6px">
     <button data-fit="fit" class="sel">Fit</button><button data-fit="fill">Fill</button><button data-fit="stretch">Stretch</button>
+  </div>
+  <div class="seg" style="margin-bottom:8px">
+    <button data-rot="0" class="sel">0°</button><button data-rot="90">90°</button><button data-rot="180">180°</button><button data-rot="270">270°</button><button id="mirror">Mirror</button>
   </div>
   <label class="small">Add GIFs, pictures or videos:</label>
   <input type="file" id="mediaFile" accept="image/*,video/*,.gif,.webp,.mp4,.mov,.webm,.mkv" multiple style="margin:4px 0 8px;width:100%">
@@ -272,7 +282,7 @@ $("#flashBtn").onclick = async () => {
   $("#flashState").textContent = r && r.ok ? "Flashing… watch the log below." : (j.error || "failed");
 };
 // ── media ──
-let media = {library:[], head:{clips:[], builtins:[]}}, fit = "fit";
+let media = {library:[], head:{clips:[], builtins:[]}}, fit = "fit", pendingPlay = "";
 const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 async function mpost(path, body) {
   const r = await fetch("/api/media/" + path, {method:"POST", body: body instanceof Blob ? body : JSON.stringify(body || {})}).catch(() => null);
@@ -283,10 +293,13 @@ async function mpost(path, body) {
 }
 function renderMedia() {
   const playing = media.playing || (status.media && status.media !== "face" ? (status.mediaName || status.media) : "");
-  $("#mediaNow").textContent = playing ? `Playing: ${playing}` + (media.streaming && media.fps ? ` · ${media.fps} fps` : "") : "Nothing playing";
-  $("#mediaLib").innerHTML = media.library.map(it => `<div class="item${media.playing===it.name?" sel":""}">
-      ${it.kind === "video" ? `<video class="thumb" src="/media/file/${encodeURIComponent(it.name)}#t=0.5" muted preload="metadata"></video>`
-                            : `<img class="thumb" loading="lazy" src="/media/file/${encodeURIComponent(it.name)}">`}
+  const loading = pendingPlay || media.loading;
+  $("#mediaNow").innerHTML = loading ? `<span class="spin"></span>Loading ${esc(loading)}…`
+    : esc(playing ? `Playing: ${playing}` + (media.streaming && media.fps ? ` · ${media.fps} fps` : "") : "Nothing playing");
+  $$("[data-rot]").forEach(b => b.classList.toggle("sel", +b.dataset.rot === (media.rotate || 0)));
+  $("#mirror").classList.toggle("sel", !!media.mirror);
+  $("#mediaLib").innerHTML = media.library.map(it => `<div class="item${media.playing===it.name&&!loading?" sel":""}${loading===it.name?" loading":""}">
+      <img class="thumb" loading="lazy" src="/media/thumb/${encodeURIComponent(it.name)}" alt="">
       <div class="nm">${esc(it.name)}</div>
       <div class="acts"><button data-mplay="${esc(it.name)}">▶</button><button data-msave="${esc(it.name)}">⇩</button><button data-mdel="${esc(it.name)}">✕</button></div></div>`).join("")
     || `<div class="small">No files yet.</div>`;
@@ -302,7 +315,10 @@ function renderMedia() {
 }
 $("#mediaLib").onclick = e => {
   const b = e.target.closest("button"); if (!b) return;
-  if (b.dataset.mplay) mpost("play", {name:b.dataset.mplay, fit});
+  if (b.dataset.mplay) {
+    pendingPlay = b.dataset.mplay; renderMedia();          // show "loading" straight away
+    mpost("play", {name:b.dataset.mplay, fit}).finally(() => { pendingPlay = ""; renderMedia(); });
+  }
   if (b.dataset.msave) mpost("save", {name:b.dataset.msave, fit}).then(j => j.ok && toast("Saving to the head…"));
   if (b.dataset.mdel && confirm(`Delete ${b.dataset.mdel} from the Pi?`)) mpost("delete", {name:b.dataset.mdel});
 };
@@ -312,8 +328,10 @@ $("#headClips").onclick = e => {
   if (b.dataset.hbuilt) mpost("head/play", {builtin:b.dataset.hbuilt});
   if (b.dataset.hdel && confirm("Delete this clip from the head?")) mpost("head/delete", {slot:+b.dataset.hdel});
 };
+$$("[data-rot]").forEach(b => b.onclick = () => { media.rotate = +b.dataset.rot; renderMedia(); mpost("orient", {rotate:+b.dataset.rot}); });
+$("#mirror").onclick = () => { media.mirror = !media.mirror; renderMedia(); mpost("orient", {mirror:media.mirror}); };
 $$("[data-fit]").forEach(b => b.onclick = () => { fit = b.dataset.fit; $$("[data-fit]").forEach(x => x.classList.toggle("sel", x === b)); });
-$("#mediaStop").onclick = () => { mpost("stop"); cmd({cmd:"button", b:"back"}).catch(()=>{}); };
+$("#mediaStop").onclick = () => { pendingPlay = ""; media.loading = ""; media.playing = ""; renderMedia(); mpost("stop"); };
 $("#mediaTextGo").onclick = () => {
   const c = $("#mediaColor").value; const rgb = [1,3,5].map(i => parseInt(c.substr(i,2),16));
   if ($("#mediaText").value.trim()) mpost("text", {text:$("#mediaText").value, color:rgb, speed:30});

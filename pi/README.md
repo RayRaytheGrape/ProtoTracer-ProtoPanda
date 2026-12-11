@@ -20,7 +20,7 @@ Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over t
   doesn't fight the Pi on the RX line.
 - **Optional recovery wires** (only needed if a bad firmware stops answering): Pi **GPIO17 (pin 11)** → ESP **EN**,
   Pi **GPIO27 (pin 13)** → ESP **IO0**. Install with `sudo ESP_EN_GPIO=17 ESP_BOOT_GPIO=27 bash install.sh`.
-  The bridge only ever pulls them low or lets go (never drives them high), so the board's buttons still work.
+  The bridge only ever pulls them low or lets go (never drives them high; idle they are inputs with the Pi's pull-up), so the board's buttons still work.
   With only the IO0 wire (the installer default: GPIO27, pin 13), the Pi holds IO0 low and catches the next
   crash/watchdog reboot (up to 30 s), so a crash-looping firmware recovers by itself; a hung one needs a power-cycle
   of the head while the flash is waiting. Without any wire: hold BOOT, tap RESET, release BOOT, then flash from the page.
@@ -67,6 +67,8 @@ sudo protopanda-status     # same, plus the hotspot password
 
 ## Media
 - **Fit / Fill / Stretch** chooses how pictures and videos are squeezed into the 64x32 panels.
+- **0° / 90° / 180° / 270° / Mirror** turns everything the Pi shows (files, text, live feeds); it is remembered,
+  applied while converting (no extra work per frame for files), and baked into clips you save to the head.
 - ▶ streams from the Pi (about 20 fps for busy video at 921600 baud, more for simple graphics).
 - ⇩ saves onto the head: up to 48 clips on the SD card (8 MB each) or 8 in flash (1 MB each). Videos are converted at
   15 fps and trimmed to fit. Saved clips are listed under *On the head* with the built-in ones.
