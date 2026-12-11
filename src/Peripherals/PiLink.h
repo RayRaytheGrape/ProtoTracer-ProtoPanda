@@ -387,6 +387,7 @@ namespace PiLink
                 if (!strcasecmp(name, "snake")) g = Games::Id::Snake;
                 else if (!strcasecmp(name, "breakout")) g = Games::Id::Breakout;
                 else if (!strcasecmp(name, "tetris")) g = Games::Id::Tetris;
+                else if (!strcasecmp(name, "slots") || !strcasecmp(name, "slot")) g = Games::Id::Slots;
                 if (g == Games::Id::None || !Games::Start(g)) { Reply(false, cmd, "cannot start"); return; }
                 OledMenu::gameSel = static_cast<int>(g) - 1;
                 OledMenu::Go(OledMenu::Screen::Playing);

@@ -32,7 +32,7 @@
 #include "../Peripherals/HeadMotion.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step6d-imu1"
+#define OLED_MENU_VERSION "pp-step7a-slots"
 #endif
 
 namespace OledMenu
@@ -603,7 +603,7 @@ namespace OledMenu
         sel = (sel + dir + count) % count;
     }
 
-    constexpr int kGameCount = 3;
+    constexpr int kGameCount = 4;
     inline int gameSel = 0;
     inline void GameRow(int i, char *label, char *value)
     {
@@ -1012,15 +1012,18 @@ namespace OledMenu
         // small live view of the panels on the right
         Rect(62, 12, 66, 34);
         if (gHudBuffer) gfx->pushImage(63 + ox, 13 + oy, 64, 32, gHudBuffer);
-        snprintf(buf, sizeof(buf), "%lu", static_cast<unsigned long>(Games::Score()));
-        Text(0, 14, "Score");
+        const bool slots = g == Games::Id::Slots;
+        snprintf(buf, sizeof(buf), "%ld", slots ? static_cast<long>(Games::s->sl.credits + Games::s->sl.rollup) : static_cast<long>(Games::Score()));
+        Text(0, 14, slots ? "Credits" : "Score");
         Text(0, 24, buf);
         snprintf(buf, sizeof(buf), "Best %lu", static_cast<unsigned long>(Games::Best(g)));
         Text(0, 36, buf);
         if (Games::IsOver()) Text(0, 54, (now / 500) % 2 ? "GAME OVER  OK=again" : "           OK=again");
         else if (g == Games::Id::Snake) Text(0, 54, "steer  photo=quit");
         else if (g == Games::Id::Breakout) Text(0, 54, "</>=move  OK=launch");
+        else if (slots) Text(0, 54, Games::s->sl.autoSpin ? "AUTO  <=stop auto" : "OK/boop/nod=spin");
         else Text(0, 54, "^/OK=turn v=drop");
+        if (slots) { snprintf(buf, sizeof(buf), "Bet %d  ^v", Games::s->sl.bet); Text(0, 44, buf); }
     }
 
     inline void DrawImuSetup()
@@ -1104,6 +1107,8 @@ namespace OledMenu
         HeadMotion::getFace = [] { return Menu::GetFaceState(); };
         HeadMotion::setFace = [](uint8_t f) { Menu::SetFace(f); };
         HeadMotion::busy = [] { return MediaService::Active() || Games::Active() || Menu::IsBoopActive() || screen == Screen::Faces || screen == Screen::MicCal; };
+        HeadMotion::onNod = Games::OnNod;
+        Games::boopPulse = [] { return Menu::boopEnabled && Menu::ConsumeBoopPulse(); };
         HeadMotion::Begin(gfx != nullptr);
     }
 }
