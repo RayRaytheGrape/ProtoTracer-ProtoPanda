@@ -1,0 +1,628 @@
+"""Media for the ProtoPanda bridge: GIFs, images, video, text and live frames on the panels.
+
+The ESP's MediaService (src/Media/MediaService.h) shows 64x32 frames. This module
+- converts files with Pillow (images, GIFs) and ffmpeg (video) to 64x32 RGB frames,
+- streams them over the serial link as binary packets (one ack per frame),
+- saves clips onto the head (SD card or flash) so they play with the Pi off,
+- accepts live frames from other programs on UDP 127.0.0.1:5005 (6144-byte RGB24 frames)
+  or in-process through Media.show_frame(rgb).
+
+Wire format (see src/Peripherals/PiLink.h):
+  JSON line  {"op":"media.stream","rid":N,...}  -> "#PP {"op":"media.reply","rid":N,...}"
+  packet     0x02 'P' 'K' kind len_lo len_hi payload  -> "#PP {"op":"media.ack",...}"
+  kind 1 = stream frame: codec bytes + 4-byte FNV-1a hash; kind 2 = upload block (<= 4096 bytes).
+Codec (src/Media/MediaCodec.h): code byte 0/1 = RGB332 raw/RLE, 2/3 = RGB565 raw/RLE,
+RLE = (count 1..255, colour) pairs, colours little-endian; always a whole 64x32 frame.
+"""
+
+import io
+import json
+import os
+import queue
+import re
+import shutil
+import socket
+import struct
+import subprocess
+import threading
+import time
+
+try:
+    from PIL import Image, ImageDraw, ImageFont, ImageOps, ImageSequence
+except ImportError:  # the page still works for live frames; conversions report the error
+    Image = None
+
+W, H = 64, 32
+FRAME_BYTES = W * H * 3
+UDP_PORT = 5005
+IMAGE_EXT = {".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
+VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".mpg", ".mpeg"}
+STREAM_TIMEOUT_S = 2.5          # the ESP drops back to the face after this long without frames
+KEEPALIVE_S = 1.0
+MAX_CLIP_FRAMES = 1000          # MediaCodec::Header limit
+VIDEO_FPS = 20
+SAVE_FPS = 15
+
+
+def fnv1a(data, h=2166136261):
+    for b in data:
+        h = ((h ^ b) * 16777619) & 0xFFFFFFFF
+    return h
+
+
+def encode_frame(rgb):
+    """64x32 RGB24 -> smallest MediaCodec payload (RGB565 RLE or raw)."""
+    px = [((r & 0xF8) << 8) | ((g & 0xFC) << 3) | (b >> 3)
+          for r, g, b in zip(rgb[0::3], rgb[1::3], rgb[2::3])]
+    n = len(px)
+    out = bytearray(b"\x03")
+    i = 0
+    while i < n:
+        c = px[i]
+        j = i + 1
+        while j < n and px[j] == c and j - i < 255:
+            j += 1
+        out += bytes((j - i, c & 0xFF, c >> 8))
+        i = j
+        if len(out) > 1 + 2 * n:
+            break
+    if len(out) <= 1 + 2 * n and i >= n:
+        return bytes(out)
+    return b"\x02" + struct.pack("<%dH" % n, *px)
+
+
+def packet(kind, payload):
+    return b"\x02PK" + bytes((kind,)) + struct.pack("<H", len(payload)) + payload
+
+
+def safe_name(name):
+    base = os.path.basename(name or "").strip().replace(" ", "_")
+    base = re.sub(r"[^A-Za-z0-9._-]", "", base)[:60]
+    return base if base and not base.startswith(".") else None
+
+
+# ── conversion ──────────────────────────────────────────────────────────────
+
+def _fit_image(im, fit):
+    im = im.convert("RGBA")
+    bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+    im = Image.alpha_composite(bg, im).convert("RGB")
+    if fit == "stretch":
+        return im.resize((W, H), Image.LANCZOS)
+    if fit == "fill":
+        return ImageOps.fit(im, (W, H), Image.LANCZOS)
+    im = ImageOps.contain(im, (W, H), Image.LANCZOS)
+    canvas = Image.new("RGB", (W, H))
+    canvas.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
+    return canvas
+
+
+def image_frames(path, fit="fit"):
+    """[(rgb bytes, delay ms)] for a still image or animated GIF/WebP/PNG."""
+    if Image is None:
+        raise RuntimeError("Pillow is not installed (re-run install.sh)")
+    frames = []
+    with Image.open(path) as im:
+        for frame in ImageSequence.Iterator(im):
+            delay = int(frame.info.get("duration", im.info.get("duration", 100)) or 100)
+            frames.append((_fit_image(frame, fit).tobytes(), max(20, min(delay, 60000))))
+            if len(frames) >= MAX_CLIP_FRAMES:
+                break
+    return frames
+
+
+def _ffmpeg_filter(fit, fps):
+    if fit == "stretch":
+        scale = f"scale={W}:{H}"
+    elif fit == "fill":
+        scale = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+    else:
+        scale = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
+    return f"fps={fps},{scale}:flags=area"
+
+
+def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False):
+    """Yields 64x32 RGB24 frames decoded by ffmpeg."""
+    if not shutil.which("ffmpeg"):
+        raise RuntimeError("ffmpeg is not installed (re-run install.sh)")
+    cmd = ["ffmpeg", "-loglevel", "error", "-nostdin"]
+    if realtime:
+        cmd += ["-re"]
+    cmd += ["-i", path, "-an", "-vf", _ffmpeg_filter(fit, fps), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    count = 0
+    try:
+        while limit is None or count < limit:
+            data = proc.stdout.read(FRAME_BYTES)
+            if len(data) < FRAME_BYTES:
+                break
+            count += 1
+            yield data
+    finally:
+        proc.kill()
+        proc.wait()
+
+
+def text_frames(text, color=(255, 255, 255), speed=30):
+    """A scrolling marquee: one frame per pixel step."""
+    if Image is None:
+        raise RuntimeError("Pillow is not installed (re-run install.sh)")
+    try:
+        font = ImageFont.truetype("DejaVuSans-Bold.ttf", 22)
+    except OSError:
+        font = ImageFont.load_default()
+    probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
+    box = probe.textbbox((0, 0), text, font=font)
+    tw, th = box[2] - box[0], box[3] - box[1]
+    strip = Image.new("RGB", (tw + 2 * W, H))
+    ImageDraw.Draw(strip).text((W - box[0], (H - th) // 2 - box[1]), text, font=font, fill=tuple(color))
+    delay = max(20, int(1000 / max(1, speed)))
+    step = 1 if len(range(0, tw + W)) <= MAX_CLIP_FRAMES else 2
+    return [(strip.crop((x, 0, x + W, H)).tobytes(), delay * step) for x in range(0, tw + W, step)][:MAX_CLIP_FRAMES]
+
+
+def build_ptm(frames):
+    """[(rgb, delay)] -> PTM1 clip file bytes (MediaService format)."""
+    out = bytearray(b"PTM1" + bytes((W, H)) + struct.pack("<HI", len(frames), 0))
+    for rgb, delay in frames:
+        payload = encode_frame(rgb)
+        out += struct.pack("<HH", max(20, min(int(delay), 65535)), len(payload)) + payload
+    return bytes(out)
+
+
+# ── player ──────────────────────────────────────────────────────────────────
+
+class Media:
+    def __init__(self, bridge, data_dir):
+        self.bridge = bridge
+        self.dir = data_dir
+        os.makedirs(self.dir, exist_ok=True)
+        self.replies = {}
+        self.reply_cv = threading.Condition()
+        self.acks = queue.Queue()
+        self.rid = 0
+        self.req_lock = threading.Lock()        # one media request/transfer at a time
+        self.source = None                       # dict describing what is playing from the Pi
+        self.source_gen = 0
+        self.live_frame = None
+        self.live_t = 0.0
+        self.live_blocked_until = 0.0
+        self.streaming = False
+        self.stream_name = ""
+        self.job = None                          # save/sync progress
+        self.head = {"clips": [], "builtins": [], "card": False, "free_bytes": 0, "slots": 0}
+        self.fps = 0.0
+        threading.Thread(target=self._worker, daemon=True).start()
+        threading.Thread(target=self._udp, daemon=True).start()
+
+    # ── messages from the ESP ──
+    def on_message(self, msg):
+        op = msg.get("op")
+        if op == "media.ack":
+            self.acks.put(msg)
+        elif op == "media.reply":
+            with self.reply_cv:
+                self.replies[msg.get("rid", 0)] = msg
+                self.reply_cv.notify_all()
+
+    def on_status(self, status):
+        # Somebody pressed Back on the remote (or picked a face): stop what the Pi was playing.
+        if self.streaming and status.get("media") == "face" and time.time() - self.stream_started > 1.5:
+            self.streaming = False
+            if self.source:
+                self.source = None
+                self.source_gen += 1
+                self.publish()
+            if self.live_frame is not None:
+                self.live_blocked_until = time.time() + 3600   # until the live feed pauses
+            self.bridge.add_log("[media] stopped on the head")
+
+    def on_link_lost(self):
+        self.streaming = False
+
+    def request(self, op, timeout=4.0, **fields):
+        with self.reply_cv:
+            self.rid = (self.rid % 60000) + 1
+            rid = self.rid
+            self.replies.pop(rid, None)
+        msg = {"op": op, "rid": rid}
+        msg.update(fields)
+        ok, err = self.bridge.send(msg)
+        if not ok:
+            return {"ok": False, "error": err}
+        deadline = time.time() + timeout
+        with self.reply_cv:
+            while rid not in self.replies:
+                left = deadline - time.time()
+                if left <= 0:
+                    return {"ok": False, "error": "no answer from the ESP (old firmware?)"}
+                self.reply_cv.wait(left)
+            return self.replies.pop(rid)
+
+    def _drain_acks(self):
+        while True:
+            try:
+                self.acks.get_nowait()
+            except queue.Empty:
+                return
+
+    def send_packet(self, kind, payload, timeout=1.0):
+        if not self.bridge.write_raw(packet(kind, payload)):
+            return None
+        try:
+            return self.acks.get(timeout=timeout)
+        except queue.Empty:
+            return None
+
+    def publish(self):
+        self.bridge.publish("media", self.state())
+
+    def state(self):
+        src = self.source
+        live = self.live_frame is not None and time.time() - self.live_t < STREAM_TIMEOUT_S
+        return {"playing": src["name"] if src else ("Live feed" if live else ""),
+                "streaming": self.streaming, "fps": round(self.fps, 1), "job": self.job,
+                "head": self.head, "library": self.library()}
+
+    # ── library on the Pi ──
+    def library(self):
+        items = []
+        try:
+            names = sorted(os.listdir(self.dir), key=str.lower)
+        except OSError:
+            names = []
+        for n in names:
+            p = os.path.join(self.dir, n)
+            ext = os.path.splitext(n)[1].lower()
+            if n.startswith(".") or not os.path.isfile(p) or ext not in IMAGE_EXT | VIDEO_EXT:
+                continue
+            items.append({"name": n, "bytes": os.path.getsize(p), "kind": "video" if ext in VIDEO_EXT else "image"})
+        return items
+
+    def path(self, name):
+        n = safe_name(name)
+        if not n:
+            return None
+        p = os.path.join(self.dir, n)
+        return p if os.path.isfile(p) else None
+
+    def save_upload(self, name, stream, length):
+        n = safe_name(name)
+        if not n or os.path.splitext(n)[1].lower() not in IMAGE_EXT | VIDEO_EXT:
+            return None, "unsupported file type"
+        tmp = os.path.join(self.dir, "." + n + ".part")
+        remaining = length
+        with open(tmp, "wb") as f:
+            while remaining > 0:
+                chunk = stream.read(min(1 << 16, remaining))
+                if not chunk:
+                    break
+                f.write(chunk)
+                remaining -= len(chunk)
+        if remaining:
+            os.unlink(tmp)
+            return None, "upload cut short"
+        os.replace(tmp, os.path.join(self.dir, n))
+        self.publish()
+        return n, None
+
+    def delete(self, name):
+        p = self.path(name)
+        if not p:
+            return False
+        if self.source and self.source.get("file") == os.path.basename(p):
+            self.stop()
+        os.unlink(p)
+        self.publish()
+        return True
+
+    def frames_for(self, name, fit, fps=VIDEO_FPS, limit=None):
+        """Finite frame list for a library item (videos are capped to `limit`)."""
+        p = self.path(name)
+        if not p:
+            raise FileNotFoundError(name)
+        if os.path.splitext(p)[1].lower() in VIDEO_EXT:
+            return [(f, int(1000 / fps)) for f in video_frames(p, fit, fps, limit or MAX_CLIP_FRAMES)]
+        return image_frames(p, fit)
+
+    # ── playback from the Pi ──
+    def play(self, name, fit="fit"):
+        p = self.path(name)
+        if not p:
+            return False, "no such file"
+        ext = os.path.splitext(p)[1].lower()
+        if ext in VIDEO_EXT:
+            if not shutil.which("ffmpeg"):
+                return False, "ffmpeg is not installed (re-run install.sh)"
+            src = {"name": os.path.basename(p), "file": os.path.basename(p), "video": p, "fit": fit}
+        else:
+            try:
+                frames = image_frames(p, fit)
+            except Exception as e:
+                return False, f"cannot read {name}: {e}"
+            src = {"name": os.path.basename(p), "file": os.path.basename(p), "frames": frames}
+        self._start_source(src)
+        return True, None
+
+    def play_text(self, text, color, speed):
+        try:
+            frames = text_frames(text[:200], color, speed)
+        except Exception as e:
+            return False, str(e)
+        self._start_source({"name": "Text: " + text[:24], "frames": frames})
+        return True, None
+
+    def _start_source(self, src):
+        self.source = src
+        self.source_gen += 1
+        self.live_blocked_until = 0
+        self.publish()
+
+    def stop(self):
+        self.source = None
+        self.source_gen += 1
+        self.live_frame = None
+        if self.streaming:
+            self.streaming = False
+            with self.req_lock:
+                self.request("media.stop", timeout=2)
+        self.publish()
+        return True
+
+    def show_frame(self, rgb):
+        """Live frame from anywhere in the bridge (SDR, games...): 6144 bytes of 64x32 RGB24."""
+        if len(rgb) != FRAME_BYTES:
+            raise ValueError("frame must be 6144 bytes (64x32 RGB24)")
+        now = time.time()
+        if now - self.live_t > 3.0:
+            self.live_blocked_until = 0     # a new live session may take over again
+        self.live_frame = bytes(rgb)
+        self.live_t = now
+
+    def _udp(self):
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind(("127.0.0.1", UDP_PORT))
+        except OSError as e:
+            self.bridge.add_log(f"[media] UDP {UDP_PORT} unavailable: {e}")
+            return
+        while True:
+            data, _ = sock.recvfrom(65536)
+            if len(data) == FRAME_BYTES:
+                self.show_frame(data)
+
+    # ── the streaming loop ──
+    def _ensure_stream(self, name):
+        if self.streaming and self.stream_name == name:
+            return True
+        if not self.bridge.connected or self.bridge.flashing:
+            return False
+        with self.req_lock:
+            r = self.request("media.stream", timeout=2.5, name=name[:40])
+        if r.get("ok"):
+            self.streaming = True
+            self.stream_name = name
+            self.stream_started = time.time()
+            self._drain_acks()
+            return True
+        self.bridge.add_log(f"[media] stream refused: {r.get('error')}")
+        return False
+
+    def _send_frame(self, rgb, name):
+        if not self._ensure_stream(name):
+            time.sleep(0.5)
+            return False
+        payload = encode_frame(rgb)
+        payload += struct.pack("<I", fnv1a(payload))
+        with self.req_lock:
+            ack = self.send_packet(1, payload)
+        if ack is None or not ack.get("ok"):
+            if ack is not None and ack.get("error") == "not_open":
+                self.streaming = False   # the head left stream mode; reopen next frame
+            return False
+        return True
+
+    def _frame_iter(self, src, gen):
+        """Endless (rgb, delay) frames for the current source."""
+        while gen == self.source_gen:
+            if "frames" in src:
+                for f in src["frames"]:
+                    yield f
+            else:
+                got = False
+                for f in video_frames(src["video"], src.get("fit", "fit"), VIDEO_FPS):
+                    got = True
+                    yield f, 1000 // VIDEO_FPS
+                    if gen != self.source_gen:
+                        return
+                if not got:
+                    return
+
+    def _worker(self):
+        it = None
+        it_gen = -1
+        next_t = 0.0
+        last_sent = 0.0
+        last_live = None
+        sent = 0
+        fps_t = time.time()
+        while True:
+            now = time.time()
+            if now - fps_t >= 2:
+                self.fps = sent / (now - fps_t)
+                sent = 0
+                fps_t = now
+            live = (self.live_frame is not None and now - self.live_t < STREAM_TIMEOUT_S
+                    and now >= self.live_blocked_until and self.source is None)
+            if live:
+                frame = self.live_frame
+                if frame is not last_live or now - last_sent > KEEPALIVE_S:
+                    if self._send_frame(frame, "Live feed"):
+                        sent += 1
+                    last_live = frame
+                    last_sent = time.time()
+                else:
+                    time.sleep(0.005)
+                continue
+            src = self.source
+            if src is None or not self.bridge.connected:
+                it = None
+                if self.streaming and src is None and self.live_frame is None:
+                    pass   # the ESP times out by itself; stop() sends media.stop explicitly
+                time.sleep(0.05)
+                continue
+            if it is None or it_gen != self.source_gen:
+                it_gen = self.source_gen
+                it = self._frame_iter(src, it_gen)
+                next_t = time.time()
+            if now < next_t:
+                time.sleep(min(0.02, next_t - now))
+                continue
+            try:
+                rgb, delay = next(it)
+            except StopIteration:
+                self.source = None
+                it = None
+                self.publish()
+                continue
+            except Exception as e:
+                self.bridge.add_log(f"[media] playback error: {e}")
+                self.source = None
+                it = None
+                self.publish()
+                continue
+            if self._send_frame(rgb, src["name"]):
+                sent += 1
+            next_t += delay / 1000.0
+            if time.time() - next_t > 0.3:     # link slower than the clip: drop time, not frames
+                next_t = time.time()
+
+    # ── clips stored on the head ──
+    def refresh_head(self):
+        with self.req_lock:
+            r = self.request("media.list", timeout=4)
+        if r.get("ok"):
+            self.head = {"clips": r.get("clips", []), "builtins": r.get("builtins", []),
+                         "card": bool(r.get("card")), "free_bytes": r.get("free_bytes", 0),
+                         "slots": r.get("slots", 8), "max_file_bytes": r.get("max_file_bytes", 0)}
+            self.publish()
+        return r
+
+    def head_play(self, slot=None, builtin=None):
+        self.source = None
+        self.source_gen += 1
+        self.streaming = False
+        with self.req_lock:
+            if builtin:
+                r = self.request("media.play", builtin=str(builtin))
+            else:
+                r = self.request("media.play", slot=int(slot), timeout=6)
+        self.publish()
+        return r
+
+    def head_delete(self, slot):
+        with self.req_lock:
+            r = self.request("media.delete", slot=int(slot))
+        self.refresh_head()
+        return r
+
+    def _set_job(self, **job):
+        self.job = job or None
+        self.publish()
+
+    def _upload(self, data, name, slot=None, target=None):
+        """Sends a whole file to the head in 4 KB blocks. Returns (ok, error)."""
+        fields = {"size": len(data), "hash": fnv1a(data), "name": name[:40]}
+        if target:
+            fields["target"] = target
+        else:
+            fields["slot"] = int(slot)
+        self.source = None
+        self.source_gen += 1
+        self.streaming = False
+        with self.req_lock:
+            r = self.request("media.upload.begin", timeout=6, **fields)
+            if not r.get("ok"):
+                return False, r.get("error") or "upload refused"
+            self._drain_acks()
+            off = 0
+            while off < len(data):
+                block = data[off:off + 4096]
+                ack = self.send_packet(2, block, timeout=3)
+                if ack is None or not ack.get("ok"):
+                    self.request("media.upload.cancel", timeout=2)
+                    return False, "transfer failed at %d of %d bytes" % (off, len(data))
+                off += len(block)
+                self.job = dict(self.job or {}, sent=off, total=len(data))
+                if off % (64 * 1024) < 4096:
+                    self.publish()
+            # the ESP checks every frame before keeping it, which takes a moment for big clips
+            r = self.request("media.upload.end", timeout=30)
+        return bool(r.get("ok")), r.get("error")
+
+    def free_slot(self):
+        used = {c.get("slot") for c in self.head.get("clips", [])}
+        for i in range(int(self.head.get("slots") or 8)):
+            if i not in used:
+                return i
+        return None
+
+    def save_to_head(self, name, slot=None, fit="fit"):
+        if self.job:
+            return False, "another transfer is running"
+        threading.Thread(target=self._save_worker, args=(name, slot, fit), daemon=True).start()
+        return True, None
+
+    def _save_worker(self, name, slot, fit):
+        try:
+            self._set_job(kind="save", name=name, stage="converting")
+            self.refresh_head()
+            if slot is None:
+                slot = self.free_slot()
+            if slot is None:
+                raise RuntimeError("all clip slots on the head are used; delete one first")
+            frames = self.frames_for(name, fit, fps=SAVE_FPS)
+            if not frames:
+                raise RuntimeError("no frames in that file")
+            data = build_ptm(frames)
+            limit = int(self.head.get("max_file_bytes") or 1024 * 1024)
+            while len(data) > limit and len(frames) > 1:   # too big for flash: keep the start
+                frames = frames[: max(1, int(len(frames) * limit / len(data) * 0.95))]
+                data = build_ptm(frames)
+            self._set_job(kind="save", name=name, stage="sending", sent=0, total=len(data))
+            ok, err = self._upload(data, os.path.splitext(name)[0], slot=slot)
+            if not ok:
+                raise RuntimeError(err)
+            self.bridge.add_log(f"[media] saved {name} to the head (slot {slot}, {len(frames)} frames, {len(data)} bytes)")
+        except Exception as e:
+            self.bridge.add_log(f"[media] save failed: {e}")
+            self.job = None
+            self.bridge.publish("media_error", {"error": str(e)})
+        self.job = None
+        self.refresh_head()
+
+    def sync_file(self, target, data, reboot=True):
+        """Puts face.json / animation.json on the head (its SD card, or flash without one)."""
+        if self.job:
+            return False, "another transfer is running"
+        if target not in ("face", "animation"):
+            return False, "target must be face or animation"
+        try:
+            json.loads(data.decode("utf-8-sig"))
+        except Exception as e:
+            return False, f"not valid JSON: {e}"
+        threading.Thread(target=self._sync_worker, args=(target, data, reboot), daemon=True).start()
+        return True, None
+
+    def _sync_worker(self, target, data, reboot):
+        self._set_job(kind="sync", name=target + ".json", stage="sending", sent=0, total=len(data))
+        ok, err = self._upload(data, target, target=target)
+        self.job = None
+        if ok:
+            self.bridge.add_log(f"[media] {target}.json written to the head" + (", restarting it" if reboot else ""))
+            if reboot:
+                self.bridge.send({"cmd": "reboot"})
+        else:
+            self.bridge.add_log(f"[media] {target}.json upload failed: {err}")
+            self.bridge.publish("media_error", {"error": f"{target}.json: {err}"})
+        self.publish()

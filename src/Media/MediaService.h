@@ -111,21 +111,23 @@ inline bool Submit(JsonDocument& doc, bool fromPi = false) {
     portEXIT_CRITICAL(&mux);
     return accepted;
 }
-// Whole packet from the Pi serial link (main loop only). Returns false while the previous
-// packet is still being processed, so the caller keeps it and tries again next loop.
-inline bool ReceivePacket(uint8_t kind, const uint8_t* data, size_t n) {
-    if (!n || n > PacketCapacity || (kind != 1 && kind != 2)) return true;  // drop invalid
-    bool taken = true;
+// Whole packet from the Pi serial link (main loop only).
+// Returns 0 while the previous packet is still being processed (caller keeps it and retries),
+// 1 when taken, 2 when dropped because no stream/upload is open (the caller sends a nack).
+inline int ReceivePacket(uint8_t kind, const uint8_t* data, size_t n) {
+    if (!n || n > PacketCapacity || (kind != 1 && kind != 2)) return 2;
+    int result;
     portENTER_CRITICAL(&mux);
-    if (!packet || kind != acceptedKind) taken = true;                       // not expected: drop
-    else if (packetReady || packetOffset) taken = false;                     // busy: retry later
+    if (!packet || kind != acceptedKind) result = 2;
+    else if (packetReady || packetOffset) result = 0;
     else {
         memcpy(packet, data, n);
         packetId = (packetId + 1) & 0xFFFF; packetKind = kind; packetSize = n; packetOffset = n;
         packetReady = true; packetFromPi = true; lastRxMs = millis();
+        result = 1;
     }
     portEXIT_CRITICAL(&mux);
-    return taken;
+    return result;
 }
 // 16-byte envelope: 'PM', version 1, kind (1 frame/2 file block),
 // uint32 transfer id, uint32 fragment offset, uint32 total, then payload.
