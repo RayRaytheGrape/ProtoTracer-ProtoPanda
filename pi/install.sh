@@ -40,15 +40,19 @@ if [[ -z "${AP_PSK:-}" || ${#AP_PSK} -lt 8 ]]; then
 fi
 FALLBACK_WAIT="${FALLBACK_WAIT:-20}"
 [[ "$FALLBACK_WAIT" == 60 ]] && FALLBACK_WAIT=20   # old default
+# Optional recovery wires: Pi GPIO -> ESP EN / IO0 (e.g. ESP_EN_GPIO=17 ESP_BOOT_GPIO=27). Empty = not wired.
+ESP_EN_GPIO="${ESP_EN_GPIO:-}"
+ESP_BOOT_GPIO="${ESP_BOOT_GPIO:-}"
 umask 077
-printf 'AP_SSID=%q\nAP_PSK=%q\nFALLBACK_WAIT=%q\n' "$AP_SSID" "$AP_PSK" "$FALLBACK_WAIT" >"$CONF"
+printf 'AP_SSID=%q\nAP_PSK=%q\nFALLBACK_WAIT=%q\nESP_EN_GPIO=%q\nESP_BOOT_GPIO=%q\n' \
+  "$AP_SSID" "$AP_PSK" "$FALLBACK_WAIT" "$ESP_EN_GPIO" "$ESP_BOOT_GPIO" >"$CONF"
 umask 022
 
 # ─── 1. packages ───────────────────────────────────────────────────────────
 step "Packages (this takes a few minutes on a Pi Zero)"
 export DEBIAN_FRONTEND=noninteractive
 for i in 1 2 3; do apt-get update -q && break; echo "   apt update failed, retrying in 10 s"; sleep 10; done
-apt-get install -y -q python3-venv python3-pip avahi-daemon dnsmasq-base \
+apt-get install -y -q python3-venv python3-pip avahi-daemon dnsmasq-base ffmpeg fonts-dejavu-core \
   || die "apt-get install failed (is the Pi online?  try: ping -c3 deb.debian.org)"
 if dpkg -s brltty >/dev/null 2>&1; then
   echo "   removing brltty (it grabs USB-serial chips)"
@@ -58,33 +62,36 @@ fi
 # ─── 2. app + python venv ──────────────────────────────────────────────────
 step "App files in $APP"
 mkdir -p "$APP"
-cp -r "$SRC/protopanda_bridge.py" "$SRC/web" "$APP/" || die "copying app files"
+cp -r "$SRC/protopanda_bridge.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/web" "$APP/" || die "copying app files"
 [[ -x "$APP/venv/bin/python" ]] || python3 -m venv "$APP/venv" || die "creating python venv"
 ok=0
 for i in 1 2 3; do
-  "$APP/venv/bin/pip" install -q --disable-pip-version-check "pyserial>=3.5" "esptool>=4.7" && { ok=1; break; }
+  "$APP/venv/bin/pip" install -q --disable-pip-version-check --upgrade "pyserial>=3.5" "esptool>=5.0" "pillow>=10" && { ok=1; break; }
   echo "   pip failed, retrying in 10 s"; sleep 10
 done
-[[ $ok == 1 ]] || die "pip install of pyserial/esptool failed"
+[[ $ok == 1 ]] || die "pip install of pyserial/esptool/pillow failed"
+DATA=/var/lib/protopanda
+mkdir -p "$DATA/media"
 
 # ─── 3. serial permissions ─────────────────────────────────────────────────
 step "Serial access for user '$RUN_USER'"
-if id "$RUN_USER" >/dev/null 2>&1; then usermod -aG dialout "$RUN_USER"
+if id "$RUN_USER" >/dev/null 2>&1; then usermod -aG dialout,gpio "$RUN_USER" 2>/dev/null || usermod -aG dialout "$RUN_USER"
 else warn "user $RUN_USER not found, the service will run as root"; RUN_USER=root; fi
+chown -R "$RUN_USER" "$DATA"
 
-# ─── 4. USB (dwc_otg, full speed) ──────────────────────────────────────────
-# Tested on Ray's head: with the dwc2 overlay (or plain dwc_otg) every full/low-speed device behind
-# the VL812 hub (the ESP's CH340/CH343, a mouse) failed with error -71. The stock dwc_otg driver
-# plus dwc_otg.speed=1 (whole bus at USB 1.1 full speed) fixes it. The default dwc_otg driver
-# already runs the port as host when nothing drives it as a gadget.
-step "USB setup for the ESP's USB-serial (dwc_otg, full speed)"
+# ─── 4. ESP link on the GPIO UART ──────────────────────────────────────────
+# The ESP is wired to the Pi's UART: Pi GPIO14 (TXD, pin 8) -> ESP RX, Pi GPIO15 (RXD, pin 10)
+# -> ESP TX, GND -> GND. The full PL011 UART is freed from Bluetooth (dtoverlay=disable-bt) and
+# the Linux serial console is taken off it. USB goes back to normal high speed (480 Mbit/s)
+# for the Ethernet adapter and the SDR, so the old dwc_otg.speed=1 is removed.
+step "ESP link on the GPIO UART (/dev/serial0), USB back to high speed"
 BOOTCFG=/boot/firmware/config.txt
 [[ -f "$BOOTCFG" ]] || BOOTCFG=/boot/config.txt
 CMDLINE="$(dirname "$BOOTCFG")/cmdline.txt"
 if [[ -f "$BOOTCFG" ]]; then
   [[ -f "$BOOTCFG.protopanda.bak" ]] || cp "$BOOTCFG" "$BOOTCFG.protopanda.bak"
-  # Drop the block an older installer added, and comment out any dwc2 overlay that applies to a
-  # Pi Zero (outside board-specific sections such as [cm4] / [cm5]).
+  # Drop blocks an older installer added (rewritten below), and comment out any dwc2 overlay
+  # that applies to a Pi Zero (outside board-specific sections such as [cm4] / [cm5]).
   awk '
     /^# >>> ProtoPanda/ { skip=1; next }
     skip && /^# <<< ProtoPanda/ { skip=0; next }
@@ -93,32 +100,33 @@ if [[ -f "$BOOTCFG" ]]; then
     (sect=="" || sect=="[all]" || sect ~ /^\[pi0/ || sect ~ /^\[pi02/) && /^[[:space:]]*dtoverlay=dwc2/ {
       print "# " $0 "   # disabled by ProtoPanda installer (uses dwc_otg)"; next }
     { print }' "$BOOTCFG" >"$BOOTCFG.tmp" && cat "$BOOTCFG.tmp" >"$BOOTCFG" && rm -f "$BOOTCFG.tmp"
-  # remove the "[all]" left dangling at the very end by the old block
   sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BOOTCFG"
-  if [[ "$(tail -n1 "$BOOTCFG")" == "[all]" ]] && [[ "$(grep -c '^\[all\]' "$BOOTCFG")" -gt 1 ]]; then sed -i '$d' "$BOOTCFG"; fi
-  if grep -Eq '^[[:space:]]*dtoverlay=dwc2' <(awk '/^\[/{s=$0} s==""||s=="[all]"' "$BOOTCFG"); then
-    warn "a dtoverlay=dwc2 line is still active in $BOOTCFG; comment it out"
-  else
-    echo "   no dwc2 overlay active (default dwc_otg driver)"
-  fi
+  printf '\n# >>> ProtoPanda: ESP link on the GPIO UART\n[all]\nenable_uart=1\ndtoverlay=disable-bt\n# <<< ProtoPanda\n' >>"$BOOTCFG"
+  echo "   config.txt: enable_uart=1, dtoverlay=disable-bt (Bluetooth off, full UART on GPIO14/15)"
 else
-  warn "config.txt not found; make sure no dtoverlay=dwc2 line is active"
+  warn "config.txt not found; add enable_uart=1 and dtoverlay=disable-bt yourself"
 fi
 if [[ -f "$CMDLINE" ]]; then
   [[ -f "$CMDLINE.protopanda.bak" ]] || cp "$CMDLINE" "$CMDLINE.protopanda.bak"
   LINE="$(head -n1 "$CMDLINE" | tr -d '\r')"
-  NEW="$(echo "$LINE" | sed -E 's/(^| )dwc_otg\.speed=[0-9]+//g; s/  +/ /g; s/ +$//') dwc_otg.speed=1"
-  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; echo "   added dwc_otg.speed=1 to $CMDLINE"
-  else echo "   dwc_otg.speed=1 already in $CMDLINE"; fi
+  NEW="$(echo "$LINE" | sed -E 's/(^| )dwc_otg\.speed=[0-9]+//g; s/(^| )console=(serial0|ttyAMA0|ttyS0)(,[0-9]+)?//g; s/  +/ /g; s/^ +//; s/ +$//')"
+  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; echo "   cmdline.txt: removed the serial console and dwc_otg.speed"
+  else echo "   cmdline.txt already clean"; fi
   if grep -Eq 'modules-load=[^ ]*(dwc2|g_ether|g_serial|libcomposite)' "$CMDLINE"; then
-    warn "USB gadget mode is enabled in $CMDLINE (modules-load=dwc2/g_ether). Remove that part, or the ESP will not be seen."
+    warn "USB gadget mode is enabled in $CMDLINE (modules-load=dwc2/g_ether). Remove that part, or USB devices will not be seen."
   fi
 else
-  warn "cmdline.txt not found; add dwc_otg.speed=1 to it yourself"
+  warn "cmdline.txt not found; remove console=serial0,115200 from it yourself"
 fi
+for u in serial-getty@ttyAMA0.service serial-getty@serial0.service serial-getty@ttyS0.service hciuart.service; do
+  systemctl disable --now "$u" >/dev/null 2>&1 && echo "   disabled $u"
+done
 
 # ─── 5. bridge service ─────────────────────────────────────────────────────
 step "protopanda service (web page on port 80)"
+GPIO_ARGS=""
+[[ -n "$ESP_EN_GPIO" ]] && GPIO_ARGS+=" --en-gpio $ESP_EN_GPIO"
+[[ -n "$ESP_BOOT_GPIO" ]] && GPIO_ARGS+=" --boot-gpio $ESP_BOOT_GPIO"
 cat >/etc/systemd/system/protopanda.service <<EOF
 [Unit]
 Description=ProtoPanda companion bridge (ESP32 serial + web page)
@@ -128,7 +136,7 @@ After=local-fs.target
 User=$RUN_USER
 SupplementaryGroups=dialout
 WorkingDirectory=$APP
-ExecStart=$APP/venv/bin/python $APP/protopanda_bridge.py --http 80
+ExecStart=$APP/venv/bin/python $APP/protopanda_bridge.py --http 80 --data $DATA$GPIO_ARGS
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 Restart=always
 RestartSec=3
@@ -294,9 +302,11 @@ echo "Page:     http://$(hostname).local/   (on the hotspot: http://10.42.0.1/)"
 echo "Hotspot:  ${AP_SSID:-?}   password: $(sudo -n grep -s '^AP_PSK=' /etc/protopanda.conf | cut -d= -f2 || echo 'run with sudo')"
 echo "Wi-Fi:    $(nmcli -g GENERAL.CONNECTION dev show wlan0 2>/dev/null)  $(hostname -I)"
 echo "Service:  $(systemctl is-active protopanda)"
-echo "USB mode: $(grep -o 'dwc_otg.speed=[0-9]' /boot/firmware/cmdline.txt 2>/dev/null || echo 'dwc_otg.speed missing')  overlay: $(grep -c '^dtoverlay=dwc2' /boot/firmware/config.txt 2>/dev/null) dwc2 lines (stock [cm5] one is fine)"
+echo "ESP link: $(readlink -f /dev/serial0 2>/dev/null || echo '/dev/serial0 missing (reboot after install?)')  console on it: $(grep -Eo 'console=(serial0|ttyAMA0)[^ ]*' /boot/firmware/cmdline.txt 2>/dev/null || echo none)"
+echo "USB:      $(grep -o 'dwc_otg.speed=[0-9]' /boot/firmware/cmdline.txt 2>/dev/null || echo 'high speed')"
+echo "Media:    $(ls /var/lib/protopanda/media 2>/dev/null | wc -l) files, ffmpeg $(command -v ffmpeg >/dev/null && echo ok || echo missing)"
 echo "Boot:     $(systemd-analyze 2>/dev/null | head -1)"
-echo "ESP port: $(ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null | tr '\n' ' ')$(ls /dev/serial/by-id/ 2>/dev/null | tr '\n' ' ')"
+echo "USB serial: $(ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null | tr '\n' ' ')"
 echo "USB devs:"; lsusb 2>/dev/null | sed 's/^/          /'
 EOF
 chmod 755 /usr/local/bin/protopanda-status
@@ -325,7 +335,7 @@ cat <<EOF
 
  NEXT: write the password down, then reboot yourself with:
      sudo reboot
- (needed for the USB settings, serial permissions and boot tweaks)
+ (needed for the UART/USB settings, serial permissions and boot tweaks)
 ================================================================
 EOF
 sleep 1   # let the log finish writing

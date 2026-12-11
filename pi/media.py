@@ -113,12 +113,12 @@ def image_frames(path, fit="fit"):
 
 def _ffmpeg_filter(fit, fps):
     if fit == "stretch":
-        scale = f"scale={W}:{H}"
+        scale = f"scale={W}:{H}:flags=area"
     elif fit == "fill":
-        scale = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+        scale = f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=area,crop={W}:{H}"
     else:
-        scale = f"scale={W}:{H}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
-    return f"fps={fps},{scale}:flags=area"
+        scale = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=area,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
+    return f"fps={fps},{scale}"
 
 
 def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False):
@@ -181,7 +181,8 @@ class Media:
         self.reply_cv = threading.Condition()
         self.acks = queue.Queue()
         self.rid = 0
-        self.req_lock = threading.Lock()        # one media request/transfer at a time
+        self.req_lock = threading.Lock()
+        self.sync_lock = threading.Lock()        # one media request/transfer at a time
         self.source = None                       # dict describing what is playing from the Pi
         self.source_gen = 0
         self.live_frame = None
@@ -603,8 +604,6 @@ class Media:
 
     def sync_file(self, target, data, reboot=True):
         """Puts face.json / animation.json on the head (its SD card, or flash without one)."""
-        if self.job:
-            return False, "another transfer is running"
         if target not in ("face", "animation"):
             return False, "target must be face or animation"
         try:
@@ -615,6 +614,14 @@ class Media:
         return True, None
 
     def _sync_worker(self, target, data, reboot):
+        with self.sync_lock:          # face + animation sent back to back wait for each other
+            for _ in range(600):
+                if not self.job:
+                    break
+                time.sleep(0.1)
+            self._sync_one(target, data, reboot)
+
+    def _sync_one(self, target, data, reboot):
         self._set_job(kind="sync", name=target + ".json", stage="sending", sent=0, total=len(data))
         ok, err = self._upload(data, target, target=target)
         self.job = None

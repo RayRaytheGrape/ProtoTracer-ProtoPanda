@@ -42,6 +42,14 @@
   .small { font-size:12px; color:var(--dim); }
   details summary { cursor:pointer; color:var(--dim); font-size:13px; margin:4px 0; }
   .hidden { display:none; }
+  .lib { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .item { background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:4px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+  .item.sel { border-color:var(--acc); }
+  .thumb { width:100%; aspect-ratio:2/1; object-fit:contain; background:#000; border-radius:6px; image-rendering:pixelated; }
+  .item .nm { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .acts { display:flex; gap:4px; } .item .acts button { flex:1; padding:6px 2px; font-size:12px; }
+  input[type=text] { font:inherit; color:var(--text); background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:9px; flex:1; min-width:0; }
+  .bar { height:6px; background:#0e131d; border-radius:99px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--acc); width:0; }
 </style>
 </head>
 <body>
@@ -54,6 +62,30 @@
 <section>
   <div class="now" id="faceName">–</div>
   <div class="sub" id="nowSub">waiting for the ESP…</div>
+</section>
+
+<section>
+  <h2>Media</h2>
+  <div class="row" style="margin-top:0"><div class="sub" id="mediaNow" style="flex:1">Nothing playing</div><button id="mediaStop" style="padding:8px 14px">Stop</button></div>
+  <div class="seg" style="margin-bottom:8px">
+    <button data-fit="fit" class="sel">Fit</button><button data-fit="fill">Fill</button><button data-fit="stretch">Stretch</button>
+  </div>
+  <label class="small">Add GIFs, pictures or videos:</label>
+  <input type="file" id="mediaFile" accept="image/*,video/*,.gif,.webp,.mp4,.mov,.webm,.mkv" multiple style="margin:4px 0 8px;width:100%">
+  <div class="bar hidden" id="upBar"><i></i></div>
+  <div class="lib" id="mediaLib"></div>
+  <div class="small" style="margin-top:6px">▶ plays it from the Pi. ⇩ saves it onto the head so it works with the Pi off (videos are trimmed to fit).</div>
+  <div class="row"><input type="text" id="mediaText" placeholder="Scrolling text…" maxlength="200"><input type="color" id="mediaColor" value="#3ad6c4" style="width:44px;height:40px;border:0;background:none"><button id="mediaTextGo" style="padding:9px 14px">Show</button></div>
+  <h2 style="margin-top:14px">On the head <span id="headStore" class="small"></span></h2>
+  <div class="grid" id="headClips"></div>
+  <div class="bar hidden" id="jobBar"><i></i></div>
+  <div class="sub" id="jobInfo"></div>
+  <details style="margin-top:8px"><summary>Face &amp; animation files</summary>
+    <div class="small" style="margin:6px 0">Copies face.json / animation.json onto the head's SD card (or its flash if no card), then restarts it.</div>
+    <div class="row"><label>face.json</label><input type="file" id="syncFace" accept=".json"></div>
+    <div class="row"><label>animation.json</label><input type="file" id="syncAnim" accept=".json"></div>
+    <button id="syncGo" style="width:100%">Send to head</button>
+  </details>
 </section>
 
 <section>
@@ -217,6 +249,75 @@ $("#flashBtn").onclick = async () => {
   const j = r ? await r.json().catch(()=>({})) : {error:"Pi not reachable"};
   $("#flashState").textContent = r && r.ok ? "Flashing… watch the log below." : (j.error || "failed");
 };
+// ── media ──
+let media = {library:[], head:{clips:[], builtins:[]}}, fit = "fit";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function mpost(path, body) {
+  const r = await fetch("/api/media/" + path, {method:"POST", body: body instanceof Blob ? body : JSON.stringify(body || {})}).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {error:"Pi not reachable"};
+  if (j.state) { media = j.state; renderMedia(); }
+  if (!r || !r.ok) toast(j.error || "failed");
+  return j;
+}
+function renderMedia() {
+  const playing = media.playing || (status.media && status.media !== "face" ? (status.mediaName || status.media) : "");
+  $("#mediaNow").textContent = playing ? `Playing: ${playing}` + (media.streaming && media.fps ? ` · ${media.fps} fps` : "") : "Nothing playing";
+  $("#mediaLib").innerHTML = media.library.map(it => `<div class="item${media.playing===it.name?" sel":""}">
+      ${it.kind === "video" ? `<video class="thumb" src="/media/file/${encodeURIComponent(it.name)}#t=0.5" muted preload="metadata"></video>`
+                            : `<img class="thumb" loading="lazy" src="/media/file/${encodeURIComponent(it.name)}">`}
+      <div class="nm">${esc(it.name)}</div>
+      <div class="acts"><button data-mplay="${esc(it.name)}">▶</button><button data-msave="${esc(it.name)}">⇩</button><button data-mdel="${esc(it.name)}">✕</button></div></div>`).join("")
+    || `<div class="small">No files yet.</div>`;
+  const h = media.head || {};
+  $("#headStore").textContent = h.slots ? `(${h.card ? "SD card" : "flash"}, ${((h.free_bytes||0)/1048576).toFixed(0)} MB free)` : "";
+  $("#headClips").innerHTML = (h.clips||[]).map(c => `<button data-hplay="${c.slot}" title="${c.bytes} bytes">${esc(c.name || ("clip " + c.slot))}</button><span></span><button data-hdel="${c.slot}">Delete</button>`).join("")
+    + (h.builtins||[]).map(b => `<button data-hbuilt="${esc(b)}">${esc(b)}</button>`).join("");
+  const job = media.job;
+  $("#jobBar").classList.toggle("hidden", !job);
+  if (job) { $("#jobBar i").style.width = (job.total ? 100 * (job.sent||0) / job.total : 5) + "%";
+    $("#jobInfo").textContent = `${job.kind === "save" ? "Saving" : "Sending"} ${job.name}: ${job.stage}…`; }
+  else if ($("#jobInfo").textContent.endsWith("…")) $("#jobInfo").textContent = "";
+}
+$("#mediaLib").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.mplay) mpost("play", {name:b.dataset.mplay, fit});
+  if (b.dataset.msave) mpost("save", {name:b.dataset.msave, fit}).then(j => j.ok && toast("Saving to the head…"));
+  if (b.dataset.mdel && confirm(`Delete ${b.dataset.mdel} from the Pi?`)) mpost("delete", {name:b.dataset.mdel});
+};
+$("#headClips").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.hplay) mpost("head/play", {slot:+b.dataset.hplay});
+  if (b.dataset.hbuilt) mpost("head/play", {builtin:b.dataset.hbuilt});
+  if (b.dataset.hdel && confirm("Delete this clip from the head?")) mpost("head/delete", {slot:+b.dataset.hdel});
+};
+$$("[data-fit]").forEach(b => b.onclick = () => { fit = b.dataset.fit; $$("[data-fit]").forEach(x => x.classList.toggle("sel", x === b)); });
+$("#mediaStop").onclick = () => { mpost("stop"); cmd({cmd:"button", b:"back"}).catch(()=>{}); };
+$("#mediaTextGo").onclick = () => {
+  const c = $("#mediaColor").value; const rgb = [1,3,5].map(i => parseInt(c.substr(i,2),16));
+  if ($("#mediaText").value.trim()) mpost("text", {text:$("#mediaText").value, color:rgb, speed:30});
+};
+$("#mediaFile").onchange = async () => {
+  const files = [...$("#mediaFile").files];
+  $("#upBar").classList.remove("hidden");
+  for (const [i, f] of files.entries()) {
+    toast(`Uploading ${f.name} (${(f.size/1048576).toFixed(1)} MB)…`);
+    $("#upBar i").style.width = (100 * i / files.length) + "%";
+    await mpost("upload?name=" + encodeURIComponent(f.name), f);
+  }
+  $("#upBar").classList.add("hidden"); $("#mediaFile").value = "";
+  fetch("/api/media").then(r => r.json()).then(m => { media = m; renderMedia(); toast("Upload done"); });
+};
+$("#syncGo").onclick = async () => {
+  const face = $("#syncFace").files[0], anim = $("#syncAnim").files[0];
+  if (!face && !anim) return toast("Choose face.json and/or animation.json");
+  if (anim) { const r = await fetch(`/api/media/sync?target=animation&reboot=${face ? 0 : 1}`, {method:"POST", body:anim}).then(r=>r.json()).catch(()=>({error:"failed"}));
+    if (!r.ok) return toast(r.error || "failed"); }
+  if (face) { const r = await fetch("/api/media/sync?target=face&reboot=1", {method:"POST", body:face}).then(r=>r.json()).catch(()=>({error:"failed"}));
+    if (!r.ok) return toast(r.error || "failed"); }
+  toast("Sending to the head… it restarts when done.");
+};
+fetch("/api/media?head=1").then(r => r.json()).then(m => { media = m; renderMedia(); }).catch(() => {});
+
 $("#logPause").onclick = () => { logPaused = !logPaused; $("#logPause").textContent = logPaused ? "Resume" : "Pause"; };
 $("#logClear").onclick = () => $("#log").textContent = "";
 
@@ -227,7 +328,9 @@ fetch("/api/state").then(r => r.json()).then(s => {
 });
 function connectEvents() {
   const es = new EventSource("/events");
-  es.addEventListener("status", e => { status = JSON.parse(e.data); setLink(true); renderStatus(); });
+  es.addEventListener("status", e => { status = JSON.parse(e.data); setLink(true); renderStatus(); renderMedia(); });
+  es.addEventListener("media", e => { media = JSON.parse(e.data); renderMedia(); });
+  es.addEventListener("media_error", e => toast(JSON.parse(e.data).error));
   es.addEventListener("faces", e => { faces = JSON.parse(e.data); renderFaces(); });
   es.addEventListener("log", e => addLog(JSON.parse(e.data).line));
   es.addEventListener("link", e => setLink(JSON.parse(e.data).connected));

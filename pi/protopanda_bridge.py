@@ -145,7 +145,11 @@ class Bridge:
                     time.sleep(3)
                     continue
             try:
-                chunk = self.ser.read(512)
+                # read(1) returns as soon as a byte arrives; then take whatever else is waiting.
+                # (read(512) would sit out the whole timeout on every short ack line.)
+                chunk = self.ser.read(1)
+                if chunk and self.ser.in_waiting:
+                    chunk += self.ser.read(self.ser.in_waiting)
             except Exception as e:
                 self.add_log(f"[bridge] serial lost: {e}")
                 self._close()
