@@ -48,9 +48,18 @@ What the installer does, and doesn't do:
 - UART: adds `enable_uart=1` and `dtoverlay=disable-bt` to `config.txt` (the Pi's own Bluetooth is turned off so
   the full UART is free), removes the serial console and `dwc_otg.speed=1` from `cmdline.txt`.
 - Installs ffmpeg and Pillow for media; uploaded files live in `/var/lib/protopanda/media`.
-- Faster boot (skip with `sudo FAST_BOOT=0 bash install.sh`): disables wait-online, ModemManager, triggerhappy and
-  apt/man-db timers, skips cloud-init after the first boot (Wi-Fi stays; change it later with `sudo nmtui`),
-  and turns off the splash, boot delay and camera/display probing in `config.txt`.
+- Faster boot and a snappier page (turn off with `sudo FAST_BOOT=0 bash install.sh`, which also puts every
+  default back and is remembered for later updates):
+  - services nothing here needs: wait-online, ModemManager, triggerhappy, bluetooth (the radio is already off
+    for the UART), keyboard-setup, and the apt/man-db/e2scrub/dpkg-backup timers; cloud-init is skipped after
+    the first boot (Wi-Fi stays; change it later with `sudo nmtui`)
+  - `config.txt`: `initial_turbo=30` (full clock while booting), no splash or boot delay, no camera/display/audio
+    probing, and the KMS display driver commented out (the head has no screen; HDMI still shows a console)
+  - `cmdline.txt`: `quiet` (the kernel stops printing every line to the screen console)
+  - the hotspot fallback no longer counts as "boot not finished" while it waits for home Wi-Fi
+  - Wi-Fi power saving off (the page and live media stop lagging; about 30 mA), journal capped at 32 MB
+  - the Python app is precompiled at install, and the radio module (numpy) loads after the page is up
+  - ffmpeg conversions run at low priority so they never starve the serial link or the page
   The web page starts without waiting for the network.
 - Logs everything to `/var/log/protopanda-install.log` and keeps going if SSH drops.
 - Safe to re-run; keeps the hotspot password (`/etc/protopanda.conf`).
@@ -66,7 +75,30 @@ sudo protopanda-status     # same, plus the hotspot password
 - Away: join **ProtoPanda** from your phone, then open **http://10.42.0.1/**.
 - Stop the hotspot by hand: `sudo nmcli con down protopanda-ap` (home Wi-Fi reconnects on its own or at next boot).
 - Change the max wait: edit `FALLBACK_WAIT=` in `/etc/protopanda.conf`.
-- Boot time: `systemd-analyze` and `systemd-analyze blame | head -15`.
+- Boot time: `sudo protopanda-status` shows the total, when the bridge came up and the slowest services.
+  More detail: `systemd-analyze critical-chain` and `systemd-analyze blame | head -15`.
+
+## iPhone app
+The Pi serves an app made for phones at **http://proto.local/app/** (or **http://10.42.0.1/app/** on the hotspot).
+To put it on the home screen:
+1. Open that address in **Safari** (not Chrome; only Safari can add apps on iPhone).
+2. Tap the **Share** button, then **Add to Home Screen**, then **Add**.
+3. Open **ProtoPanda** from the home screen: it runs full screen with its own icon, tabs for Face, Media,
+   Games, Radio and More, and reconnects by itself when you come back to it.
+
+No App Store, Mac or paid developer account needed, and it never expires. It updates itself whenever the Pi
+is updated (the Pi serves the newest version). It needs the phone on the Pi's network to do anything, like
+any remote would. The full page at http://proto.local/ is still there for manual flashing and face files.
+
+### Spam taps
+Both the app and the full page keep one request per button: a tapped button shows a spinner and ignores
+taps until the Pi answers, quick double taps are dropped, and sliders send only the latest value.
+The bridge also protects itself (`RequestGate` in `protopanda_bridge.py`): the same command arriving again
+while the first is still running is answered "busy", a repeat within 0.35 s gets the first answer back
+without being sent to the ESP again, and app retries carry an `X-Req-Id` so a retried tap never runs twice.
+Remote/game buttons are exempt, so three presses of ▶ are still three moves. Firmware flashing, clip
+copying, radio start/stop and clip loading are also claimed atomically, so two taps can never start two.
+Check it with `python3 pi/tests/test_spam_taps.py` (needs pyserial and Pillow).
 
 ## Media
 - **Fit / Fill / Stretch** chooses how pictures and videos are squeezed into the 64x32 panels.
