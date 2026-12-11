@@ -1,0 +1,154 @@
+# ProtoPanda Pi companion
+
+Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over the Pi's GPIO UART
+(`/dev/serial0`, soldered to the Proto Panda's RX/TX pads; a USB-serial cable still works as a fallback) and gives you:
+
+- a phone control page at **http://&lt;hostname&gt;.local/** (e.g. `http://proto.local/`): faces, favourites,
+  brightness, LED strips, mic, boop, fan, games and a virtual remote
+- the ESP's **serial log**, live in the page
+- **media on the panels**: GIFs, pictures, videos and scrolling text, played from the Pi or saved onto the
+  head (its SD card, or flash without a card) so they loop with the Pi off
+- **live frames** from other programs (e.g. the SDR display): UDP datagrams to `127.0.0.1:5005`, each exactly
+  6144 bytes = 64x32 RGB24, top-left first; the face comes back 2.5 s after the last one
+- **face/animation files** copied onto the head's SD card from the page
+- **one-click updates** of the Pi app and the ESP firmware, from GitHub or an uploaded `.ppu` file (see *Updates*)
+- **wireless flashing**: upload a `.bin` on the page and tap *Flash ESP* (works over the RX/TX wires)
+- its own **Wi-Fi hotspot** (`ProtoPanda`) when home Wi-Fi is out of range (a few seconds after boot, 20 s at most)
+
+## Wiring
+- **ESP link (UART):** Pi **GPIO14 / TXD (pin 8)** → Proto Panda **RX**, Pi **GPIO15 / RXD (pin 10)** → Proto Panda **TX**,
+  **GND → GND**. Both sides are 3.3 V. Leave the board's USB cable unplugged so its CH343 chip stays unpowered and
+  doesn't fight the Pi on the RX line.
+- **Optional recovery wires** (only needed if a bad firmware stops answering): Pi **GPIO17 (pin 11)** → ESP **EN**,
+  Pi **GPIO27 (pin 13)** → ESP **IO0**. Install with `sudo ESP_EN_GPIO=17 ESP_BOOT_GPIO=27 bash install.sh`.
+  The bridge only ever pulls them low or lets go (never drives them high; idle they are inputs with the Pi's pull-up), so the board's buttons still work.
+  With only the IO0 wire (the installer default: GPIO27, pin 13), the Pi holds IO0 low and catches the next
+  crash/watchdog reboot (up to 30 s), so a crash-looping firmware recovers by itself; a hung one needs a power-cycle
+  of the head while the flash is waiting. Without any wire: hold BOOT, tap RESET, release BOOT, then flash from the page.
+- **USB** stays at normal high speed (480 Mbit/s) for the Ethernet adapter and the SDR; the installer removes the old
+  `dwc_otg.speed=1`.
+- Power the Pi from the 5 V buck: the PWR micro-USB, or pin 2 (5 V) and pin 6 (GND).
+
+## Install
+1. Flash **Raspberry Pi OS Lite** with Raspberry Pi Imager (hostname, user, home Wi-Fi, SSH enabled).
+2. From your computer: `scp protopanda-pi.tar.gz ray@proto.local:~`
+3. On the Pi:
+   ```
+   tar xzf protopanda-pi.tar.gz && cd protopanda-pi && sudo bash install.sh
+   ```
+   Read the output and write down the hotspot password. **Then**, as a separate step: `sudo reboot`
+
+That manual install is only needed once. After it, updates come from the page (see *Updates* below).
+
+What the installer does, and doesn't do:
+- Never changes or restarts the Wi-Fi you are connected through, and never reboots.
+- The hotspot profile is saved with autoconnect off. A boot service (`protopanda-wifi-fallback`) starts it
+  right away if no Wi-Fi is saved, as soon as a scan shows none of your saved networks (about 6 s), or after
+  `FALLBACK_WAIT` (20 s) if home Wi-Fi still hasn't connected.
+- UART: adds `enable_uart=1` and `dtoverlay=disable-bt` to `config.txt` (the Pi's own Bluetooth is turned off so
+  the full UART is free), removes the serial console and `dwc_otg.speed=1` from `cmdline.txt`.
+- Installs ffmpeg and Pillow for media; uploaded files live in `/var/lib/protopanda/media`.
+- Faster boot (skip with `sudo FAST_BOOT=0 bash install.sh`): disables wait-online, ModemManager, triggerhappy and
+  apt/man-db timers, skips cloud-init after the first boot (Wi-Fi stays; change it later with `sudo nmtui`),
+  and turns off the splash, boot delay and camera/display probing in `config.txt`.
+  The web page starts without waiting for the network.
+- Logs everything to `/var/log/protopanda-install.log` and keeps going if SSH drops.
+- Safe to re-run; keeps the hotspot password (`/etc/protopanda.conf`).
+
+## Check it
+```
+protopanda-status          # page URL, Wi-Fi, service, ESP link, media, USB devices
+sudo protopanda-status     # same, plus the hotspot password
+```
+
+## Using it
+- At home: open **http://proto.local/** on any device on the same Wi-Fi.
+- Away: join **ProtoPanda** from your phone, then open **http://10.42.0.1/**.
+- Stop the hotspot by hand: `sudo nmcli con down protopanda-ap` (home Wi-Fi reconnects on its own or at next boot).
+- Change the max wait: edit `FALLBACK_WAIT=` in `/etc/protopanda.conf`.
+- Boot time: `systemd-analyze` and `systemd-analyze blame | head -15`.
+
+## Media
+- **Fit / Fill / Stretch** chooses how pictures and videos are squeezed into the 64x32 panels.
+- **0° / 90° / 180° / 270° / Mirror** turns everything the Pi shows (files, text, live feeds); it is remembered,
+  applied while converting (no extra work per frame for files), and baked into clips you save to the head.
+- ▶ streams from the Pi (about 20 fps for busy video at 921600 baud, more for simple graphics).
+- ⇩ saves onto the head: up to 48 clips on the SD card (8 MB each) or 8 in flash (1 MB each). Videos are converted at
+  15 fps and trimmed to fit. Saved clips are listed under *On the head* with the built-in ones.
+- Back, Left or Right on the remote (on the home screen) returns to the face.
+
+## Media look and the head's SD card
+- **Enhance** (on by default, next to the rotate buttons): a bit more saturation and contrast, a light sharpen,
+  near-black pushed to black, and an ordered dither so gradients don't band. Small sources (pixel art,
+  sprites up to 128x64) are scaled with hard edges. Turn it off for already-tuned 64x32 art.
+- **Copy whole library to the head** saves everything that isn't on the head yet, so it all plays with the Pi off.
+- The head's SD card must be **FAT32** (exFAT isn't supported by the firmware). Cards up to 32 GB format as FAT32
+  normally; for bigger ones use a FAT32 formatter. Clips go in `/media`, faces in `/prototracer/`.
+
+## Updates (one click)
+Open the page, go to **Update**:
+- **Update from GitHub** (Pi online, e.g. on home Wi-Fi): downloads the newest release of
+  `rayraythegrape/prototracer-protopanda` and installs it.
+- **No internet** (on the hotspot): on your phone, download the `.ppu` file from the releases page (the link is
+  in the Update section), join the hotspot, pick the file under Update and tap *Install this file*.
+  An old `protopanda-pi.tar.gz` or a plain firmware `.bin` works there too.
+
+One `.ppu` bundle holds the Pi app and the ESP firmware. The Pi installs its own part first (quick: no apt or pip
+unless something is missing), checks the page comes back with the new version and puts the old files back if it
+doesn't. Then it flashes the ESP over the RX/TX wires, but only if the ESP reports a different firmware version, so
+settings and saved clips stay. The page reconnects by itself; *Last update log* shows what happened
+(`/var/lib/protopanda/update/apply.log`). If boot settings changed, the result says to reboot once.
+
+How it works: the bridge (normal user) checks the file and drops it at `/var/lib/protopanda/update/pending.ppu`;
+`protopanda-update.path` starts the root updater (`/usr/local/sbin/protopanda-apply-update`), which runs the bundle's
+`install.sh` with `PP_UPDATE=1`. Anyone who can open the page can install an update, the same as flashing the ESP,
+so keep the hotspot password private.
+
+Making a release: run the **ProtoPanda update bundle** workflow in the repo's Actions tab, or push a tag named
+`pp-...`, or change `RELEASE.txt` at the repo root and push; it builds the firmware, makes the bundle and publishes the release. By hand:
+`python3 tools/make_update_bundle.py` (after `pio run -e protopanda`) writes `dist/protopanda-update-<version>.ppu`
+and `dist/protopanda-pi.tar.gz`. Bump `OLED_MENU_VERSION` for new firmware: that's what the Pi compares.
+
+## Flashing from the page
+- **Update (0x10000)**: the normal firmware file (`...-update-0x10000.bin`). Keeps settings.
+- **Full image (0x0)**: the merged image (`...-full.bin`). Erases saved settings.
+- **Update** over the UART (pp-step6c and later): the file is sent over the normal link and written to the spare
+  app slot by the firmware itself (MD5 checked, ~30 s). No bootloader or BOOT wire involved; a bad file is refused
+  and the old firmware keeps running.
+- **Full image**, or firmware that can't do the above: the bridge holds IO0 low (BOOT wire, GPIO27), asks the
+  firmware to do a chip reset so it lands in the ROM bootloader, flashes with esptool, then restarts it.
+  Firmware older than pp-step6c can't do either over the wires; flash pp-step6c once by USB.
+
+## Serial protocol
+One JSON object per line at 921600 baud (older firmware: 115200, the bridge detects it), for example
+`{"cmd":"face","i":3}`. The ESP answers with lines starting with `#PP ` followed by JSON. Media uses `media.*` ops
+and binary frame packets on the same line (see `PiLink.h` and `media.py`).
+
+## Troubleshooting
+- `journalctl -u protopanda -f`: bridge log. `journalctl -u protopanda-wifi-fallback`: hotspot decision.
+- Page says offline: `protopanda-status` should show `/dev/serial0 -> /dev/ttyAMA0` and no console on it.
+  Check TX/RX aren't swapped and GND is connected. The log shows `trying 115200 baud` while it looks for older firmware.
+
+## Radio (SDR)
+Plug an RTL-SDR dongle (an RTL-SDR Blog V4 works well) into a free hub port, then on the Pi:
+```
+cd protopanda-pi && sudo bash install-sdr.sh
+```
+This builds the rtl-sdr-blog driver, adds numpy and pyrtlsdr, and optionally installs dump1090 for planes.
+Open **Radio** on the page:
+- **Views on the panels:** spectrum and waterfall together, waterfall only, bars, or a planes radar.
+  Colours: rainbow, fire, ice, cyan. You can also set zoom, contrast and scroll speed, or choose *Page only* to keep the face on.
+- **OLED:** while the radio runs, the Home screen shows the frequency, mode, signal strength and a mini spectrum.
+- **Listen:** FM, NFM or AM audio plays in the phone's browser.
+- **Presets:** FM radio, airband, NOAA weather, 2 m ham, 433 MHz, PMR446 and ADS-B planes.
+- With no dongle plugged in, it shows demo signals so you can try the views.
+
+With the ESP on the GPIO UART the USB bus runs at 480 Mbit/s and everything works, planes included. If `dwc_otg.speed=1` is still set (ESP on USB), the dongle is held to 250 kHz and planes are off.
+Panel frames use the media player's path (UDP 127.0.0.1:5005, 64x32 RGB24). The face comes back about 2.5 s after you stop the radio.
+
+### Radar and the head sensor (MPU6050)
+With an MPU6050 in the head (wiring in PROTOPANDA.md), the ESP sends its heading and the planes radar turns with your
+head: the top of the radar is where you are looking, and a red N marks north. Under "Planes radar position":
+"Turns with me" / "North up", "I'm facing north" (face north, press once) and "Recenter". The heading comes from
+the gyro only, so press "I'm facing north" again if it has drifted.
+

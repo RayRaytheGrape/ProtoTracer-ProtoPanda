@@ -86,6 +86,8 @@ private:
     static float gain;                     // mic calibration: loudness multiplier (1 = stock)
     static float gate;                     // mic calibration: noise gate on the squared level (0.2 = stock)
     static volatile float rawLevel;        // level before gain/gate, for the calibration screen
+    static bool softKnee;                  // set once calibrated: smooth opening + slower closing
+    static float smoothed;
     static float publishedThreshold;
     static FFTFilter* fftFilters;          // CPU-only filter history in PSRAM
 
@@ -204,7 +206,17 @@ private:
         const float level = powf(averageMagnitude, 2.0f);
         rawLevel = level;
         threshold = level * gain * gain;
-        threshold = threshold > gate ? (threshold * 5.0f > 1.0f ? 1.0f : threshold * 5.0f) : 0.0f;
+        if (softKnee)
+        {
+            // Calibrated: open smoothly from the gate instead of jumping, and close a little
+            // slower than we open so the mouth does not flicker between syllables.
+            float open = (threshold - gate) * 5.0f;
+            open = open < 0.0f ? 0.0f : (open > 1.0f ? 1.0f : open);
+            smoothed = open > smoothed ? open : smoothed * 0.85f + open * 0.15f;
+            threshold = smoothed;
+        }
+        else
+            threshold = threshold > gate ? (threshold * 5.0f > 1.0f ? 1.0f : threshold * 5.0f) : 0.0f;
         
         PublishOutputFrame();
         processedFrameCount = processedFrameCount + 1;
@@ -373,7 +385,8 @@ public:
         return publishedOutputDataFilt;
     }
 
-    static void SetCalibration(float g, float gt){ gain = g; gate = gt; }
+    static void SetCalibration(float g, float gt, bool soft = true){ gain = g; gate = gt; softKnee = soft; }
+    static bool IsSoftKnee(){ return softKnee; }
     static float GetGain(){ return gain; }
     static float GetGate(){ return gate; }
     static float GetRawLevel(){ return rawLevel; }
@@ -457,6 +470,8 @@ float MicrophoneFourierIT::publishedThreshold = 0.0f;
 float MicrophoneFourierIT::gain = 1.0f;
 float MicrophoneFourierIT::gate = 0.2f;
 volatile float MicrophoneFourierIT::rawLevel = 0.0f;
+bool MicrophoneFourierIT::softKnee = false;
+float MicrophoneFourierIT::smoothed = 0.0f;
 FFTFilter* MicrophoneFourierIT::fftFilters = nullptr;
 
 //arm_cfft_radix4_instance_f32 MicrophoneFourierIT::RadixFFT;
