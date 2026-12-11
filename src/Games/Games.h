@@ -1,4 +1,4 @@
-// Mini games drawn straight onto the HUB75 panels: Snake, Breakout, Tetris.
+// Mini games drawn straight onto the HUB75 panels: Snake, Breakout, Tetris, Slots.
 // Inspired by proto-panda's Lua scripts; written from scratch for the six remote buttons.
 //
 // While a game runs, main.cpp skips the face renderer (the same path MediaService uses)
@@ -16,7 +16,7 @@
 
 namespace Games
 {
-    enum class Id : uint8_t { None = 0, Snake, Breakout, Tetris, Count };
+    enum class Id : uint8_t { None = 0, Snake, Breakout, Tetris, Slots, Count };
     constexpr int W = 64, H = 32;
 
     inline const char *Name(Id g)
@@ -26,9 +26,35 @@ namespace Games
         case Id::Snake: return "Snake";
         case Id::Breakout: return "Breakout";
         case Id::Tetris: return "Tetris";
+        case Id::Slots: return "Slots";
         default: return "";
         }
     }
+
+    // Slot machine data (see Slots.h).
+    struct SlotReel
+    {
+        float pos;          // strip position in symbols; the symbol at floor(pos) sits on the payline when pos is whole
+        float speed;        // symbols per second
+        float brakeFrom, brakeDist, brakeT, brakeDur;
+        uint32_t stopAtMs;  // when this reel is asked to stop
+        uint8_t target;     // strip index it lands on
+        uint8_t phase;      // 0 stopped, 1 spinning, 2 braking
+    };
+    struct SlotsData
+    {
+        SlotReel reel[3];
+        int32_t credits;
+        int32_t rollup;     // win still being counted into credits
+        int bet;
+        uint32_t spinStartMs, winStartMs, rollupMs;
+        int32_t lastWin;
+        uint8_t winKind;    // 0 none, 1 small, 2 big, 3 jackpot
+        uint8_t winMask;    // reels that are part of the win
+        bool spinning, autoSpin, tease;
+        uint32_t spins;
+        float coinX[24], coinY[24], coinV[24];
+    };
 
     struct State
     {
@@ -48,6 +74,7 @@ namespace Games
         uint8_t field[kFH][kFW];
         int piece, rot, px, py, nextPiece, lines;
         uint32_t dropMs;
+        SlotsData sl;
     };
 
     inline State *s = nullptr;
@@ -73,6 +100,7 @@ namespace Games
                 best[1] = p.getUInt("snake", 0);
                 best[2] = p.getUInt("breakout", 0);
                 best[3] = p.getUInt("tetris", 0);
+                best[4] = p.getUInt("slots", 0);
                 p.end();
             }
             bestLoaded = true;
@@ -131,21 +159,34 @@ namespace Games
         }
     }
 
+    inline const char *BestKey(Id g)
+    {
+        switch (g)
+        {
+        case Id::Snake: return "snake";
+        case Id::Breakout: return "breakout";
+        case Id::Tetris: return "tetris";
+        default: return "slots";
+        }
+    }
+    // Saves the score as the best for the current game if it beats it. Returns true if it did.
+    inline bool SaveBest()
+    {
+        if (score <= Best(game)) return false;
+        best[static_cast<int>(game)] = score;
+        Preferences p;
+        if (p.begin("ppgames", false))
+        {
+            p.putUInt(BestKey(game), score);
+            p.end();
+        }
+        return true;
+    }
+
     inline void GameOver()
     {
         over = true;
-        newBest = false;
-        if (score > Best(game))
-        {
-            best[static_cast<int>(game)] = score;
-            newBest = true;
-            Preferences p;
-            if (p.begin("ppgames", false))
-            {
-                p.putUInt(game == Id::Snake ? "snake" : game == Id::Breakout ? "breakout" : "tetris", score);
-                p.end();
-            }
-        }
+        newBest = SaveBest();
         Serial.printf("[GAME] %s over, score %lu%s\n", Name(game), static_cast<unsigned long>(score), newBest ? " (new best)" : "");
     }
 
@@ -483,7 +524,16 @@ namespace Games
         Number(1, 26, uint32_t(s->lines), 120, 120, 120);
     }
 
+#include "Slots.h"
+
+    // Optional inputs, set by OledMenu: the boop sensor (returns true once per boop) and nods
+    // from head motion (HeadMotion calls OnNod()).
+    inline bool (*boopPulse)() = nullptr;
+    inline volatile bool nodPending = false;
+    inline void OnNod() { if (game == Id::Slots) nodPending = true; }
+
     // ── Control ──
+    inline bool freshStart = false;
     inline void Restart()
     {
         score = 0;
@@ -495,8 +545,10 @@ namespace Games
         case Id::Snake: SnakeStart(); break;
         case Id::Breakout: BreakoutStart(); break;
         case Id::Tetris: TetrisStart(); break;
+        case Id::Slots: Slots::Start(freshStart); break;
         default: break;
         }
+        freshStart = false;
     }
 
     inline bool Start(Id g)
@@ -505,6 +557,9 @@ namespace Games
         if (!s) { Serial.println("[GAME] no PSRAM for game state"); return false; }
         game = g;
         Best(g);
+        freshStart = true;
+        nodPending = false;
+        if (boopPulse) boopPulse();  // drop a boop from before the game
         Restart();
         Serial.printf("[GAME] %s started\n", Name(g));
         return true;
@@ -512,6 +567,7 @@ namespace Games
 
     inline void Stop()
     {
+        if (game == Id::Slots && s && !over) { Slots::SaveCredits(); SaveBest(); }
         game = Id::None;
         over = false;
         if (s) { heap_caps_free(s); s = nullptr; }
@@ -529,6 +585,7 @@ namespace Games
         case Id::Snake: SnakeInput(a); break;
         case Id::Breakout: BreakoutInput(a); break;
         case Id::Tetris: TetrisInput(a); break;
+        case Id::Slots: Slots::Input(a, millis()); break;
         default: break;
         }
         return true;
@@ -542,6 +599,17 @@ namespace Games
         const uint32_t now = millis();
         const float dt = std::min(0.05f, (now - lastFrameMs) / 1000.0f);
         lastFrameMs = now;
+        // Boop acts like OK in every game (spin, launch, rotate, play again); a nod pulls the slot lever.
+        const bool booped = boopPulse && boopPulse();
+        const bool nod = nodPending;
+        nodPending = false;
+        if (booped || nod)
+        {
+            if (over) { if (booped) Restart(); }
+            else if (game == Id::Slots) Slots::Input(BleRemote::Action::Ok, now);
+            else if (booped && game == Id::Breakout) BreakoutInput(BleRemote::Action::Ok);
+            else if (booped && game == Id::Tetris) TetrisInput(BleRemote::Action::Ok);
+        }
         if (!over)
         {
             switch (game)
@@ -550,6 +618,7 @@ namespace Games
                 if (now - lastStepMs >= SnakeInterval()) { lastStepMs = now; SnakeStep(); }
                 break;
             case Id::Breakout: BreakoutUpdate(dt); break;
+            case Id::Slots: Slots::Update(now, dt); break;
             case Id::Tetris:
                 if (now - lastStepMs >= s->dropMs) { lastStepMs = now; TetrisStep(); }
                 break;
@@ -559,6 +628,7 @@ namespace Games
         if (over) DrawGameOver(now);
         else if (game == Id::Snake) SnakeDraw(now);
         else if (game == Id::Breakout) BreakoutDraw();
+        else if (game == Id::Slots) Slots::Draw(now);
         else TetrisDraw();
 
         for (int y = 0; y < H; ++y)

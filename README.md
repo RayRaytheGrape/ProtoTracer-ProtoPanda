@@ -145,7 +145,8 @@ The remote is picked up about 15 seconds after boot. It pairs with devices named
 - **Settings**: Brightness, LED brightness, LED mode, LED color, Face color (hue shift), Mic mouth on/off, Calibrate mic, Mic gain, Boop on/off, Swap left/right, Reset defaults.
 - **Calibrate mic**: stay quiet for 3 seconds, then talk normally for 4. You then get a live mouth meter to test with (Up/Down nudges the gain). Ok saves and Back cancels.
 - **System info**: firmware version, uptime, FPS, internal RAM, PSRAM, last reset reason, remote, face count, mic settings and boop state.
-- **Games**: placeholder for now.
+- **Games**: Snake, Breakout, Tetris and Slots, drawn on the panels. A boop acts like OK in every game.
+  - **Slots**: three reels with credits saved between sessions (start with 100). Spin with OK, a boop, or a nod (needs head motion). Press again while spinning to stop the reels sooner. Up/Down set the bet (1 to 3), Left turns auto spin on/off, photo button quits. Pays about 95 % back: three of a kind pays 8x (cherry, lemon) up to 100x (red 7s), two cherries pay 3x, a cherry on the first reel gives your bet back. Best = the most credits you ever held.
 
 Menus go back to Home after 30 seconds without input. Settings are written to flash 2.5 seconds after the last change.
 
@@ -217,7 +218,7 @@ The `protopanda` environment extends `esp32s3` and adds `-D PROTOPANDA -D ARDUIN
 - [x] ProtoTracer-style Proto Panda expressions, SD card import
 - [x] OLED menu, mic calibration, saved settings
 - [ ] Companion computer (Pi Zero 2 W class) with its own Wi-Fi and an iPhone control page, linked to the ESP32 over serial
-- [ ] Mini games on the panels (snake, tetris, breakout)
+- [x] Mini games on the panels (snake, tetris, breakout, slots)
 - [ ] Ideas: mouth-shape camera (XIAO ESP32-S3 Sense), RTL-SDR on the companion, Meshtastic link
 
 ## Credits

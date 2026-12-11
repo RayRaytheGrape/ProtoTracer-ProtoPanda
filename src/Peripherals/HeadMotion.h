@@ -61,6 +61,7 @@ namespace HeadMotion
     inline void (*setFace)(uint8_t) = nullptr;
     inline bool (*busy)() = nullptr;      // media, games or boop own the face right now
     inline void (*sendLine)(const char *) = nullptr;  // "#PP ..." to the Pi
+    inline void (*onNod)() = nullptr;     // any clear nod, even while busy (slot machine lever)
 
     // ── internals ──
     inline float g[3] = {0, 0, 1};        // filtered gravity ("up" as the accelerometer sees it), sensor frame, unit
@@ -367,6 +368,7 @@ namespace HeadMotion
         auto finish = [&](Swing &s, Swing &other, React r) {
             if (s.count && now - s.lastMs > 450)
             {
+                if (r == React::Nod && onNod && s.count >= 2 && s.peak > 1.4f * other.peak) onNod();
                 if (s.count >= 3 && s.peak > 1.4f * other.peak)
                 {
                     if (r == React::Shake && s.count >= 7) StartReaction(React::Dizzy, now, 3000);
