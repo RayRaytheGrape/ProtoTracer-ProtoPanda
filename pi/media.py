@@ -203,7 +203,8 @@ def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False, ori
     """Yields 64x32 RGB24 frames decoded by ffmpeg."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg is not installed (re-run install.sh)")
-    cmd = ["ffmpeg", "-loglevel", "error", "-nostdin"]
+    # Low priority: decoding must not starve the bridge (serial link, page) on the Zero 2 W's 4 cores.
+    cmd = (["nice", "-n", "10"] if shutil.which("nice") else []) + ["ffmpeg", "-loglevel", "error", "-nostdin"]
     if realtime:
         cmd += ["-re"]
     cmd += ["-i", path, "-an", "-sn", "-vf", _ffmpeg_filter(fit, fps, orient), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]

@@ -44,6 +44,7 @@ put_if_changed() {   # put_if_changed NEW_TMP TARGET
 
 # ─── settings kept between runs ────────────────────────────────────────────
 AP_SSID_ENV="${AP_SSID:-}"
+FAST_BOOT_ENV="${FAST_BOOT:-}"
 if [[ -f "$CONF" ]]; then source "$CONF"; fi
 AP_SSID="${AP_SSID_ENV:-${AP_SSID:-ProtoPanda}}"
 if [[ -z "${AP_PSK:-}" || ${#AP_PSK} -lt 8 ]]; then
@@ -54,9 +55,12 @@ FALLBACK_WAIT="${FALLBACK_WAIT:-20}"
 # Optional recovery wires: Pi GPIO -> ESP EN / IO0 (default: IO0 on GPIO27, no EN). Empty = not wired.
 ESP_EN_GPIO="${ESP_EN_GPIO:-}"
 ESP_BOOT_GPIO="${ESP_BOOT_GPIO-27}"   # Ray's head: BOOT wired to Pi pin 13; set ESP_BOOT_GPIO= to disable
+# Boot speed-ups (step 4 and 6b). FAST_BOOT=0 on the command line turns them off and is remembered.
+FAST_BOOT="${FAST_BOOT_ENV:-${FAST_BOOT:-1}}"
+[[ "$FAST_BOOT" == 0 ]] || FAST_BOOT=1
 umask 077
-printf 'AP_SSID=%q\nAP_PSK=%q\nFALLBACK_WAIT=%q\nESP_EN_GPIO=%q\nESP_BOOT_GPIO=%q\n' \
-  "$AP_SSID" "$AP_PSK" "$FALLBACK_WAIT" "$ESP_EN_GPIO" "$ESP_BOOT_GPIO" >"$CONF"
+printf 'AP_SSID=%q\nAP_PSK=%q\nFALLBACK_WAIT=%q\nESP_EN_GPIO=%q\nESP_BOOT_GPIO=%q\nFAST_BOOT=%q\n' \
+  "$AP_SSID" "$AP_PSK" "$FALLBACK_WAIT" "$ESP_EN_GPIO" "$ESP_BOOT_GPIO" "$FAST_BOOT" >"$CONF"
 umask 022
 
 # ─── 1. packages ───────────────────────────────────────────────────────────
@@ -131,14 +135,27 @@ if [[ -f "$BOOTCFG" ]]; then
   [[ -f "$BOOTCFG.protopanda.bak" ]] || cp "$BOOTCFG" "$BOOTCFG.protopanda.bak"
   # Drop blocks an older installer added (rewritten below), and comment out any dwc2 overlay
   # that applies to a Pi Zero (outside board-specific sections such as [cm4] / [cm5]).
-  awk '
-    /^# >>> ProtoPanda/ { skip=1; next }
+  # Also drops the loose "faster boot" lines an older installer appended, and (FAST_BOOT=1)
+  # comments out the KMS display driver: the head has no screen, and it costs boot time.
+  awk -v fast="$FAST_BOOT" '
+    function flush() { if (held != "") { print held; held="" } }
+    /^# >>> ProtoPanda/ { flush(); skip=1; next }
     skip && /^# <<< ProtoPanda/ { skip=0; next }
     skip { next }
+    /^# ProtoPanda: faster boot$/ { held=""; legacy=1; next }
+    legacy && /^(disable_splash|boot_delay|camera_auto_detect|display_auto_detect)=/ { next }
+    { legacy=0 }
+    /^\[all\][[:space:]]*$/ { flush(); held=$0; next }
+    { flush() }
     /^\[/ { sect=$0 }
     (sect=="" || sect=="[all]" || sect ~ /^\[pi0/ || sect ~ /^\[pi02/) && /^[[:space:]]*dtoverlay=dwc2/ {
       print "# " $0 "   # disabled by ProtoPanda installer (uses dwc_otg)"; next }
-    { print }' "$BOOTCFG" >"$BOOTCFG.tmp" || cp "$BOOTCFG" "$BOOTCFG.tmp"
+    (sect=="" || sect=="[all]") && fast==1 && /^[[:space:]]*dtoverlay=vc4-(f)?kms-v3d/ {
+      print "# " $0 "   # disabled by ProtoPanda installer (headless, faster boot)"; next }
+    fast!=1 && /^# .*   # disabled by ProtoPanda installer \(headless, faster boot\)$/ {
+      sub(/^# /, ""); sub(/   # disabled by ProtoPanda installer \(headless, faster boot\)$/, ""); print; next }
+    { print }
+    END { flush() }' "$BOOTCFG" >"$BOOTCFG.tmp" || cp "$BOOTCFG" "$BOOTCFG.tmp"
   [[ -s "$BOOTCFG.tmp" || ! -s "$BOOTCFG" ]] || cp "$BOOTCFG" "$BOOTCFG.tmp"
   sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BOOTCFG.tmp"
   GPIO_CFG=""
@@ -147,8 +164,15 @@ if [[ -f "$BOOTCFG" ]]; then
   [[ -n "$ESP_BOOT_GPIO" ]] && GPIO_CFG="gpio=$ESP_BOOT_GPIO=ip,pu\n"
   [[ -n "$ESP_EN_GPIO" ]] && GPIO_CFG+="gpio=$ESP_EN_GPIO=ip,pu\n"
   printf "\n# >>> ProtoPanda: ESP link on the GPIO UART\n[all]\nenable_uart=1\ndtoverlay=disable-bt\n${GPIO_CFG}# <<< ProtoPanda\n" >>"$BOOTCFG.tmp"
+  if [[ "$FAST_BOOT" == 1 ]]; then
+    # Faster boot (skip with: sudo FAST_BOOT=0 bash install.sh). Full CPU speed for the first
+    # 30 s, no rainbow splash or boot delay, no probing for a camera/screen, no audio driver
+    # (the head has no speaker on the Pi). All of these are undone by FAST_BOOT=0.
+    printf "\n# >>> ProtoPanda: faster boot (headless)\n[all]\ninitial_turbo=30\ndisable_splash=1\nboot_delay=0\ncamera_auto_detect=0\ndisplay_auto_detect=0\ndtparam=audio=off\n# <<< ProtoPanda\n" >>"$BOOTCFG.tmp"
+  fi
   if put_if_changed "$BOOTCFG.tmp" "$BOOTCFG"; then
     echo "   config.txt: enable_uart=1, dtoverlay=disable-bt (Bluetooth off, full UART on GPIO14/15)"
+    [[ "$FAST_BOOT" == 1 ]] && echo "   config.txt: faster boot (initial_turbo, no splash/delay, no camera/display/audio probing, no KMS)"
   else echo "   config.txt already set up"; fi
 else
   warn "config.txt not found; add enable_uart=1 and dtoverlay=disable-bt yourself"
@@ -157,7 +181,13 @@ if [[ -f "$CMDLINE" ]]; then
   [[ -f "$CMDLINE.protopanda.bak" ]] || cp "$CMDLINE" "$CMDLINE.protopanda.bak"
   LINE="$(head -n1 "$CMDLINE" | tr -d '\r')"
   NEW="$(echo "$LINE" | sed -E 's/(^| )dwc_otg\.speed=[0-9]+//g; s/(^| )console=(serial0|ttyAMA0|ttyS0)(,[0-9]+)?//g; s/  +/ /g; s/^ +//; s/ +$//')"
-  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; REBOOT_NEEDED=1; echo "   cmdline.txt: removed the serial console and dwc_otg.speed"
+  # "quiet": the kernel stops printing every line to the (unused) screen console while booting.
+  if [[ "$FAST_BOOT" == 1 ]]; then
+    [[ " $NEW " == *" quiet "* ]] || NEW="$NEW quiet"
+  elif [[ -f "$CMDLINE.protopanda.bak" ]] && ! grep -qw quiet "$CMDLINE.protopanda.bak"; then
+    NEW="$(echo "$NEW" | sed -E 's/(^| )quiet( |$)/ /g; s/  +/ /g; s/^ +//; s/ +$//')"
+  fi
+  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; REBOOT_NEEDED=1; echo "   cmdline.txt: no serial console, no dwc_otg.speed$([[ "$FAST_BOOT" == 1 ]] && echo ', quiet boot')"
   else echo "   cmdline.txt already clean"; fi
   if grep -Eq 'modules-load=[^ ]*(dwc2|g_ether|g_serial|libcomposite)' "$CMDLINE"; then
     warn "USB gadget mode is enabled in $CMDLINE (modules-load=dwc2/g_ether). Remove that part, or USB devices will not be seen."
@@ -295,10 +325,11 @@ After=NetworkManager.service
 Wants=NetworkManager.service
 
 [Service]
-Type=oneshot
+# "simple", not "oneshot": it watches for home Wi-Fi for up to FALLBACK_WAIT seconds, and boot
+# should not count as unfinished (or hold anything up) while it does.
+Type=simple
 ExecStart=/usr/local/sbin/protopanda-wifi-fallback
 RemainAfterExit=yes
-TimeoutStartSec=120
 
 [Install]
 WantedBy=multi-user.target
@@ -311,38 +342,52 @@ else
   warn "NetworkManager (nmcli) not found; hotspot fallback skipped"
 fi
 
-# ─── 6b. faster boot ───────────────────────────────────────────────────────
-# Skip with:  sudo FAST_BOOT=0 bash install.sh
-if [[ "${FAST_BOOT:-1}" == 1 ]]; then
+# ─── 6b. faster boot and a snappier page ───────────────────────────────────
+# Skip with:  sudo FAST_BOOT=0 bash install.sh   (remembered in /etc/protopanda.conf; the boot
+# config parts are in step 4). Nothing here is needed by the bridge, the hotspot, SSH, the SDR,
+# media conversion or updates; everything is reversible with FAST_BOOT=0.
+SLOW_UNITS="NetworkManager-wait-online.service systemd-networkd-wait-online.service
+  ModemManager.service triggerhappy.service triggerhappy.socket e2scrub_reap.service
+  bluetooth.service keyboard-setup.service
+  apt-daily.timer apt-daily-upgrade.timer man-db.timer e2scrub_all.timer dpkg-db-backup.timer"
+NM_PS=/etc/NetworkManager/conf.d/90-protopanda-wifi-powersave.conf
+JOURNAL_CONF=/etc/systemd/journald.conf.d/90-protopanda.conf
+if [[ "$FAST_BOOT" == 1 ]]; then
   step "Faster boot"
-  # Nothing here needs to wait for "network online"; the page and hotspot handle that themselves.
-  for u in NetworkManager-wait-online.service systemd-networkd-wait-online.service \
-           ModemManager.service triggerhappy.service triggerhappy.socket e2scrub_reap.service \
-           apt-daily.timer apt-daily-upgrade.timer man-db.timer; do
+  # Nothing here waits for "network online"; the page and hotspot handle that themselves.
+  # Bluetooth is already off in hardware (disable-bt) so its service only costs time.
+  for u in $SLOW_UNITS; do
     if systemctl list-unit-files "$u" 2>/dev/null | grep -q "^$u"; then
-      systemctl disable "$u" >/dev/null 2>&1 && echo "   disabled $u"
+      systemctl is-enabled -q "$u" 2>/dev/null && systemctl disable "$u" >/dev/null 2>&1 && echo "   disabled $u"
     fi
   done
   # cloud-init only matters on the first boot (it turned network-config into a netplan file).
   # Once that file exists, skip it on later boots. To change Wi-Fi later use: sudo nmtui
   # (or re-enable it: sudo rm /etc/cloud/cloud-init.disabled).
   if [[ -d /etc/cloud ]] && ls /etc/netplan/*.yaml >/dev/null 2>&1 && grep -qs 'wifis:' /etc/netplan/*.yaml; then
-    touch /etc/cloud/cloud-init.disabled && echo "   cloud-init disabled after first-boot setup (Wi-Fi config kept)"
+    [[ -f /etc/cloud/cloud-init.disabled ]] || { touch /etc/cloud/cloud-init.disabled && echo "   cloud-init disabled after first-boot setup (Wi-Fi config kept)"; }
   fi
-  if [[ -f "$BOOTCFG" ]]; then
-    for kv in disable_splash=1 boot_delay=0 camera_auto_detect=0 display_auto_detect=0; do
-      k="${kv%%=*}"
-      if grep -q "^$k=" "$BOOTCFG"; then
-        grep -qx "$kv" "$BOOTCFG" || { sed -i "s/^$k=.*/$kv/" "$BOOTCFG"; REBOOT_NEEDED=1; }
-      else printf '%s\n' "$kv" >>"$BOOTCFG.pp_add"; fi
-    done
-    if [[ -f "$BOOTCFG.pp_add" ]]; then
-      { printf '\n[all]\n# ProtoPanda: faster boot\n'; cat "$BOOTCFG.pp_add"; } >>"$BOOTCFG"; rm -f "$BOOTCFG.pp_add"
-      REBOOT_NEEDED=1
-    fi
-    echo "   config.txt: no splash, no boot delay, no camera/display probing"
-  fi
+  # Wi-Fi power saving makes the page and live media laggy on the Zero 2 W (the radio naps
+  # between packets). Costs roughly 30 mA. Applies from the next connect/boot.
+  mkdir -p "$(dirname "$NM_PS")"
+  printf '# ProtoPanda: Wi-Fi power saving off (snappier page). Remove with FAST_BOOT=0.\n[connection]\nwifi.powersave=2\n' >"$NM_PS.tmp"
+  cmp -s "$NM_PS.tmp" "$NM_PS" && rm -f "$NM_PS.tmp" || { mv "$NM_PS.tmp" "$NM_PS"; echo "   Wi-Fi power saving off (from the next boot)"; }
+  # A big journal makes systemd-journal-flush slow at every boot on an SD card; cap it.
+  # Logs still survive reboots.
+  mkdir -p "$(dirname "$JOURNAL_CONF")"
+  printf '# ProtoPanda: keep the journal small so boot does not wait on flushing it\n[Journal]\nSystemMaxUse=32M\nRuntimeMaxUse=16M\n' >"$JOURNAL_CONF"
+  echo "   journal capped at 32 MB"
+else
+  step "Faster boot: off (FAST_BOOT=0), putting the defaults back"
+  for u in $SLOW_UNITS; do
+    systemctl list-unit-files "$u" 2>/dev/null | grep -q "^$u.*disabled" && systemctl enable "$u" >/dev/null 2>&1 && echo "   re-enabled $u"
+  done
+  rm -f "$NM_PS" "$JOURNAL_CONF"
 fi
+
+# Python: compile the app once here (as root). The bridge runs as $RUN_USER and can't write
+# into $APP, so without this it would recompile every module on every boot.
+"$APP/venv/bin/python" -m compileall -q -l "$APP" >/dev/null 2>&1 && echo "   python files precompiled"
 
 # ─── 6c. one-click updates from the page ───────────────────────────────────
 # The bridge (not root) drops a checked bundle at $DATA/update/pending.ppu; this path unit then runs
@@ -390,6 +435,8 @@ echo "ESP link: $(readlink -f /dev/serial0 2>/dev/null || echo '/dev/serial0 mis
 echo "USB:      $(grep -o 'dwc_otg.speed=[0-9]' /boot/firmware/cmdline.txt 2>/dev/null || echo 'high speed')"
 echo "Media:    $(ls /var/lib/protopanda/media 2>/dev/null | wc -l) files, ffmpeg $(command -v ffmpeg >/dev/null && echo ok || echo missing)"
 echo "Boot:     $(systemd-analyze 2>/dev/null | head -1)"
+echo "          bridge up after $(systemctl show -p ExecMainStartTimestampMonotonic --value protopanda 2>/dev/null | awk '{printf "%.1f s", $1/1e6}') (from kernel start), fast boot: ${FAST_BOOT:-1}"
+echo "Slowest:"; systemd-analyze blame 2>/dev/null | head -6 | sed 's/^ */          /'
 echo "USB serial: $(ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null | tr '\n' ' ')"
 echo "USB devs:"; lsusb 2>/dev/null | sed 's/^/          /'
 EOF
