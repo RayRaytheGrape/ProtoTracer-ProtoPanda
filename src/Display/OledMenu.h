@@ -29,7 +29,7 @@
 #include "../Games/Games.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step6c"
+#define OLED_MENU_VERSION "pp-step6d"
 #endif
 
 namespace OledMenu
