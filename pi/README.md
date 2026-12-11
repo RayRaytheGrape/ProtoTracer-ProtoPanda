@@ -67,6 +67,8 @@ sudo protopanda-status     # same, plus the hotspot password
 
 ## Media
 - **Fit / Fill / Stretch** chooses how pictures and videos are squeezed into the 64x32 panels.
+- **0° / 90° / 180° / 270° / Mirror** turns everything the Pi shows (files, text, live feeds); it is remembered,
+  applied while converting (no extra work per frame for files), and baked into clips you save to the head.
 - ▶ streams from the Pi (about 20 fps for busy video at 921600 baud, more for simple graphics).
 - ⇩ saves onto the head: up to 48 clips on the SD card (8 MB each) or 8 in flash (1 MB each). Videos are converted at
   15 fps and trimmed to fit. Saved clips are listed under *On the head* with the built-in ones.

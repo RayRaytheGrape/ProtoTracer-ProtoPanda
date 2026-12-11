@@ -395,8 +395,23 @@ def make_handler(bridge):
                 if parse_qs(url.query).get("head"):
                     bridge.media.refresh_head()
                 return self._send(200, bridge.media.state())
+            if url.path.startswith("/media/thumb/"):
+                from urllib.parse import unquote
+                t = bridge.media.thumb(unquote(url.path[len("/media/thumb/"):]))
+                if not t:
+                    return self._send(404, {"error": "no preview"})
+                with open(t, "rb") as f:
+                    data = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(data)))
+                self.send_header("Cache-Control", "max-age=86400")
+                self.end_headers()
+                self.wfile.write(data)
+                return
             if url.path.startswith("/media/file/"):
-                p = bridge.media.path(url.path[len("/media/file/"):])
+                from urllib.parse import unquote
+                p = bridge.media.path(unquote(url.path[len("/media/file/"):]))
                 if not p:
                     return self._send(404, {"error": "not found"})
                 ext = os.path.splitext(p)[1].lower()
@@ -444,6 +459,8 @@ def make_handler(bridge):
             fit = obj.get("fit") if obj.get("fit") in ("fit", "fill", "stretch") else "fit"
             if url.path == "/api/media/play":
                 ok, err = m.play(obj.get("name", ""), fit)
+            elif url.path == "/api/media/orient":
+                ok, err = m.set_orient(obj.get("rotate"), obj.get("mirror")), None
             elif url.path == "/api/media/stop":
                 ok, err = m.stop(), None
             elif url.path == "/api/media/delete":
