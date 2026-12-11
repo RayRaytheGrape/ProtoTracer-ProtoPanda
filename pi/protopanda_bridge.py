@@ -220,6 +220,8 @@ class Bridge:
                 self.media.streaming = False
                 if msg.get("bootMs") is not None:
                     self.add_log(f"[bridge] ESP ready {msg['bootMs'] / 1000:.1f} s after power-on")
+            if kind == "reply" and msg.get("cmd") == "download" and msg.get("ok"):
+                self.download_ack = True
             self.publish("reply", msg)
         self.add_log(line)
 
@@ -265,7 +267,14 @@ class Bridge:
         """Gets the ESP into its ROM bootloader without DTR/RTS wires."""
         if self.connected and self.last_pp and time.time() - self.last_pp < 15:
             self.add_log("[flash] asking the firmware to reboot into the bootloader")
-            self.send({"cmd": "download"})
+            self.download_ack = False
+            ok, err = self.send({"cmd": "download"})
+            for _ in range(20):
+                if self.download_ack:
+                    break
+                time.sleep(0.05)
+            self.add_log("[flash] firmware confirmed, rebooting into the bootloader" if self.download_ack
+                         else f"[flash] no confirmation from the firmware ({err or 'no reply'})")
             if self.boot_gpio is not None and self.en_gpio is None:
                 # Backup for firmware that can't do "download" (older than pp-step6a) or is
                 # crash-looping: hold IO0 low and restart it, then wait for a reset (RESET button).
