@@ -253,9 +253,13 @@ class Bridge:
 
     def _enter_bootloader(self, port):
         """Gets the ESP into its ROM bootloader without DTR/RTS wires."""
-        if self.connected and self.last_pp:
+        if self.connected and self.last_pp and time.time() - self.last_pp < 15:
             self.add_log("[flash] asking the firmware to reboot into the bootloader")
             self.send({"cmd": "download"})
+            if self.boot_gpio is not None and self.en_gpio is None:
+                # backup in case the firmware is crash-looping and missed the command
+                self._pin(self.boot_gpio, True)
+                self.holding_boot = True
             time.sleep(1.0)
             return True
         if self.en_gpio is not None and self.boot_gpio is not None:
@@ -266,6 +270,15 @@ class Bridge:
             self._pin(self.en_gpio, False)
             time.sleep(0.3)
             self._pin(self.boot_gpio, False)
+            return True
+        if self.boot_gpio is not None:
+            # No EN wire: hold IO0 low and catch the next crash/watchdog reboot, which then
+            # lands in the bootloader. esp_flash.py keeps trying for 30 s and lets go of IO0
+            # before it restarts the ESP. Works for crash loops, not for a hang.
+            self.add_log(f"[flash] firmware not answering; holding IO0 low (GPIO{self.boot_gpio}) and waiting up to 30 s"
+                         " for the ESP to reboot into the bootloader (power-cycle the head if it is hung)")
+            self._pin(self.boot_gpio, True)
+            self.holding_boot = True
             return True
         self.add_log("[flash] firmware not answering. Hold BOOT, tap RESET, release BOOT on the board, then retry"
                      " (or wire Pi GPIO17 to EN and GPIO27 to IO0 for automatic recovery). Trying anyway...")
@@ -292,7 +305,7 @@ class Bridge:
                 cmd = [sys.executable, "-m", "esptool", "--chip", "esp32s3", "-p", port, "-b", "460800",
                        "write-flash", offset, path]
             else:
-                # flashing flag is already set; send() refuses while flashing, so unset briefly
+                self.holding_boot = False
                 self.flashing = False
                 self._enter_bootloader(port)
                 self.flashing = True
@@ -300,6 +313,8 @@ class Bridge:
                 time.sleep(0.3)
                 cmd = [sys.executable, os.path.join(HERE, "esp_flash.py"), "--port", port,
                        "--offset", offset, "--file", path]
+                if self.holding_boot:
+                    cmd += ["--wait", "30", "--release-gpio", str(self.boot_gpio)]
             self.add_log(f"[flash] {' '.join(cmd[2:])}")
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             for line in proc.stdout:
@@ -307,6 +322,9 @@ class Bridge:
                 if line:
                     self.add_log(f"[flash] {line}")
             ok = proc.wait() == 0
+            if getattr(self, "holding_boot", False):
+                self._pin(self.boot_gpio, False)
+                self.holding_boot = False
             if not ok and not is_usb_port(port):
                 self._reset_esp()
             self.add_log("[flash] done, ESP is restarting" if ok else "[flash] FAILED (see log above)")

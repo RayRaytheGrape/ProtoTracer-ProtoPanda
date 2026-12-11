@@ -8,6 +8,7 @@ the RTC watchdog, so the new firmware boots without anyone touching the board.
 """
 
 import argparse
+import subprocess
 import sys
 import time
 
@@ -23,17 +24,30 @@ def main():
     ap.add_argument("--offset", default="0x10000")
     ap.add_argument("--file", required=True)
     ap.add_argument("--baud", type=int, default=460800)
+    ap.add_argument("--wait", type=float, default=0, help="keep trying to connect this many seconds")
+    ap.add_argument("--release-gpio", type=int, help="Pi GPIO holding IO0 low; released before the restart")
     args = ap.parse_args()
 
+    def release():
+        if args.release_gpio is not None:
+            subprocess.run(["pinctrl", "set", str(args.release_gpio), "ip", "pn"],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
     esp = None
-    for attempt in range(3):
+    deadline = time.time() + max(args.wait, 0)
+    attempt = 0
+    while esp is None:
+        attempt += 1
         try:
             esp = detect_chip(args.port, 115200, "no-reset", connect_attempts=4)
             break
         except Exception as e:
-            print(f"connect attempt {attempt + 1} failed: {e}", flush=True)
-            time.sleep(1)
+            print(f"connect attempt {attempt} failed: {e}", flush=True)
+            if attempt >= 3 and time.time() >= deadline:
+                break
+            time.sleep(0.5)
     if esp is None:
+        release()
         print("could not reach the ESP bootloader", flush=True)
         return 1
     try:
@@ -46,10 +60,13 @@ def main():
             image = f.read()
         write_flash(esp, [(int(args.offset, 0), image)])
         esp.write_reg(RTC_CNTL_OPTION1_REG, 0, FORCE_DOWNLOAD_BOOT)
+        release()   # IO0 must be high when the ESP restarts, or it boots into the bootloader again
+        time.sleep(0.05)
         reset_chip(esp, "watchdog-reset")
         print("written; restarting the ESP", flush=True)
         return 0
     finally:
+        release()
         try:
             esp._port.close()
         except Exception:
