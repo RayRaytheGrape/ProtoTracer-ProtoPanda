@@ -17,6 +17,7 @@ Needs Python 3, pyserial, esptool and Pillow, plus ffmpeg for video (install.sh 
 import argparse
 import glob
 import hashlib
+import io
 import json
 import os
 import queue
@@ -47,6 +48,71 @@ MAX_UPLOAD = 16 * 1024 * 1024
 MAX_MEDIA_UPLOAD = 500 * 1024 * 1024
 FAST_BAUD = 921600     # firmware pp-step6a and later
 OLD_BAUD = 115200      # older firmware
+APP_DIR = os.path.join(WEB_DIR, "app")
+APP_TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
+             ".css": "text/css; charset=utf-8", ".json": "application/manifest+json",
+             ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml"}
+
+
+class RequestGate:
+    """Keeps spam taps from turning into a pile of identical commands.
+
+    For small JSON POSTs (commands, media buttons, radio settings, update start):
+    - the same request while the first one is still being handled gets 409 {"busy": true};
+    - the same request again within WINDOW seconds of finishing gets the first answer back
+      (marked "dup") without doing it twice;
+    - a request carrying an X-Req-Id the bridge has already answered gets that answer again
+      (safe retries from the app after a dropped connection).
+    Remote/game button presses are never merged: pressing ▶ three times means three moves.
+    """
+    WINDOW = 0.35
+    KEEP_IDS = 60.0
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.inflight = set()
+        self.recent = {}            # key -> (finished_at, code, body)
+
+    @staticmethod
+    def repeatable(path, body):
+        if path != "/api/cmd":
+            return False
+        try:
+            obj = json.loads(body or b"{}")
+        except ValueError:
+            return False
+        return isinstance(obj, dict) and obj.get("cmd") == "button"
+
+    def begin(self, path, query, body, rid):
+        """Returns ("go", keys), ("busy", None) or ("replay", (code, body))."""
+        now = time.time()
+        key = None if self.repeatable(path, body) else ("b", path, query, body)
+        idk = ("id", rid) if rid else None
+        with self.lock:
+            for k, v in list(self.recent.items()):
+                if now - v[0] > (self.KEEP_IDS if k[0] == "id" else self.WINDOW):
+                    del self.recent[k]
+            if idk and idk in self.recent:
+                return "replay", self.recent[idk][1:]
+            if idk and idk in self.inflight:
+                return "busy", None
+            if key and key in self.inflight:
+                return "busy", None
+            if key and key in self.recent:
+                return "replay", self.recent[key][1:]
+            for k in (key, idk):
+                if k:
+                    self.inflight.add(k)
+        return "go", (key, idk)
+
+    def end(self, keys, code, body):
+        now = time.time()
+        with self.lock:
+            for k in keys:
+                if k:
+                    self.inflight.discard(k)
+                    if code < 500:          # failures may be retried straight away
+                        self.recent[k] = (now, code, body)
 
 
 def is_usb_port(port):
@@ -82,6 +148,7 @@ class Bridge:
         self.faces = []
         self.connected = False
         self.flashing = False
+        self.flash_lock = threading.Lock()   # makes "is a flash running? no -> start one" one step
         self.updating = False       # firmware update over the link: only the updater may write
         self.ota_q = queue.Queue()
         self.replies = queue.Queue()
@@ -278,9 +345,10 @@ class Bridge:
 
     # ── flashing ──
     def flash(self, path, full):
-        if self.flashing:
-            return False, "already flashing"
-        self.flashing = True
+        with self.flash_lock:
+            if self.flashing:
+                return False, "already flashing"
+            self.flashing = True
         threading.Thread(target=self._flash_worker, args=(path, full), daemon=True).start()
         return True, None
 
@@ -479,6 +547,8 @@ class Bridge:
 
 
 def make_handler(bridge):
+    gate = RequestGate()
+
     class Handler(BaseHTTPRequestHandler):
         server_version = "ProtoPanda/1"
 
@@ -487,6 +557,8 @@ def make_handler(bridge):
 
         def _send(self, code, body, ctype="application/json"):
             data = body if isinstance(body, bytes) else json.dumps(body).encode()
+            if getattr(self, "capture", None) is not None:
+                self.capture.append((code, data))
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(data)))
@@ -499,6 +571,8 @@ def make_handler(bridge):
             if url.path in ("/", "/index.html"):
                 with open(os.path.join(WEB_DIR, "index.html"), "rb") as f:
                     return self._send(200, f.read(), "text/html; charset=utf-8")
+            if url.path == "/app" or url.path.startswith("/app/"):
+                return self._app_file(url.path)
             if url.path == "/api/state":
                 return self._send(200, {"connected": bridge.connected, "flashing": bridge.flashing,
                                         "status": bridge.status, "faces": bridge.faces,
@@ -555,6 +629,27 @@ def make_handler(bridge):
             if bridge.sdr and bridge.sdr.handle(self, "GET", url.path):
                 return
             self._send(404, {"error": "not found"})
+
+        def _app_file(self, path):
+            """The iPhone app (installable web app) lives in web/app/."""
+            if path in ("/app", "/app/"):
+                path = "/app/index.html"
+            name = path[len("/app/"):]
+            if not name or "/" in name or name.startswith(".") or os.path.splitext(name)[1] not in APP_TYPES:
+                return self._send(404, {"error": "not found"})
+            p = os.path.join(APP_DIR, name)
+            if not os.path.isfile(p):
+                return self._send(404, {"error": "not found"})
+            with open(p, "rb") as f:
+                data = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", APP_TYPES[os.path.splitext(name)[1]])
+            self.send_header("Content-Length", str(len(data)))
+            # the page itself always fresh (it changes with updates), icons may be cached
+            self.send_header("Cache-Control", "no-cache" if name.endswith((".html", ".js", ".json", ".webmanifest"))
+                             else "max-age=86400")
+            self.end_headers()
+            self.wfile.write(data)
 
         def _json(self, length):
             if length > 4096:
@@ -641,9 +736,42 @@ def make_handler(bridge):
                     if q in bridge.clients:
                         bridge.clients.remove(q)
 
+        GATED = ("/api/cmd", "/api/sdr", "/api/update/online")
+        UNGATED_MEDIA = ("/api/media/upload", "/api/media/sync")
+
         def do_POST(self):
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length", "0") or 0)
+            gated = (url.path in self.GATED or (url.path.startswith("/api/media/") and url.path not in self.UNGATED_MEDIA))
+            if not gated or length > 4096 or length < 0:
+                return self._post(url, length)
+            body = self.rfile.read(length) if length else b""
+            rid = (self.headers.get("X-Req-Id") or "")[:64]
+            verdict, info = gate.begin(url.path, url.query, body, rid)
+            if verdict == "busy":
+                return self._send(409, {"ok": False, "busy": True, "error": "still working on that, one moment"})
+            if verdict == "replay":
+                code, data = info
+                try:
+                    obj = json.loads(data)
+                    if isinstance(obj, dict):
+                        obj["dup"] = True
+                        data = json.dumps(obj).encode()
+                except ValueError:
+                    pass
+                return self._send(code, data)
+            self.rfile = io.BytesIO(body)
+            self.capture = []
+            code, data = 500, b'{"ok":false,"error":"internal error"}'
+            try:
+                self._post(url, length)
+                if self.capture:
+                    code, data = self.capture[-1]
+            finally:
+                self.capture = None
+                gate.end(info, code, data)
+
+        def _post(self, url, length):
             if url.path.startswith("/api/media/"):
                 return self._media_post(url, length)
             if url.path == "/api/cmd":

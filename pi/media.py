@@ -262,6 +262,8 @@ class Media:
         self.rid = 0
         self.req_lock = threading.Lock()
         self.sync_lock = threading.Lock()        # one media request/transfer at a time
+        self.job_lock = threading.Lock()         # claim a save/copy atomically (spam taps start only one)
+        self.load_lock = threading.Lock()        # decode one clip at a time; stale taps are skipped
         self.source = None                       # dict describing what is playing from the Pi
         self.source_gen = 0
         self.live_frame = None
@@ -355,6 +357,7 @@ class Media:
         live = self.live_frame is not None and time.time() - self.live_t < STREAM_TIMEOUT_S
         return {"playing": src["name"] if src else ("Live feed" if live else ""),
                 "loading": self.loading, "streaming": self.streaming, "fps": round(self.fps, 1), "job": self.job,
+                "busy": bool(self.job) or bool(getattr(self, "batch", False)),
                 "rotate": self.settings["rotate"], "mirror": self.settings["mirror"],
                 "enhance": self.settings.get("enhance", True),
                 "head": self.head, "library": self.library()}
@@ -492,7 +495,12 @@ class Media:
         if ext in VIDEO_EXT and not shutil.which("ffmpeg"):
             return False, "ffmpeg is not installed (re-run install.sh online)"
         base = os.path.basename(p)
+        if (self.loading == base and getattr(self, "loading_fit", None) == fit
+                and time.time() - getattr(self, "loading_at", 0) < 5):
+            return True, None             # already loading exactly this: a repeated tap changes nothing
         self.loading = base
+        self.loading_fit = fit
+        self.loading_at = time.time()
         self.source_gen += 1              # stop whatever was playing right away
         self.source = None
         self.publish()
@@ -501,6 +509,12 @@ class Media:
         return True, None
 
     def _load(self, p, base, ext, fit, gen):
+        with self.load_lock:              # rapid taps on many clips: decode one at a time...
+            if gen != self.source_gen:    # ...and skip the ones somebody already tapped past
+                return
+            self._load_now(p, base, ext, fit, gen)
+
+    def _load_now(self, p, base, ext, fit, gen):
         orient = self.orient()
         replay = ("file", (base, fit))
         try:
@@ -760,20 +774,40 @@ class Media:
                 return i
         return None
 
+    def _claim(self, **job):
+        """Marks a transfer as running, or says no if one already is (checked and set in one step)."""
+        with self.job_lock:
+            if self.job or getattr(self, "batch", False):
+                return False
+            self.job = job
+        self.publish()
+        return True
+
     def save_to_head(self, name, slot=None, fit="fit"):
-        if self.job:
+        if not self.path(name):
+            return False, "no such file"
+        if not self._claim(kind="save", name=name, stage="starting"):
             return False, "another transfer is running"
         threading.Thread(target=self._save_worker, args=(name, slot, fit), daemon=True).start()
         return True, None
 
     def save_all_to_head(self, fit="fit"):
         """Copies every library item that isn't on the head yet, one after another."""
-        if self.job:
-            return False, "another transfer is running"
+        with self.job_lock:
+            if self.job or getattr(self, "batch", False):
+                return False, "another transfer is running"
+            self.batch = True
         threading.Thread(target=self._save_all_worker, args=(fit,), daemon=True).start()
         return True, None
 
     def _save_all_worker(self, fit):
+        try:
+            self._save_all(fit)
+        finally:
+            self.batch = False
+            self.publish()
+
+    def _save_all(self, fit):
         self.refresh_head()
         have = {str(c.get("name", "")) for c in self.head.get("clips", [])}
         todo = [i["name"] for i in self.library() if os.path.splitext(i["name"])[0] not in have]
