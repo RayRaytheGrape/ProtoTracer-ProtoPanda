@@ -142,10 +142,18 @@ class Updater:
         if log and msg:
             self.bridge.add_log(f"[update] {msg}")
 
+    def _applying(self):
+        if os.path.exists(self._p("pending.ppu")):
+            return True
+        try:                                      # a leftover from a power cut doesn't count
+            return time.time() - os.path.getmtime(self._p("applying.ppu")) < 1800
+        except OSError:
+            return False
+
     def info(self):
         return {"pi": pi_version(), "fw": (self.bridge.status or {}).get("fw"), "state": self.state,
                 "latest": self.latest, "result": self._read_json("result.json"), "releases": RELEASES_PAGE,
-                "applying": os.path.exists(self._p("pending.ppu")) or os.path.exists(self._p("applying.ppu")),
+                "applying": self._applying(),
                 "fw_pending": self._read_json("firmware-pending.json")}
 
     # ── GitHub ──

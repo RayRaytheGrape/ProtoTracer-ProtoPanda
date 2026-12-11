@@ -11,6 +11,7 @@ Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over t
 - **live frames** from other programs (e.g. the SDR display): UDP datagrams to `127.0.0.1:5005`, each exactly
   6144 bytes = 64x32 RGB24, top-left first; the face comes back 2.5 s after the last one
 - **face/animation files** copied onto the head's SD card from the page
+- **one-click updates** of the Pi app and the ESP firmware, from GitHub or an uploaded `.ppu` file (see *Updates*)
 - **wireless flashing**: upload a `.bin` on the page and tap *Flash ESP* (works over the RX/TX wires)
 - its own **Wi-Fi hotspot** (`ProtoPanda`) when home Wi-Fi is out of range (a few seconds after boot, 20 s at most)
 
@@ -36,6 +37,8 @@ Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over t
    tar xzf protopanda-pi.tar.gz && cd protopanda-pi && sudo bash install.sh
    ```
    Read the output and write down the hotspot password. **Then**, as a separate step: `sudo reboot`
+
+That manual install is only needed once. After it, updates come from the page (see *Updates* below).
 
 What the installer does, and doesn't do:
 - Never changes or restarts the Wi-Fi you are connected through, and never reboots.
@@ -81,6 +84,30 @@ sudo protopanda-status     # same, plus the hotspot password
 - **Copy whole library to the head** saves everything that isn't on the head yet, so it all plays with the Pi off.
 - The head's SD card must be **FAT32** (exFAT isn't supported by the firmware). Cards up to 32 GB format as FAT32
   normally; for bigger ones use a FAT32 formatter. Clips go in `/media`, faces in `/prototracer/`.
+
+## Updates (one click)
+Open the page, go to **Update**:
+- **Update from GitHub** (Pi online, e.g. on home Wi-Fi): downloads the newest release of
+  `rayraythegrape/prototracer-protopanda` and installs it.
+- **No internet** (on the hotspot): on your phone, download the `.ppu` file from the releases page (the link is
+  in the Update section), join the hotspot, pick the file under Update and tap *Install this file*.
+  An old `protopanda-pi.tar.gz` or a plain firmware `.bin` works there too.
+
+One `.ppu` bundle holds the Pi app and the ESP firmware. The Pi installs its own part first (quick: no apt or pip
+unless something is missing), checks the page comes back with the new version and puts the old files back if it
+doesn't. Then it flashes the ESP over the RX/TX wires, but only if the ESP reports a different firmware version, so
+settings and saved clips stay. The page reconnects by itself; *Last update log* shows what happened
+(`/var/lib/protopanda/update/apply.log`). If boot settings changed, the result says to reboot once.
+
+How it works: the bridge (normal user) checks the file and drops it at `/var/lib/protopanda/update/pending.ppu`;
+`protopanda-update.path` starts the root updater (`/usr/local/sbin/protopanda-apply-update`), which runs the bundle's
+`install.sh` with `PP_UPDATE=1`. Anyone who can open the page can install an update, the same as flashing the ESP,
+so keep the hotspot password private.
+
+Making a release: run the **ProtoPanda update bundle** workflow in the repo's Actions tab, or push a tag named
+`pp-...`; it builds the firmware, makes the bundle and publishes the release. By hand:
+`python3 tools/make_update_bundle.py` (after `pio run -e protopanda`) writes `dist/protopanda-update-<version>.ppu`
+and `dist/protopanda-pi.tar.gz`. Bump `OLED_MENU_VERSION` for new firmware: that's what the Pi compares.
 
 ## Flashing from the page
 - **Update (0x10000)**: the normal firmware file (`...-update-0x10000.bin`). Keeps settings.

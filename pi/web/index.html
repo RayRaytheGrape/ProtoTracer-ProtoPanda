@@ -454,7 +454,8 @@ connectEvents();
     await new Promise(r => setTimeout(r, 4000));
     while (Date.now() - waitBack < 240000) {
       const ok = await load();
-      if (ok && upd && !upd.applying && upd.state.phase !== "installing") break;
+      if (ok && upd && !upd.applying && upd.state.phase !== "installing"
+          && (!upd.result || upd.result.at * 1000 > waitBack - 10000 || Date.now() - waitBack > 120000)) break;
       if (!ok) show("Installing… the Pi page restarts, it comes back by itself.");
       await new Promise(r => setTimeout(r, 3000));
     }
