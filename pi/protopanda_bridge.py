@@ -3,7 +3,7 @@
 
 - Talks to the ESP32-S3 over its USB-serial port (the same port you flash from).
 - Serves a phone-friendly control page (faces, favourites, brightness, LEDs, mic,
-  fan, games, remote buttons) on http://protopanda.local/ .
+  fan, games, remote buttons) on http://<hostname>.local/ .
 - Streams the ESP's serial log live to the page.
 - Flashes new firmware wirelessly: upload a .bin on the page, the bridge closes the
   serial port, runs esptool, and reopens it.
@@ -27,6 +27,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
 import serial  # pyserial
+
+try:  # radio (RTL-SDR) page and panel views; optional, needs numpy
+    from protopanda_sdr import SdrService
+except ImportError:
+    SdrService = None
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
@@ -53,6 +58,7 @@ class Bridge:
         self.faces = []
         self.connected = False
         self.flashing = False
+        self.sdr = None             # SdrService, set in main()
         self.clients = []           # queues of SSE clients
         self.clients_lock = threading.Lock()
         threading.Thread(target=self._reader, daemon=True).start()
@@ -243,6 +249,8 @@ def make_handler(bridge):
                                         "log": list(bridge.log)[-200:]})
             if url.path == "/events":
                 return self._events()
+            if bridge.sdr and bridge.sdr.handle(self, "GET", url.path):
+                return
             self._send(404, {"error": "not found"})
 
         def _events(self):
@@ -306,6 +314,11 @@ def make_handler(bridge):
                     return self._send(400, {"error": "not an ESP32 firmware image"})
                 ok, err = bridge.flash(path, full)
                 return self._send(200 if ok else 409, {"ok": ok, "error": err})
+            if url.path.startswith("/api/sdr"):
+                if length > 2048:
+                    return self._send(413, {"error": "too large"})
+                if bridge.sdr and bridge.sdr.handle(self, "POST", url.path, self.rfile.read(length)):
+                    return
             self._send(404, {"error": "not found"})
 
     return Handler
@@ -318,6 +331,7 @@ def main():
     ap.add_argument("--http", type=int, default=80, help="web port (default 80)")
     args = ap.parse_args()
     bridge = Bridge(args.port, args.baud)
+    bridge.sdr = SdrService(bridge) if SdrService else None
     server = ThreadingHTTPServer(("0.0.0.0", args.http), make_handler(bridge))
     server.daemon_threads = True
     print(f"ProtoPanda bridge on http://0.0.0.0:{args.http}/", flush=True)

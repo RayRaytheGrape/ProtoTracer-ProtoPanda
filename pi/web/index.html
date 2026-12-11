@@ -107,6 +107,28 @@
   <div class="small" style="margin-top:6px">These buttons act exactly like the Bluetooth remote, so they drive the OLED menu too.</div>
 </section>
 
+<section id="radio">
+  <h2>Radio (SDR)</h2>
+  <canvas id="sdrView" width="64" height="32" style="width:100%;image-rendering:pixelated;background:#000;border-radius:8px"></canvas>
+  <div class="row"><span class="now" id="sdrFreq" style="flex:1">–</span><span class="pill" id="sdrState">off</span></div>
+  <div class="sub" id="sdrSub">Plug an RTL-SDR into the hub, or try it with demo signals.</div>
+  <div class="seg" style="margin-top:8px"><button id="sdrStart">Start</button><button id="sdrStop">Stop</button><button id="sdrListen">Listen</button></div>
+  <div class="grid" style="margin-top:8px" id="sdrPresets"></div>
+  <div class="row"><label>Tune (MHz)</label><input id="sdrMhz" type="number" step="0.025" inputmode="decimal" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:#0e131d;color:var(--text)"></div>
+  <div class="seg"><button data-step="-0.2">−200k</button><button data-step="-0.025">−25k</button><button data-step="0.025">+25k</button><button data-step="0.2">+200k</button></div>
+  <div class="row"><label>View</label><div class="seg" style="flex:1"><button data-view="both">Both</button><button data-view="waterfall">Waterfall</button><button data-view="spectrum">Bars</button><button data-view="radar">Planes</button></div></div>
+  <div class="row"><label>Sound</label><div class="seg" style="flex:1"><button data-audio="wfm">FM</button><button data-audio="nfm">NFM</button><button data-audio="am">AM</button></div></div>
+  <div class="row"><label>Colours</label><div class="seg" style="flex:1"><button data-theme="turbo">Rainbow</button><button data-theme="fire">Fire</button><button data-theme="ice">Ice</button><button data-theme="mono">Cyan</button></div></div>
+  <div class="row"><label>Zoom</label><div class="seg" style="flex:1"><button data-zoom="1">1×</button><button data-zoom="2">2×</button><button data-zoom="4">4×</button></div></div>
+  <div class="row"><label>Contrast</label><input id="sdrRange" type="range" min="15" max="70"><span class="val" id="sdrRangeV"></span></div>
+  <div class="row"><label>Speed</label><input id="sdrSpeed" type="range" min="1" max="30"><span class="val" id="sdrSpeedV"></span></div>
+  <div class="row"><label>On panels</label><div class="seg" style="flex:1"><button data-panels="1">Yes</button><button data-panels="0">Page only</button></div></div>
+  <details><summary>Planes radar position</summary>
+    <div class="small">The radar is centred on you. Tap to use this phone's location.</div>
+    <button id="sdrHere" style="width:100%;margin-top:6px">Use my location</button>
+  </details>
+</section>
+
 <section>
   <h2>Firmware</h2>
   <input type="file" id="fw" accept=".bin">
@@ -236,6 +258,95 @@ function connectEvents() {
   es.onerror = () => { setLink(false); es.close(); setTimeout(connectEvents, 3000); };
 }
 connectEvents();
+</script>
+<script>
+// ── Radio (SDR) ──
+(() => {
+  let sdr = null, audio = null;
+  const api = async (body) => {
+    const r = await fetch("/api/sdr", body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+    if (r.ok) { sdr = await r.json(); render(); }
+  };
+  const set = o => api(o);
+  function render() {
+    if (!sdr) return;
+    const c = sdr.conf;
+    $("#sdrFreq").textContent = c.view === "radar" ? `${sdr.planes} planes` : `${(c.freq/1e6).toFixed(3)} MHz`;
+    $("#sdrState").textContent = sdr.running ? (sdr.source || "on") : "off";
+    $("#sdrState").className = "pill" + (sdr.running ? " on" : "") + (sdr.error ? " bad" : "");
+    $("#sdrSub").textContent = sdr.error ? sdr.error :
+      sdr.running ? `USB ${sdr.usb ? sdr.usb + " Mbit/s" : "?"} · ${(sdr.rate/1000).toFixed(0)} kHz wide` + (sdr.usb && sdr.usb < 480 ? " · slow USB: no planes" : "")
+                  : "Plug an RTL-SDR into the hub, or it shows demo signals.";
+    if (document.activeElement !== $("#sdrMhz")) $("#sdrMhz").value = (c.freq/1e6).toFixed(3);
+    $$("[data-view]").forEach(b => b.classList.toggle("sel", b.dataset.view === c.view));
+    $$("[data-audio]").forEach(b => b.classList.toggle("sel", b.dataset.audio === c.audio));
+    $$("[data-theme]").forEach(b => b.classList.toggle("sel", b.dataset.theme === c.theme));
+    $$("[data-zoom]").forEach(b => b.classList.toggle("sel", +b.dataset.zoom === c.zoom));
+    $$("[data-panels]").forEach(b => b.classList.toggle("sel", (b.dataset.panels === "1") === !!c.panels));
+    $("#sdrRange").value = c.range; $("#sdrRangeV").textContent = c.range + " dB";
+    $("#sdrSpeed").value = c.speed; $("#sdrSpeedV").textContent = c.speed + "/s";
+    $("#sdrListen").textContent = audio ? "Mute" : "Listen";
+    const p = $("#sdrPresets");
+    if (!p.children.length) sdr.presets.forEach(x => { const b = document.createElement("button"); b.textContent = x.name;
+      b.onclick = () => set(x.audio === "adsb" ? {view:"radar", freq:x.freq} : {freq:x.freq, audio:x.audio, view: c.view === "radar" ? "both" : c.view});
+      p.appendChild(b); });
+  }
+  $("#sdrStart").onclick = () => api({action:"start"});
+  $("#sdrStop").onclick = () => { stopAudio(); api({action:"stop"}); };
+  $("#sdrMhz").onchange = e => set({freq: Math.round(parseFloat(e.target.value) * 1e6)});
+  $$("[data-step]").forEach(b => b.onclick = () => set({freq: sdr.conf.freq + Math.round(parseFloat(b.dataset.step) * 1e6)}));
+  $$("[data-view]").forEach(b => b.onclick = () => set({view:b.dataset.view}));
+  $$("[data-audio]").forEach(b => b.onclick = () => set({audio:b.dataset.audio}));
+  $$("[data-theme]").forEach(b => b.onclick = () => set({theme:b.dataset.theme}));
+  $$("[data-zoom]").forEach(b => b.onclick = () => set({zoom:+b.dataset.zoom}));
+  $$("[data-panels]").forEach(b => b.onclick = () => set({panels: b.dataset.panels === "1"}));
+  slider($("#sdrRange"), v => set({range:v}));
+  slider($("#sdrSpeed"), v => set({speed:v}));
+  $("#sdrHere").onclick = () => navigator.geolocation && navigator.geolocation.getCurrentPosition(
+    p => set({lat: +p.coords.latitude.toFixed(4), lon: +p.coords.longitude.toFixed(4)}), () => toast("No location access"));
+
+  // audio: raw 16-bit 25 kHz PCM, scheduled with Web Audio
+  async function startAudio() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctrl = new AbortController();
+    audio = {ctx, ctrl}; render();
+    let t = ctx.currentTime + 0.3, rest = new Uint8Array(0);
+    try {
+      const r = await fetch("/sdr/audio", {signal: ctrl.signal});
+      const rate = +(r.headers.get("X-Sample-Rate") || 25000), reader = r.body.getReader();
+      for (;;) {
+        const {value, done} = await reader.read(); if (done) break;
+        const buf = new Uint8Array(rest.length + value.length); buf.set(rest); buf.set(value, rest.length);
+        const n = buf.length >> 1; rest = buf.slice(n * 2);
+        const pcm = new Int16Array(buf.buffer, 0, n), ab = ctx.createBuffer(1, n, rate), ch = ab.getChannelData(0);
+        for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
+        const src = ctx.createBufferSource(); src.buffer = ab; src.connect(ctx.destination);
+        if (t < ctx.currentTime) t = ctx.currentTime + 0.15;   // fell behind: small catch-up gap
+        src.start(t); t += ab.duration;
+      }
+    } catch (e) {}
+    stopAudio();
+  }
+  function stopAudio() { if (!audio) return; audio.ctrl.abort(); audio.ctx.close(); audio = null; render(); }
+  $("#sdrListen").onclick = () => audio ? stopAudio() : startAudio();
+
+  // live preview of the panels
+  const cv = $("#sdrView"), g = cv.getContext("2d"), img = g.createImageData(64, 32);
+  function hook() {
+    const es = new EventSource("/events");
+    es.addEventListener("sdr", e => {
+      const d = JSON.parse(e.data), raw = atob(d.frame);
+      for (let i = 0, j = 0; i < raw.length; i += 3, j += 4) {
+        img.data[j] = raw.charCodeAt(i); img.data[j+1] = raw.charCodeAt(i+1); img.data[j+2] = raw.charCodeAt(i+2); img.data[j+3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      if (sdr && d.planes != null) { sdr.planes = d.planes; render(); }
+    });
+    es.onerror = () => { es.close(); setTimeout(hook, 3000); };
+  }
+  hook();
+  api(); setInterval(() => api(), 4000);
+})();
 </script>
 </body>
 </html>
