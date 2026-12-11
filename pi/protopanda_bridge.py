@@ -65,6 +65,7 @@ class Bridge:
         self.last_pp = 0.0
         self.silent_tries = 0
         self.last_kick = 0.0
+        self.rx_bytes = 0
         self.en_gpio = en_gpio
         self.boot_gpio = boot_gpio
         self.ser = None
@@ -111,6 +112,7 @@ class Bridge:
         self.connected = True
         self.opened_at = time.time()
         self.last_pp = 0.0
+        self.rx_bytes = 0
         self.add_log(f"[bridge] connected to {port} at {self.baud} baud")
         self.publish("link", {"connected": True, "port": port})
         self.send({"cmd": "faces"})
@@ -169,8 +171,9 @@ class Bridge:
             if (not self.baud_locked and self.connected and not self.last_pp
                     and time.time() - self.opened_at > 4):
                 self.silent_tries += 1
+                heard = self.rx_bytes
                 self.baud = OLD_BAUD if self.baud == FAST_BAUD else FAST_BAUD
-                self.add_log(f"[bridge] no answer, trying {self.baud} baud")
+                self.add_log(f"[bridge] no answer ({'received nothing at all' if not heard else f'{heard} bytes of noise'}), trying {self.baud} baud")
                 self._close()
                 buf = b""
                 continue
@@ -180,6 +183,7 @@ class Bridge:
                     last_faces_ask = time.time()
                     self.send({"cmd": "faces"})
                 continue
+            self.rx_bytes += len(chunk)
             buf += chunk
             while b"\n" in buf:
                 raw, buf = buf.split(b"\n", 1)
