@@ -19,7 +19,10 @@
 // pick them out of the normal log. A status line is also sent when something changes.
 //
 // Binary packets share the line: 0x02 'P' 'K' kind len_lo len_hi, then len bytes.
-//   kind 1 = one stream frame (MediaCodec bytes + 4-byte FNV hash), kind 2 = upload block.
+//   kind 1 = one stream frame (MediaCodec bytes + 4-byte FNV hash), kind 2 = upload block,
+//   kind 3 = firmware update block (answered with {"op":"ota.ack"}).
+// Firmware update over the link: {"cmd":"ota.begin","size":N,"md5":"..."}, kind 3 blocks in
+// order, then {"cmd":"ota.end"}; it is written to the other app slot and the ESP restarts.
 // Each packet is answered with a {"op":"media.ack"} line. Bytes are moved from the UART into a
 // 32 KB PSRAM ring by the UART event task, so slow frames (OLED, card writes) lose nothing.
 //
@@ -30,6 +33,7 @@
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
 #include <soc/rtc_cntl_reg.h>
+#include <Update.h>
 #include "../Debug/SerialDebug.h"
 #include "../Media/MediaService.h"
 
@@ -85,6 +89,7 @@ namespace PiRx
     }
 
     inline void (*nack)() = nullptr;
+    inline void (*otaPacket)(const uint8_t *, size_t) = nullptr;   // kind 3: firmware update block
     // Binary packet assembly
     inline uint8_t *stage = nullptr;
     inline bool inPacket = false, complete = false;
@@ -100,6 +105,12 @@ namespace PiRx
         if (inPacket && !complete && millis() - packetStartMs > 1000) inPacket = false;  // lost bytes: resync
         for (int guard = 0; guard < 64; ++guard)
         {
+            if (complete && kind == 3)
+            {
+                if (otaPacket) otaPacket(stage, len);
+                complete = inPacket = false;
+                continue;
+            }
             if (complete)
             {
                 const int r = MediaService::ReceivePacket(kind, stage, len);
@@ -263,6 +274,18 @@ namespace PiLink
         Serial.write(reinterpret_cast<const uint8_t *>(line.c_str()), line.length());
     }
 
+    // Firmware update over the link (no bootloader, no BOOT wire needed).
+    inline bool otaOpen = false;
+    inline size_t otaWritten = 0;
+    inline void OtaPacket(const uint8_t *data, size_t n)
+    {
+        bool ok = otaOpen && Update.write(const_cast<uint8_t *>(data), n) == n;
+        if (ok) otaWritten += n;
+        else if (otaOpen) { Update.abort(); otaOpen = false; }
+        MediaReply(String("{\"op\":\"ota.ack\",\"ok\":") + (ok ? "true" : "false") + ",\"n\":" + otaWritten +
+                   (ok ? String("") : String(",\"error\":\"") + (otaOpen || Update.hasError() ? Update.errorString() : "not open") + "\"") + "}");
+    }
+
     inline void OnLine(const char *line)
     {
         StaticJsonDocument<384> doc;
@@ -374,8 +397,44 @@ namespace PiLink
             if (OledMenu::dirty) OledMenu::Save();
             Serial.flush();
             delay(100);
-            REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
-            esp_restart();
+            // Forced download mode only listens on USB, so instead do an RTC watchdog chip
+            // reset (same register values esptool uses). That reset re-reads the strapping
+            // pins: with IO0 held low by the Pi, the ROM boots into UART0 download mode.
+            REG_WRITE(RTC_CNTL_OPTION1_REG, 0);
+            REG_WRITE(RTC_CNTL_WDTWPROTECT_REG, 0x50D83AA1);
+            REG_WRITE(RTC_CNTL_WDTCONFIG1_REG, 2000);
+            REG_WRITE(RTC_CNTL_WDTCONFIG0_REG, (1u << 31) | (5u << 28) | (1u << 8) | 2u);
+            REG_WRITE(RTC_CNTL_WDTWPROTECT_REG, 0);
+            while (true) { delay(1); }
+        }
+        else if (!strcmp(cmd, "ota.begin"))
+        {
+            const size_t size = doc["size"] | 0u;
+            if (MediaService::Active()) MediaService::Stop();
+            if (otaOpen) Update.abort();
+            otaOpen = false; otaWritten = 0;
+            if (!size || !Update.begin(size, U_FLASH)) { Reply(false, cmd, size ? Update.errorString() : "no size"); return; }
+            const char *md5 = doc["md5"] | "";
+            if (strlen(md5) == 32) Update.setMD5(md5);
+            otaOpen = true;
+            Reply(true, cmd);
+            return;
+        }
+        else if (!strcmp(cmd, "ota.end"))
+        {
+            if (!otaOpen) { Reply(false, cmd, "not open"); return; }
+            otaOpen = false;
+            if (!Update.end(true)) { Reply(false, cmd, Update.errorString()); return; }
+            Reply(true, cmd);
+            if (OledMenu::dirty) OledMenu::Save();
+            Serial.flush();
+            delay(200);
+            ESP.restart();
+        }
+        else if (!strcmp(cmd, "ota.abort"))
+        {
+            if (otaOpen) Update.abort();
+            otaOpen = false;
         }
         else if (!strcmp(cmd, "reboot"))
         {
@@ -395,11 +454,12 @@ namespace PiLink
         if (!out) out = static_cast<char *>(heap_caps_malloc(kOutSize, MALLOC_CAP_SPIRAM));
         PiRx::Begin();
         MediaService::piReply = MediaReply;
+        PiRx::otaPacket = OtaPacket;
         PiRx::nack = [] { MediaReply(String("{\"op\":\"media.ack\",\"ok\":false,\"error\":\"not_open\",\"mode\":\"") + MediaService::ModeName() + "\"}"); };
 #if SERIAL_DEBUG_ENABLED
         SerialDebug::lineHook = OnLine;
 #endif
-        Serial.printf("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\",\"media\":1,\"bootMs\":%lu}\n", static_cast<unsigned long>(millis()));
+        Serial.printf("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\",\"media\":1,\"ota\":1,\"bootMs\":%lu}\n", static_cast<unsigned long>(millis()));
     }
 
     // Call every loop: pushes a status line when something visible changed (at most 2x a second),

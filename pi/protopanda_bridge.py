@@ -16,6 +16,7 @@ Needs Python 3, pyserial, esptool and Pillow, plus ffmpeg for video (install.sh 
 
 import argparse
 import glob
+import hashlib
 import json
 import os
 import queue
@@ -75,6 +76,9 @@ class Bridge:
         self.faces = []
         self.connected = False
         self.flashing = False
+        self.updating = False       # firmware update over the link: only the updater may write
+        self.ota_q = queue.Queue()
+        self.replies = queue.Queue()
         self.clients = []           # queues of SSE clients
         self.clients_lock = threading.Lock()
         self.media = Media(self, data_dir)
@@ -200,6 +204,9 @@ class Bridge:
                 self.add_log(line)
                 return
             self.last_pp = time.time()
+            if msg.get("op") == "ota.ack":
+                self.ota_q.put(msg)
+                return
             if "op" in msg:                 # media replies and per-frame acks
                 self.media.on_message(msg)
                 if msg.get("op") == "media.reply" and not msg.get("ok"):
@@ -220,17 +227,19 @@ class Bridge:
                 self.media.streaming = False
                 if msg.get("bootMs") is not None:
                     self.add_log(f"[bridge] ESP ready {msg['bootMs'] / 1000:.1f} s after power-on")
+            if kind == "reply" and self.updating:
+                self.replies.put(msg)
             if kind == "reply" and msg.get("cmd") == "download" and msg.get("ok"):
                 self.download_ack = True
             self.publish("reply", msg)
         self.add_log(line)
 
-    def send(self, obj):
+    def send(self, obj, force=False):
         line = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
         if len(line) > 380:
             return False, "command too long"
         with self.lock:
-            if not self.ser or self.flashing:
+            if not self.ser or self.flashing or (self.updating and not force):
                 return False, "ESP not connected"
             try:
                 self.ser.write(line)
@@ -238,9 +247,9 @@ class Bridge:
             except Exception as e:
                 return False, str(e)
 
-    def write_raw(self, data):
+    def write_raw(self, data, force=False):
         with self.lock:
-            if not self.ser or self.flashing:
+            if not self.ser or self.flashing or (self.updating and not force):
                 return False
             try:
                 self.ser.write(data)
@@ -266,6 +275,12 @@ class Bridge:
     def _enter_bootloader(self, port):
         """Gets the ESP into its ROM bootloader without DTR/RTS wires."""
         if self.connected and self.last_pp and time.time() - self.last_pp < 15:
+            if self.boot_gpio is not None and self.en_gpio is None:
+                # Hold IO0 low first: pp-step6c and later reboot with a chip (watchdog) reset,
+                # which re-reads IO0 and so lands in the UART bootloader.
+                self._pin(self.boot_gpio, True)
+                self.holding_boot = True
+                time.sleep(0.1)
             self.add_log("[flash] asking the firmware to reboot into the bootloader")
             self.download_ack = False
             ok, err = self.send({"cmd": "download"})
@@ -275,14 +290,6 @@ class Bridge:
                 time.sleep(0.05)
             self.add_log("[flash] firmware confirmed, rebooting into the bootloader" if self.download_ack
                          else f"[flash] no confirmation from the firmware ({err or 'no reply'})")
-            if self.boot_gpio is not None and self.en_gpio is None:
-                # Backup for firmware that can't do "download" (older than pp-step6a) or is
-                # crash-looping: hold IO0 low and restart it, then wait for a reset (RESET button).
-                self._pin(self.boot_gpio, True)
-                self.holding_boot = True
-                time.sleep(0.2)
-                self.send({"cmd": "reboot"})
-                self.add_log("[flash] holding BOOT low; if nothing happens, press RESET on the board once")
             time.sleep(1.0)
             return True
         if self.en_gpio is not None and self.boot_gpio is not None:
@@ -323,6 +330,75 @@ class Bridge:
             time.sleep(0.2)
             self._pin(self.en_gpio, False)
 
+    def _wait_reply(self, cmd, timeout):
+        end = time.time() + timeout
+        while time.time() < end:
+            try:
+                msg = self.replies.get(timeout=max(0.05, end - time.time()))
+            except queue.Empty:
+                break
+            if msg.get("cmd") == cmd:
+                return msg
+        return None
+
+    def _ota_update(self, path):
+        """Sends an app image over the normal link (pp-step6c and later). Returns True when done,
+        False when it failed after starting, None when the firmware can't do it (use the bootloader)."""
+        if not (self.ser and self.connected and self.last_pp and time.time() - self.last_pp < 15):
+            return None
+        with open(path, "rb") as f:
+            data = f.read()
+        md5 = hashlib.md5(data).hexdigest()
+        self.media.stop()
+        time.sleep(0.3)
+        self.updating = True
+        try:
+            for q in (self.replies, self.ota_q):
+                while not q.empty():
+                    q.get_nowait()
+            self.send({"cmd": "ota.begin", "size": len(data), "md5": md5}, force=True)
+            r = self._wait_reply("ota.begin", 8)
+            if not r:
+                self.add_log("[flash] firmware didn't answer the update request; using the bootloader instead")
+                return None
+            if not r.get("ok"):
+                if r.get("error") == "unknown cmd":
+                    self.add_log("[flash] this firmware can't update over the link yet; using the bootloader instead")
+                    return None
+                self.add_log(f"[flash] update refused: {r.get('error')}")
+                return False
+            self.add_log(f"[flash] sending {len(data) / 1048576:.2f} MB over the link (the face pauses meanwhile)")
+            block, sent, last_pct, t0 = 4096, 0, -1, time.time()
+            while sent < len(data):
+                chunk = data[sent:sent + block]
+                pkt = bytes([0x02, ord("P"), ord("K"), 3, len(chunk) & 0xFF, len(chunk) >> 8]) + chunk
+                if not self.write_raw(pkt, force=True):
+                    self.add_log("[flash] serial write failed")
+                    return False
+                try:
+                    ack = self.ota_q.get(timeout=5)
+                except queue.Empty:
+                    ack = None
+                if not ack or not ack.get("ok") or ack.get("n") != sent + len(chunk):
+                    err = (ack or {}).get("error", "no answer from the ESP")
+                    self.add_log(f"[flash] update failed at {sent} bytes: {err}")
+                    self.send({"cmd": "ota.abort"}, force=True)
+                    return False
+                sent += len(chunk)
+                pct = sent * 100 // len(data)
+                if pct // 10 != last_pct // 10:
+                    last_pct = pct
+                    self.add_log(f"[flash] {pct}%")
+            self.send({"cmd": "ota.end"}, force=True)
+            r = self._wait_reply("ota.end", 15)
+            if not r or not r.get("ok"):
+                self.add_log(f"[flash] the ESP rejected the image: {(r or {}).get('error', 'no answer')}")
+                return False
+            self.add_log(f"[flash] image verified in {time.time() - t0:.0f} s, ESP restarting")
+            return True
+        finally:
+            self.updating = False
+
     def _flash_worker(self, path, full):
         ok = False
         try:
@@ -332,6 +408,14 @@ class Bridge:
                 return
             offset = "0x0" if full else "0x10000"
             self.publish("flash", {"state": "running"})
+            if not full and not is_usb_port(port):
+                # flashing is set before this worker starts; the link update needs the reader running
+                self.flashing = False
+                r = self._ota_update(path)
+                self.flashing = True
+                if r is not None:
+                    ok = r
+                    return
             if is_usb_port(port):
                 self._close()
                 time.sleep(0.5)

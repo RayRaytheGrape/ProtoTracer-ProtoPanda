@@ -77,8 +77,12 @@ sudo protopanda-status     # same, plus the hotspot password
 ## Flashing from the page
 - **Update (0x10000)**: the normal firmware file (`...-update-0x10000.bin`). Keeps settings.
 - **Full image (0x0)**: the merged image (`...-full.bin`). Erases saved settings.
-- Over the UART the bridge asks the firmware to reboot into the ROM bootloader, flashes with esptool, then restarts
-  the ESP with its watchdog. Firmware older than pp-step6a can't do this; flash that once by USB.
+- **Update** over the UART (pp-step6c and later): the file is sent over the normal link and written to the spare
+  app slot by the firmware itself (MD5 checked, ~30 s). No bootloader or BOOT wire involved; a bad file is refused
+  and the old firmware keeps running.
+- **Full image**, or firmware that can't do the above: the bridge holds IO0 low (BOOT wire, GPIO27), asks the
+  firmware to do a chip reset so it lands in the ROM bootloader, flashes with esptool, then restarts it.
+  Firmware older than pp-step6c can't do either over the wires; flash pp-step6c once by USB.
 
 ## Serial protocol
 One JSON object per line at 921600 baud (older firmware: 115200, the bridge detects it), for example
