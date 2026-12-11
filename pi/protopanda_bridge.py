@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """ProtoPanda companion bridge for the Raspberry Pi Zero 2 W.
 
-- Talks to the ESP32-S3 over its USB-serial port (the same port you flash from).
+- Talks to the ESP32-S3 over the Pi's GPIO UART (/dev/serial0, wired to the Proto Panda's
+  RX/TX pads) or, if that is not there, over a USB-serial cable.
 - Serves a phone-friendly control page (faces, favourites, brightness, LEDs, mic,
   fan, games, remote buttons) on http://<hostname>.local/ .
 - Streams the ESP's serial log live to the page.
-- Flashes new firmware wirelessly: upload a .bin on the page, the bridge closes the
-  serial port, runs esptool, and reopens it.
+- Flashes new firmware wirelessly: upload a .bin on the page, the bridge asks the ESP to
+  reboot into its ROM bootloader, runs esptool over the same wires, and reopens the port.
+- Plays GIFs, images, video and scrolling text on the panels, saves clips onto the head,
+  and takes live frames from other programs (see media.py).
 
-Only needs Python 3, pyserial and esptool (install.sh sets up a venv with both).
+Needs Python 3, pyserial, esptool and Pillow, plus ffmpeg for video (install.sh sets it up).
 """
 
 import argparse
@@ -16,6 +19,7 @@ import glob
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -28,6 +32,8 @@ from urllib.parse import parse_qs, urlparse
 
 import serial  # pyserial
 
+from media import Media, safe_name
+
 try:  # radio (RTL-SDR) page and panel views; optional, needs numpy
     from protopanda_sdr import SdrService
 except ImportError:
@@ -36,11 +42,18 @@ except ImportError:
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
 MAX_UPLOAD = 16 * 1024 * 1024
+MAX_MEDIA_UPLOAD = 500 * 1024 * 1024
+FAST_BAUD = 921600     # firmware pp-step6a and later
+OLD_BAUD = 115200      # older firmware
+
+
+def is_usb_port(port):
+    return bool(port) and ("ttyUSB" in port or "ttyACM" in port or "/by-id/" in port)
 
 
 def find_port():
-    """The Proto Panda's CH343 USB-serial chip (VID 1a86), else the first ttyACM/ttyUSB."""
-    for pattern in ("/dev/serial/by-id/*1a86*", "/dev/serial/by-id/*", "/dev/ttyACM*", "/dev/ttyUSB*"):
+    """The Pi's GPIO UART if enabled, else the Proto Panda's CH343 (VID 1a86), else any USB serial."""
+    for pattern in ("/dev/serial0", "/dev/serial/by-id/*1a86*", "/dev/serial/by-id/*", "/dev/ttyACM*", "/dev/ttyUSB*"):
         found = sorted(glob.glob(pattern))
         if found:
             return found[0]
@@ -48,9 +61,15 @@ def find_port():
 
 
 class Bridge:
-    def __init__(self, port, baud):
+    def __init__(self, port, baud, data_dir, en_gpio=None, boot_gpio=None):
         self.port_arg = port
-        self.baud = baud
+        self.baud_arg = baud
+        self.baud = baud or FAST_BAUD
+        self.baud_locked = bool(baud)    # --baud given: never switch
+        self.opened_at = 0.0
+        self.last_pp = 0.0
+        self.en_gpio = en_gpio
+        self.boot_gpio = boot_gpio
         self.ser = None
         self.lock = threading.Lock()
         self.log = deque(maxlen=600)
@@ -58,9 +77,10 @@ class Bridge:
         self.faces = []
         self.connected = False
         self.flashing = False
-        self.sdr = None             # SdrService, set in main()
         self.clients = []           # queues of SSE clients
         self.clients_lock = threading.Lock()
+        self.media = Media(self, data_dir)
+        self.sdr = None             # SdrService, set in main()
         threading.Thread(target=self._reader, daemon=True).start()
 
     # ── events to the web page ──
@@ -93,7 +113,9 @@ class Bridge:
         s.open()
         self.ser = s
         self.connected = True
-        self.add_log(f"[bridge] connected to {port}")
+        self.opened_at = time.time()
+        self.last_pp = 0.0
+        self.add_log(f"[bridge] connected to {port} at {self.baud} baud")
         self.publish("link", {"connected": True, "port": port})
         self.send({"cmd": "faces"})
         self.send({"cmd": "status"})
@@ -109,6 +131,7 @@ class Bridge:
             self.ser = None
         if self.connected:
             self.connected = False
+            self.media.on_link_lost()
             self.publish("link", {"connected": False})
 
     def _reader(self):
@@ -128,10 +151,22 @@ class Bridge:
                     time.sleep(3)
                     continue
             try:
-                chunk = self.ser.read(512)
+                # read(1) returns as soon as a byte arrives; then take whatever else is waiting.
+                # (read(512) would sit out the whole timeout on every short ack line.)
+                chunk = self.ser.read(1)
+                if chunk and self.ser.in_waiting:
+                    chunk += self.ser.read(self.ser.in_waiting)
             except Exception as e:
                 self.add_log(f"[bridge] serial lost: {e}")
                 self._close()
+                continue
+            # No "#PP" line for a while: the firmware may use the other speed (old builds: 115200).
+            if (not self.baud_locked and self.connected and not self.last_pp
+                    and time.time() - self.opened_at > 4):
+                self.baud = OLD_BAUD if self.baud == FAST_BAUD else FAST_BAUD
+                self.add_log(f"[bridge] no answer, trying {self.baud} baud")
+                self._close()
+                buf = b""
                 continue
             if not chunk:
                 # ask for the face list again until the ESP has booted far enough to answer
@@ -154,10 +189,17 @@ class Bridge:
             except ValueError:
                 self.add_log(line)
                 return
+            self.last_pp = time.time()
+            if "op" in msg:                 # media replies and per-frame acks
+                self.media.on_message(msg)
+                if msg.get("op") == "media.reply" and not msg.get("ok"):
+                    self.add_log(line)
+                return
             kind = msg.get("type")
             if kind == "status":
                 self.status = msg
                 self.publish("status", msg)
+                self.media.on_status(msg)
                 return                      # status lines are frequent; keep them out of the log
             if kind == "faces":
                 self.faces = msg.get("names", [])
@@ -165,12 +207,15 @@ class Bridge:
             if kind == "hello":
                 self.faces = []
                 self.send({"cmd": "faces"})
+                self.media.streaming = False
+                if msg.get("bootMs") is not None:
+                    self.add_log(f"[bridge] ESP ready {msg['bootMs'] / 1000:.1f} s after power-on")
             self.publish("reply", msg)
         self.add_log(line)
 
     def send(self, obj):
         line = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
-        if len(line) > 150:
+        if len(line) > 380:
             return False, "command too long"
         with self.lock:
             if not self.ser or self.flashing:
@@ -181,6 +226,16 @@ class Bridge:
             except Exception as e:
                 return False, str(e)
 
+    def write_raw(self, data):
+        with self.lock:
+            if not self.ser or self.flashing:
+                return False
+            try:
+                self.ser.write(data)
+                return True
+            except Exception:
+                return False
+
     # ── flashing ──
     def flash(self, path, full):
         if self.flashing:
@@ -189,26 +244,71 @@ class Bridge:
         threading.Thread(target=self._flash_worker, args=(path, full), daemon=True).start()
         return True, None
 
+    def _pin(self, gpio, low):
+        """Open-drain style: drive low to assert, input (released) otherwise. Never drives high."""
+        if gpio is None:
+            return
+        subprocess.run(["pinctrl", "set", str(gpio)] + (["op", "dl"] if low else ["ip", "pn"]),
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    def _enter_bootloader(self, port):
+        """Gets the ESP into its ROM bootloader without DTR/RTS wires."""
+        if self.connected and self.last_pp:
+            self.add_log("[flash] asking the firmware to reboot into the bootloader")
+            self.send({"cmd": "download"})
+            time.sleep(1.0)
+            return True
+        if self.en_gpio is not None and self.boot_gpio is not None:
+            self.add_log(f"[flash] firmware not answering; resetting into the bootloader with GPIO{self.en_gpio}/GPIO{self.boot_gpio}")
+            self._pin(self.boot_gpio, True)
+            self._pin(self.en_gpio, True)
+            time.sleep(0.2)
+            self._pin(self.en_gpio, False)
+            time.sleep(0.3)
+            self._pin(self.boot_gpio, False)
+            return True
+        self.add_log("[flash] firmware not answering. Hold BOOT, tap RESET, release BOOT on the board, then retry"
+                     " (or wire Pi GPIO17 to EN and GPIO27 to IO0 for automatic recovery). Trying anyway...")
+        return False
+
+    def _reset_esp(self):
+        if self.en_gpio is not None:
+            self._pin(self.en_gpio, True)
+            time.sleep(0.2)
+            self._pin(self.en_gpio, False)
+
     def _flash_worker(self, path, full):
         ok = False
         try:
             port = (self.ser.port if self.ser else None) or self.port_arg or find_port()
-            self._close()
-            time.sleep(0.5)
             if not port:
                 self.add_log("[flash] no serial port found")
                 return
             offset = "0x0" if full else "0x10000"
-            cmd = [sys.executable, "-m", "esptool", "--chip", "esp32s3", "-p", port, "-b", "460800",
-                   "write-flash", offset, path]
-            self.add_log(f"[flash] {' '.join(cmd[2:])}")
             self.publish("flash", {"state": "running"})
+            if is_usb_port(port):
+                self._close()
+                time.sleep(0.5)
+                cmd = [sys.executable, "-m", "esptool", "--chip", "esp32s3", "-p", port, "-b", "460800",
+                       "write-flash", offset, path]
+            else:
+                # flashing flag is already set; send() refuses while flashing, so unset briefly
+                self.flashing = False
+                self._enter_bootloader(port)
+                self.flashing = True
+                self._close()
+                time.sleep(0.3)
+                cmd = [sys.executable, os.path.join(HERE, "esp_flash.py"), "--port", port,
+                       "--offset", offset, "--file", path]
+            self.add_log(f"[flash] {' '.join(cmd[2:])}")
             proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
             for line in proc.stdout:
                 line = line.rstrip()
                 if line:
                     self.add_log(f"[flash] {line}")
             ok = proc.wait() == 0
+            if not ok and not is_usb_port(port):
+                self._reset_esp()
             self.add_log("[flash] done, ESP is restarting" if ok else "[flash] FAILED (see log above)")
         except Exception as e:
             self.add_log(f"[flash] error: {e}")
@@ -249,9 +349,85 @@ def make_handler(bridge):
                                         "log": list(bridge.log)[-200:]})
             if url.path == "/events":
                 return self._events()
+            if url.path == "/api/media":
+                if parse_qs(url.query).get("head"):
+                    bridge.media.refresh_head()
+                return self._send(200, bridge.media.state())
+            if url.path.startswith("/media/file/"):
+                p = bridge.media.path(url.path[len("/media/file/"):])
+                if not p:
+                    return self._send(404, {"error": "not found"})
+                ext = os.path.splitext(p)[1].lower()
+                ctype = {".gif": "image/gif", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+                         ".webp": "image/webp", ".bmp": "image/bmp", ".mp4": "video/mp4", ".webm": "video/webm",
+                         ".mov": "video/quicktime"}.get(ext, "application/octet-stream")
+                size = os.path.getsize(p)
+                self.send_response(200)
+                self.send_header("Content-Type", ctype)
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "max-age=3600")
+                self.end_headers()
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, self.wfile, 65536)
+                return
             if bridge.sdr and bridge.sdr.handle(self, "GET", url.path):
                 return
             self._send(404, {"error": "not found"})
+
+        def _json(self, length):
+            if length > 4096:
+                return None
+            try:
+                obj = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                return None
+            return obj if isinstance(obj, dict) else None
+
+        def _media_post(self, url, length):
+            m = bridge.media
+            q = parse_qs(url.query)
+            if url.path == "/api/media/upload":
+                if length <= 0 or length > MAX_MEDIA_UPLOAD:
+                    return self._send(413, {"error": "file missing or too large"})
+                name, err = m.save_upload(q.get("name", [""])[0], self.rfile, length)
+                return self._send(200 if name else 400, {"ok": bool(name), "name": name, "error": err})
+            if url.path == "/api/media/sync":
+                target = q.get("target", [""])[0]
+                if length <= 0 or length > 4 * 1024 * 1024:
+                    return self._send(413, {"error": "file missing or too large"})
+                data = self.rfile.read(length)
+                ok, err = m.sync_file(target, data, q.get("reboot", ["1"])[0] != "0")
+                return self._send(200 if ok else 400, {"ok": ok, "error": err})
+            obj = self._json(length)
+            if obj is None:
+                return self._send(400, {"error": "bad json"})
+            fit = obj.get("fit") if obj.get("fit") in ("fit", "fill", "stretch") else "fit"
+            if url.path == "/api/media/play":
+                ok, err = m.play(obj.get("name", ""), fit)
+            elif url.path == "/api/media/stop":
+                ok, err = m.stop(), None
+            elif url.path == "/api/media/delete":
+                ok, err = m.delete(obj.get("name", "")), "no such file"
+            elif url.path == "/api/media/text":
+                color = obj.get("color") or [255, 255, 255]
+                ok, err = m.play_text(str(obj.get("text", "")) or " ", [int(c) & 255 for c in color[:3]],
+                                      int(obj.get("speed", 30)))
+            elif url.path == "/api/media/save":
+                slot = obj.get("slot")
+                ok, err = m.save_to_head(obj.get("name", ""), None if slot is None else int(slot), fit)
+            elif url.path == "/api/media/head/play":
+                r = m.head_play(obj.get("slot"), obj.get("builtin"))
+                ok, err = bool(r.get("ok")), r.get("error")
+            elif url.path == "/api/media/head/delete":
+                r = m.head_delete(int(obj.get("slot", -1)))
+                ok, err = bool(r.get("ok")), r.get("error")
+            elif url.path == "/api/media/head/refresh":
+                r = m.refresh_head()
+                ok, err = bool(r.get("ok")), r.get("error")
+            else:
+                return self._send(404, {"error": "not found"})
+            return self._send(200 if ok else 409, {"ok": bool(ok), "error": None if ok else err,
+                                                   "state": m.state()})
 
         def _events(self):
             self.send_response(200)
@@ -280,6 +456,8 @@ def make_handler(bridge):
         def do_POST(self):
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length", "0") or 0)
+            if url.path.startswith("/api/media/"):
+                return self._media_post(url, length)
             if url.path == "/api/cmd":
                 if length > 512:
                     return self._send(413, {"error": "too large"})
@@ -327,10 +505,15 @@ def make_handler(bridge):
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--port", help="serial port (default: auto-detect)")
-    ap.add_argument("--baud", type=int, default=115200)
+    ap.add_argument("--baud", type=int, default=0,
+                    help=f"serial speed (default: {FAST_BAUD}, falling back to {OLD_BAUD} for older firmware)")
     ap.add_argument("--http", type=int, default=80, help="web port (default 80)")
+    ap.add_argument("--data", default=os.environ.get("PROTOPANDA_DATA", "/var/lib/protopanda"),
+                    help="where uploaded media is kept")
+    ap.add_argument("--en-gpio", type=int, help="Pi GPIO wired to the ESP's EN pin (optional, for recovery)")
+    ap.add_argument("--boot-gpio", type=int, help="Pi GPIO wired to the ESP's IO0 pin (optional, for recovery)")
     args = ap.parse_args()
-    bridge = Bridge(args.port, args.baud)
+    bridge = Bridge(args.port, args.baud, os.path.join(args.data, "media"), args.en_gpio, args.boot_gpio)
     bridge.sdr = SdrService(bridge) if SdrService else None
     server = ThreadingHTTPServer(("0.0.0.0", args.http), make_handler(bridge))
     server.daemon_threads = True

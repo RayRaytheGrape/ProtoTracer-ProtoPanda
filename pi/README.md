@@ -1,24 +1,29 @@
 # ProtoPanda Pi companion
 
-Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over its USB-serial port
-(the Proto Panda's CH343 chip, shows up as `/dev/ttyACM0`) and gives you:
+Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over the Pi's GPIO UART
+(`/dev/serial0`, soldered to the Proto Panda's RX/TX pads; a USB-serial cable still works as a fallback) and gives you:
 
 - a phone control page at **http://&lt;hostname&gt;.local/** (e.g. `http://proto.local/`): faces, favourites,
   brightness, LED strips, mic, boop, fan, games and a virtual remote
 - the ESP's **serial log**, live in the page
-- **wireless flashing**: upload a `.bin` on the page and tap *Flash ESP*
+- **media on the panels**: GIFs, pictures, videos and scrolling text, played from the Pi or saved onto the
+  head (its SD card, or flash without a card) so they loop with the Pi off
+- **live frames** from other programs (e.g. the SDR display): UDP datagrams to `127.0.0.1:5005`, each exactly
+  6144 bytes = 64x32 RGB24, top-left first; the face comes back 2.5 s after the last one
+- **face/animation files** copied onto the head's SD card from the page
+- **wireless flashing**: upload a `.bin` on the page and tap *Flash ESP* (works over the RX/TX wires)
 - its own **Wi-Fi hotspot** (`ProtoPanda`) when home Wi-Fi is out of range (a few seconds after boot, 20 s at most)
 
 ## Wiring
-Leave the USB **5 V wire unconnected** so the Pi and the buck converter never back-feed each other.
-- **Plug-in:** Pi **USB** port (the inner micro-USB, not PWR) → OTG adapter → ESP board's USB port,
-  with a data-only cable or a USB power blocker.
-- **Soldered:** a USB hub's upstream D+ (green) → Pi pad **USB_DP**, D− (white) → pad **USB_DM**, GND (black) → Pi **GND**.
-  Power the hub's 5 V from the buck, never from a data line. Tested with a VL812 hub; a cheap hub that had 5 V on a
-  data line got damaged and shorted D+ to GND.
-- USB driver: the stock `dwc_otg` driver with `dwc_otg.speed=1` in `cmdline.txt` (whole bus at USB 1.1 full speed).
-  Without it every full/low-speed device behind the hub (the ESP's CH34x, a mouse) failed with error -71.
-  The installer sets this and turns off any `dtoverlay=dwc2` line.
+- **ESP link (UART):** Pi **GPIO14 / TXD (pin 8)** → Proto Panda **RX**, Pi **GPIO15 / RXD (pin 10)** → Proto Panda **TX**,
+  **GND → GND**. Both sides are 3.3 V. Leave the board's USB cable unplugged so its CH343 chip stays unpowered and
+  doesn't fight the Pi on the RX line.
+- **Optional recovery wires** (only needed if a bad firmware stops answering): Pi **GPIO17 (pin 11)** → ESP **EN**,
+  Pi **GPIO27 (pin 13)** → ESP **IO0**. Install with `sudo ESP_EN_GPIO=17 ESP_BOOT_GPIO=27 bash install.sh`.
+  The bridge only ever pulls them low or lets go (never drives them high), so the board's buttons still work.
+  Without them, recover by holding BOOT, tapping RESET, releasing BOOT, then flashing from the page.
+- **USB** stays at normal high speed (480 Mbit/s) for the Ethernet adapter and the SDR; the installer removes the old
+  `dwc_otg.speed=1`.
 - Power the Pi from the 5 V buck: the PWR micro-USB, or pin 2 (5 V) and pin 6 (GND).
 
 ## Install
@@ -35,7 +40,9 @@ What the installer does, and doesn't do:
 - The hotspot profile is saved with autoconnect off. A boot service (`protopanda-wifi-fallback`) starts it
   right away if no Wi-Fi is saved, as soon as a scan shows none of your saved networks (about 6 s), or after
   `FALLBACK_WAIT` (20 s) if home Wi-Fi still hasn't connected.
-- USB: removes `dtoverlay=dwc2` lines and adds `dwc_otg.speed=1` to `cmdline.txt`.
+- UART: adds `enable_uart=1` and `dtoverlay=disable-bt` to `config.txt` (the Pi's own Bluetooth is turned off so
+  the full UART is free), removes the serial console and `dwc_otg.speed=1` from `cmdline.txt`.
+- Installs ffmpeg and Pillow for media; uploaded files live in `/var/lib/protopanda/media`.
 - Faster boot (skip with `sudo FAST_BOOT=0 bash install.sh`): disables wait-online, ModemManager, triggerhappy and
   apt/man-db timers, skips cloud-init after the first boot (Wi-Fi stays; change it later with `sudo nmtui`),
   and turns off the splash, boot delay and camera/display probing in `config.txt`.
@@ -45,9 +52,8 @@ What the installer does, and doesn't do:
 
 ## Check it
 ```
-protopanda-status          # page URL, Wi-Fi, service, USB mode, ESP port, USB devices
+protopanda-status          # page URL, Wi-Fi, service, ESP link, media, USB devices
 sudo protopanda-status     # same, plus the hotspot password
-ls /dev/ttyACM*            # the ESP
 ```
 
 ## Using it
@@ -57,19 +63,28 @@ ls /dev/ttyACM*            # the ESP
 - Change the max wait: edit `FALLBACK_WAIT=` in `/etc/protopanda.conf`.
 - Boot time: `systemd-analyze` and `systemd-analyze blame | head -15`.
 
+## Media
+- **Fit / Fill / Stretch** chooses how pictures and videos are squeezed into the 64x32 panels.
+- ▶ streams from the Pi (about 20 fps for busy video at 921600 baud, more for simple graphics).
+- ⇩ saves onto the head: up to 48 clips on the SD card (8 MB each) or 8 in flash (1 MB each). Videos are converted at
+  15 fps and trimmed to fit. Saved clips are listed under *On the head* with the built-in ones.
+- Back, Left or Right on the remote (on the home screen) returns to the face.
+
 ## Flashing from the page
 - **Update (0x10000)**: the normal firmware file (`...-update-0x10000.bin`). Keeps settings.
 - **Full image (0x0)**: the merged image (`...-full.bin`). Erases saved settings.
+- Over the UART the bridge asks the firmware to reboot into the ROM bootloader, flashes with esptool, then restarts
+  the ESP with its watchdog. Firmware older than pp-step6a can't do this; flash that once by USB.
 
 ## Serial protocol
-One JSON object per line at 115200 baud, for example `{"cmd":"face","i":3}`. The ESP answers with lines
-starting with `#PP ` followed by JSON (see `PiLink.h` in the firmware).
+One JSON object per line at 921600 baud (older firmware: 115200, the bridge detects it), for example
+`{"cmd":"face","i":3}`. The ESP answers with lines starting with `#PP ` followed by JSON. Media uses `media.*` ops
+and binary frame packets on the same line (see `PiLink.h` and `media.py`).
 
 ## Troubleshooting
 - `journalctl -u protopanda -f`: bridge log. `journalctl -u protopanda-wifi-fallback`: hotspot decision.
-- No `/dev/ttyACM*` / `/dev/ttyUSB*`: check `lsusb` shows the hub and a `1a86:` device (CH34x).
-  `dmesg | grep -i usb` showing `error -71` means `dwc_otg.speed=1` is missing from `cmdline.txt`.
-  No hub at all means wiring or hub power.
+- Page says offline: `protopanda-status` should show `/dev/serial0 -> /dev/ttyAMA0` and no console on it.
+  Check TX/RX aren't swapped and GND is connected. The log shows `trying 115200 baud` while it looks for older firmware.
 
 ## Radio (SDR)
 Plug an RTL-SDR dongle (an RTL-SDR Blog V4 works well) into a free hub port, then on the Pi:
@@ -85,7 +100,5 @@ Open **Radio** on the page:
 - **Presets:** FM radio, airband, NOAA weather, 2 m ham, 433 MHz, PMR446 and ADS-B planes.
 - With no dongle plugged in, it shows demo signals so you can try the views.
 
-USB speed limits what it can do. With `dwc_otg.speed=1` the bus runs at 12 Mbit/s, and the dongle is held to 250 kHz:
-enough for FM radio and a narrow waterfall, but not for planes. ADS-B needs the dongle on a 480 Mbit/s bus.
-The page shows the speed it found.
+With the ESP on the GPIO UART the USB bus runs at 480 Mbit/s and everything works, planes included. If `dwc_otg.speed=1` is still set (ESP on USB), the dongle is held to 250 kHz and planes are off.
 Panel frames use the media player's path (UDP 127.0.0.1:5005, 64x32 RGB24). The face comes back about 2.5 s after you stop the radio.

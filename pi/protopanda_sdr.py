@@ -199,7 +199,7 @@ class Spectrum:
 
     def push(self, iq):
         n = self.n
-        blocks = len(iq) // n
+        blocks = min(len(iq) // n, 16)          # 16 FFTs per block is plenty and keeps a Pi Zero cool
         if blocks == 0:
             return self.avg
         x = iq[: blocks * n].reshape(blocks, n) * self.win

@@ -15,8 +15,15 @@
 //   {"cmd":"reboot"}
 //   {"cmd":"sdr","l1":"FM 101.1","l2":"-42 dB","s":"<32 hex digits>","lv":60}   radio summary for the OLED
 //   {"cmd":"sdr","off":true}             (silent: no reply, sent a few times a second)
+//   {"op":"media.stream","name":"cat.gif"} and the other media.* ops (see Media/MediaService.h)
+//   {"cmd":"download"}                    reboot into the ROM bootloader so the Pi can run esptool
 // Replies and status are single lines starting with "#PP " followed by JSON, so the Pi can
 // pick them out of the normal log. A status line is also sent when something changes.
+//
+// Binary packets share the line: 0x02 'P' 'K' kind len_lo len_hi, then len bytes.
+//   kind 1 = one stream frame (MediaCodec bytes + 4-byte FNV hash), kind 2 = upload block.
+// Each packet is answered with a {"op":"media.ack"} line. Bytes are moved from the UART into a
+// 32 KB PSRAM ring by the UART event task, so slow frames (OLED, card writes) lose nothing.
 //
 // Include after Display/OledMenu.h.
 #pragma once
@@ -24,7 +31,123 @@
 #include <Arduino.h>
 #include <ArduinoJson.h>
 #include <esp_heap_caps.h>
+#include <soc/rtc_cntl_reg.h>
 #include "../Debug/SerialDebug.h"
+#include "../Media/MediaService.h"
+
+#ifndef PI_LINK_BAUD
+#define PI_LINK_BAUD 921600
+#endif
+
+namespace PiRx
+{
+    constexpr size_t kRing = 32768;
+    inline uint8_t *ring = nullptr;
+    inline volatile size_t head = 0, tail = 0;   // head: UART task writes; tail: main loop reads
+    inline volatile uint32_t dropped = 0;
+
+    inline void OnUart()
+    {
+        uint8_t tmp[128];
+        int avail;
+        while ((avail = Serial.available()) > 0)
+        {
+            const size_t n = Serial.read(tmp, avail > int(sizeof(tmp)) ? sizeof(tmp) : size_t(avail));
+            size_t h = head;
+            for (size_t i = 0; i < n; ++i)
+            {
+                const size_t next = (h + 1) % kRing;
+                if (next == tail) { dropped = dropped + 1; continue; }
+                ring[h] = tmp[i];
+                h = next;
+            }
+            __sync_synchronize();
+            head = h;
+        }
+    }
+    inline size_t Available() { const size_t h = head, t = tail; return (h + kRing - t) % kRing; }
+    inline uint8_t Peek(size_t i) { return ring[(tail + i) % kRing]; }
+    inline void Drop(size_t n) { __sync_synchronize(); tail = (tail + n) % kRing; }
+
+    // Text bytes (not binary packets) for SerialDebug's line reader.
+    constexpr size_t kText = 1024;
+    inline uint8_t text[kText];
+    inline size_t textHead = 0, textTail = 0;
+    inline void PushText(uint8_t c)
+    {
+        const size_t next = (textHead + 1) % kText;
+        if (next != textTail) { text[textHead] = c; textHead = next; }
+    }
+    inline int ReadText()
+    {
+        if (textTail == textHead) return -1;
+        const uint8_t c = text[textTail];
+        textTail = (textTail + 1) % kText;
+        return c;
+    }
+
+    inline void (*nack)() = nullptr;
+    // Binary packet assembly
+    inline uint8_t *stage = nullptr;
+    inline bool inPacket = false, complete = false;
+    inline uint8_t kind = 0;
+    inline size_t len = 0, got = 0;
+    inline uint32_t packetStartMs = 0;
+
+    // Main loop: split the ring into text and packets. Stops early while MediaService is still
+    // busy with the previous packet, which is the flow control the Pi relies on.
+    inline void Pump()
+    {
+        if (!ring || !stage) return;
+        if (inPacket && !complete && millis() - packetStartMs > 1000) inPacket = false;  // lost bytes: resync
+        for (int guard = 0; guard < 64; ++guard)
+        {
+            if (complete)
+            {
+                const int r = MediaService::ReceivePacket(kind, stage, len);
+                if (r == 0) return;
+                complete = inPacket = false;
+                if (r == 2 && nack) nack();
+            }
+            size_t avail = Available();
+            if (!avail) return;
+            if (!inPacket)
+            {
+                size_t i = 0;
+                while (i < avail && Peek(i) != 0x02) PushText(Peek(i)), ++i;
+                Drop(i);
+                avail -= i;
+                if (avail < 6) return;
+                if (Peek(1) != 'P' || Peek(2) != 'K') { Drop(1); continue; }
+                kind = Peek(3);
+                len = size_t(Peek(4)) | size_t(Peek(5)) << 8;
+                Drop(6);
+                if (!len || len > MediaService::PacketCapacity) continue;
+                inPacket = true; got = 0; packetStartMs = millis();
+                avail -= 6;
+            }
+            const size_t n = std::min(avail, len - got);
+            for (size_t i = 0; i < n; ++i) stage[got + i] = Peek(i);
+            Drop(n);
+            got += n;
+            if (got == len) complete = true;
+            else return;
+        }
+    }
+
+    inline int SerialDebugRead() { return ReadText(); }
+
+    inline void Begin()
+    {
+        if (!ring) ring = static_cast<uint8_t *>(heap_caps_malloc(kRing, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!stage) stage = static_cast<uint8_t *>(heap_caps_malloc(MediaService::PacketCapacity, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (!ring || !stage) return;
+        Serial.onReceive(OnUart, false);
+#if SERIAL_DEBUG_ENABLED
+        SerialDebug::readHook = SerialDebugRead;
+#endif
+    }
+}
 
 namespace PiLink
 {
@@ -79,13 +202,15 @@ namespace PiLink
         if (!out) return;
         char name[48];
         JsonEscape(name, sizeof(name), OledMenu::FaceName(Menu::GetFaceState()));
+        char mediaName[48];
+        JsonEscape(mediaName, sizeof(mediaName), MediaService::currentName);
         const Games::Id g = Games::Current();
         size_t n = snprintf(out, kOutSize,
             "#PP {\"type\":\"status\",\"face\":%u,\"faceName\":\"%s\",\"faces\":%u,\"bright\":%u,"
             "\"led\":[{\"mode\":\"%s\",\"hue\":%u},{\"mode\":\"%s\",\"hue\":%u}],\"ledBright\":%u,\"ledLink\":%s,"
             "\"mic\":%s,\"micLevel\":%.2f,\"boop\":%s,\"booped\":%s,\"remote\":%s,\"fan\":%u,"
             "\"fav\":[%u,%u,%u,%u],\"game\":\"%s\",\"score\":%lu,\"gameOver\":%s,"
-            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\"}",
+            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s}",
             unsigned(Menu::GetFaceState()), name, unsigned(OledMenu::FaceCount()), unsigned(Menu::GetBrightness()),
             ModeKey(LedStrips::GetMode(0)), unsigned(LedStrips::GetHue(0)), ModeKey(LedStrips::GetMode(1)), unsigned(LedStrips::GetHue(1)),
             unsigned(LedStrips::GetBrightness()), OledMenu::ledLink ? "true" : "false",
@@ -96,7 +221,8 @@ namespace PiLink
             unsigned(OledMenu::fav[0]), unsigned(OledMenu::fav[1]), unsigned(OledMenu::fav[2]), unsigned(OledMenu::fav[3]),
             g == Games::Id::None ? "" : Games::Name(g), static_cast<unsigned long>(Games::Score()), Games::IsOver() ? "true" : "false",
             OledMenu::fps, unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
-            static_cast<unsigned long>(millis() / 1000), OLED_MENU_VERSION);
+            static_cast<unsigned long>(millis() / 1000), OLED_MENU_VERSION,
+            MediaService::ModeName(), mediaName, MediaService::OnCard() ? "true" : "false");
         Send(n);
         lastStatusMs = millis();
     }
@@ -126,10 +252,28 @@ namespace PiLink
         Send(n);
     }
 
+    // MediaService replies (media.reply / media.ack) as #PP lines.
+    inline void MediaReply(const String &json)
+    {
+        String line;
+        line.reserve(json.length() + 6);
+        line += "#PP ";
+        line += json;
+        line += '\n';
+        Serial.write(reinterpret_cast<const uint8_t *>(line.c_str()), line.length());
+    }
+
     inline void OnLine(const char *line)
     {
-        StaticJsonDocument<256> doc;
+        StaticJsonDocument<384> doc;
         if (deserializeJson(doc, line)) { Reply(false, "?", "bad json"); return; }
+        const char *op = doc["op"] | "";
+        if (!strncmp(op, "media.", 6))
+        {
+            if (!MediaService::Submit(doc, true)) MediaReply(String("{\"op\":\"media.reply\",\"ok\":false,\"error\":\"busy\",\"rid\":") + (doc["rid"] | 0u) + "}");
+            lastCommandMs = millis();
+            return;
+        }
         const char *cmd = doc["cmd"] | "";
         lastCommandMs = millis();
         using A = BleRemote::Action;
@@ -142,6 +286,7 @@ namespace PiLink
             int i = doc["i"] | -1;
             if (i < 0 && doc["name"].is<const char *>()) i = OledMenu::FindFace(doc["name"]);
             if (i < 0 || i >= OledMenu::FaceCount()) { Reply(false, cmd, "no such face"); return; }
+            if (MediaService::Active()) MediaService::Stop();
             Menu::SetFace(uint8_t(i));
             OledMenu::MarkDirty();
         }
@@ -210,6 +355,16 @@ namespace PiLink
                 OledMenu::lastInputMs = millis();
             }
         }
+        else if (!strcmp(cmd, "download"))
+        {
+            // Reboot into the ROM serial bootloader (no DTR/RTS wires needed), for esptool.
+            Reply(true, cmd);
+            if (OledMenu::dirty) OledMenu::Save();
+            Serial.flush();
+            delay(100);
+            REG_WRITE(RTC_CNTL_OPTION1_REG, RTC_CNTL_FORCE_DOWNLOAD_BOOT);
+            esp_restart();
+        }
         else if (!strcmp(cmd, "reboot"))
         {
             Reply(true, cmd);
@@ -226,22 +381,29 @@ namespace PiLink
     inline void Begin()
     {
         if (!out) out = static_cast<char *>(heap_caps_malloc(kOutSize, MALLOC_CAP_SPIRAM));
+        PiRx::Begin();
+        MediaService::piReply = MediaReply;
+        PiRx::nack = [] { MediaReply(String("{\"op\":\"media.ack\",\"ok\":false,\"error\":\"not_open\",\"mode\":\"") + MediaService::ModeName() + "\"}"); };
 #if SERIAL_DEBUG_ENABLED
         SerialDebug::lineHook = OnLine;
 #endif
-        Serial.println("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\"}");
+        Serial.printf("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\",\"media\":1,\"bootMs\":%lu}\n", static_cast<unsigned long>(millis()));
     }
 
     // Call every loop: pushes a status line when something visible changed (at most 2x a second),
     // and a heartbeat every 10 s.
     inline void Tick()
     {
+        PiRx::Pump();
+        MediaService::Poll(MediaReply);
+        PiRx::Pump();   // a packet that waited on the previous one can go in now
         if (!out) return;
         const uint32_t now = millis();
         const uint32_t sig = (uint32_t(Menu::GetFaceState()) << 24) ^ (uint32_t(Menu::GetBrightness()) << 16) ^
                              (uint32_t(static_cast<uint8_t>(Games::Current())) << 12) ^ (Games::Score() << 2) ^
                              (BleRemote::Connected() ? 1u : 0u) ^ (Games::IsOver() ? 2u : 0u) ^
-                             (uint32_t(static_cast<uint8_t>(LedStrips::GetMode(0))) << 8) ^ (uint32_t(LedStrips::GetHue(0)) << 4);
+                             (uint32_t(static_cast<uint8_t>(LedStrips::GetMode(0))) << 8) ^ (uint32_t(LedStrips::GetHue(0)) << 4) ^
+                             (uint32_t(static_cast<uint8_t>(MediaService::mode)) << 28) ^ uint32_t(MediaService::currentName[0]) << 20;
         if ((sig != lastSignature && now - lastStatusMs > 500) || now - lastStatusMs > 10000)
         {
             lastSignature = sig;

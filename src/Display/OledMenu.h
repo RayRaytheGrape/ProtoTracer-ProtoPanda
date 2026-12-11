@@ -31,7 +31,7 @@
 #include "../Games/Games.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step4c"
+#define OLED_MENU_VERSION "pp-step6a"
 #endif
 
 namespace OledMenu
@@ -572,6 +572,14 @@ namespace OledMenu
             else if (a == A::Right) a = A::Left;
         }
 
+        // While a clip or Pi stream is on the panels, Back/Left/Right on the home screen
+        // return to the face first.
+        if (screen == Screen::Home && MediaService::Active() && (a == A::Back || a == A::Left || a == A::Right))
+        {
+            MediaService::Stop();
+            Toast("Back to face");
+            return;
+        }
         switch (screen)
         {
         case Screen::Home:
@@ -779,6 +787,13 @@ namespace OledMenu
         Rect(0, 46, 128, 18);
         DrawRemoteIcon(2, 49);
         if (now < toastUntil) Text(16, 51, toast);
+        else if (MediaService::Active())
+        {
+            char n[20];
+            Fit(n, sizeof(n), MediaService::currentName[0] ? MediaService::currentName : MediaService::ModeName(), 17);
+            snprintf(buf, sizeof(buf), ">%s", n);
+            Text(16, 51, buf);
+        }
         else
         {
             switch ((now / 4000) % 4)

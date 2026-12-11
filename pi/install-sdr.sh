@@ -30,7 +30,7 @@ echo "== 3. Python packages"
 "$APP/venv/bin/pip" install -q --disable-pip-version-check numpy "pyrtlsdr<0.3" || echo "!! pip install failed"
 
 echo "== 4. App files"
-cp "$SRC/protopanda_sdr.py" "$SRC/protopanda_bridge.py" "$APP/" && cp -r "$SRC/web" "$APP/"
+cp "$SRC/protopanda_sdr.py" "$APP/"
 systemctl restart protopanda && echo "   restarted the bridge"
 
 echo
