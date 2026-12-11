@@ -35,6 +35,11 @@ import serial  # pyserial
 
 from media import Media, safe_name
 
+try:  # radio (RTL-SDR) page and panel views; optional, needs numpy
+    from protopanda_sdr import SdrService
+except ImportError:
+    SdrService = None
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 WEB_DIR = os.path.join(HERE, "web")
 MAX_UPLOAD = 16 * 1024 * 1024
@@ -82,6 +87,7 @@ class Bridge:
         self.clients = []           # queues of SSE clients
         self.clients_lock = threading.Lock()
         self.media = Media(self, data_dir)
+        self.sdr = None             # SdrService, set in main()
         threading.Thread(target=self._reader, daemon=True).start()
 
     # ── events to the web page ──
@@ -521,6 +527,8 @@ def make_handler(bridge):
                 with open(p, "rb") as f:
                     shutil.copyfileobj(f, self.wfile, 65536)
                 return
+            if bridge.sdr and bridge.sdr.handle(self, "GET", url.path):
+                return
             self._send(404, {"error": "not found"})
 
         def _json(self, length):
@@ -645,6 +653,11 @@ def make_handler(bridge):
                     return self._send(400, {"error": "not an ESP32 firmware image"})
                 ok, err = bridge.flash(path, full)
                 return self._send(200 if ok else 409, {"ok": ok, "error": err})
+            if url.path.startswith("/api/sdr"):
+                if length > 2048:
+                    return self._send(413, {"error": "too large"})
+                if bridge.sdr and bridge.sdr.handle(self, "POST", url.path, self.rfile.read(length)):
+                    return
             self._send(404, {"error": "not found"})
 
     return Handler
@@ -662,6 +675,7 @@ def main():
     ap.add_argument("--boot-gpio", type=int, help="Pi GPIO wired to the ESP's IO0 pin (optional, for recovery)")
     args = ap.parse_args()
     bridge = Bridge(args.port, args.baud, os.path.join(args.data, "media"), args.en_gpio, args.boot_gpio)
+    bridge.sdr = SdrService(bridge) if SdrService else None
     server = ThreadingHTTPServer(("0.0.0.0", args.http), make_handler(bridge))
     server.daemon_threads = True
     print(f"ProtoPanda bridge on http://0.0.0.0:{args.http}/", flush=True)
