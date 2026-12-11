@@ -68,7 +68,7 @@ step "Packages (this takes a few minutes on a Pi Zero)"
 export DEBIAN_FRONTEND=noninteractive
 ONLINE=0
 NEED_PKGS=1
-if [[ $QUICK == 1 ]] && dpkg -s python3-venv avahi-daemon dnsmasq-base >/dev/null 2>&1 && command -v ffmpeg >/dev/null; then
+if [[ $QUICK == 1 ]] && dpkg -s python3-venv avahi-daemon dnsmasq-base iw >/dev/null 2>&1 && command -v ffmpeg >/dev/null; then
   NEED_PKGS=0; echo "   quick update: packages already installed, skipping apt"
 fi
 for i in 1 2 3; do
@@ -78,7 +78,7 @@ elif [[ $ONLINE == 0 ]]; then
   warn "no internet (on the hotspot?). Installing the app anyway; media conversion needs ffmpeg/Pillow, so re-run this once the Pi is online"
 fi
 if [[ $NEED_PKGS == 1 ]]; then
-if ! apt-get install -y -q python3-venv python3-pip avahi-daemon dnsmasq-base; then
+if ! apt-get install -y -q python3-venv python3-pip avahi-daemon dnsmasq-base iw; then
   dpkg -s python3-venv avahi-daemon >/dev/null 2>&1 || die "apt-get install failed (is the Pi online?  try: ping -c3 deb.debian.org)"
   warn "apt-get failed; the basic packages are already there, carrying on"
 fi
@@ -92,7 +92,7 @@ fi
 # ─── 2. app + python venv ──────────────────────────────────────────────────
 step "App files in $APP"
 mkdir -p "$APP"
-cp -r "$SRC/protopanda_bridge.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/updater.py" "$SRC/web" "$APP/" || die "copying app files"
+cp -r "$SRC/protopanda_bridge.py" "$SRC/protopanda_wifi.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/updater.py" "$SRC/web" "$APP/" || die "copying app files"
 # The radio module is optional (needs numpy from install-sdr.sh); keep it in step with the bridge.
 [[ -f "$SRC/protopanda_sdr.py" ]] && cp "$SRC/protopanda_sdr.py" "$APP/"
 cp "$SRC/install.sh" "$SRC/install-sdr.sh" "$SRC/README.md" "$APP/" 2>/dev/null
@@ -227,7 +227,7 @@ systemctl restart protopanda.service || warn "protopanda.service did not start (
 systemctl enable avahi-daemon >/dev/null 2>&1; systemctl start avahi-daemon >/dev/null 2>&1
 
 # ─── 6. hotspot fallback (never touches the current Wi-Fi) ─────────────────
-step "Wi-Fi hotspot fallback '$AP_SSID' (only used when home Wi-Fi is not available at boot)"
+step "Wi-Fi manager and hotspot '$AP_SSID' (never touches the Wi-Fi you are on)"
 if command -v nmcli >/dev/null; then
   # Remove an older profile made by the previous installer (it had autoconnect on).
   # Only deleted if it is NOT the active connection, so the SSH session is never touched.
@@ -271,73 +271,50 @@ method=disabled
 EOF
   chmod 600 "$AP_FILE"
 
-  cat >/usr/local/sbin/protopanda-wifi-fallback <<'EOF'
-#!/usr/bin/env bash
-# Started once at boot. Starts the ProtoPanda hotspot as soon as it is clear home Wi-Fi is not
-# coming: right away if no Wi-Fi network is saved, as soon as a scan shows none of the saved
-# networks, or after FALLBACK_WAIT seconds at the latest. Does nothing while home Wi-Fi works.
-source /etc/protopanda.conf 2>/dev/null
-WAIT="${FALLBACK_WAIT:-20}"
-AP=protopanda-ap
-connected() {
-  local con
-  con="$(nmcli -g GENERAL.CONNECTION dev show wlan0 2>/dev/null)"
-  [[ -n "$con" && "$con" != "--" && "$con" != "$AP" ]] &&
-    nmcli -g GENERAL.STATE dev show wlan0 2>/dev/null | grep -q '^100'
-}
-known_ssids() {   # SSIDs of saved Wi-Fi client profiles
-  nmcli -t -f NAME,TYPE con show 2>/dev/null | while IFS=: read -r name type; do
-    [[ "$type" == 802-11-wireless && "$name" != "$AP" ]] || continue
-    [[ "$(nmcli -g 802-11-wireless.mode con show "$name" 2>/dev/null)" == ap ]] && continue
-    nmcli -g 802-11-wireless.ssid con show "$name" 2>/dev/null
-  done
-}
-start_ap() {
-  echo "starting hotspot $AP: $1"
-  nmcli con load /etc/NetworkManager/system-connections/$AP.nmconnection 2>/dev/null
-  nmcli con up "$AP"
-  exit $?
-}
-for i in $(seq 1 20); do nmcli -t general status >/dev/null 2>&1 && break; sleep 0.5; done
-KNOWN="$(known_ssids | sort -u)"
-[[ -z "$KNOWN" ]] && start_ap "no Wi-Fi network saved"
-SECONDS=0
-while ((SECONDS < WAIT)); do
-  if connected; then echo "home Wi-Fi is up ($(nmcli -g GENERAL.CONNECTION dev show wlan0)), hotspot not needed"; exit 0; fi
-  if ((SECONDS >= 4)); then
-    SEEN="$(nmcli -t -f SSID dev wifi list --rescan no 2>/dev/null | sed '/^$/d' | sort -u)"
-    if [[ -n "$SEEN" ]] && ! grep -Fxq -f <(echo "$KNOWN") <(echo "$SEEN"); then
-      sleep 2; connected && exit 0
-      start_ap "none of the saved networks is in range"
-    fi
-  fi
-  sleep 1
-done
-connected && exit 0
-start_ap "no Wi-Fi after ${WAIT}s"
-EOF
-  chmod 755 /usr/local/sbin/protopanda-wifi-fallback
+  # Wi-Fi tuning for a weak signal: power saving off (the Pi's chip drops weak links with it on),
+  # keep retrying saved networks forever, no random MAC while scanning (some routers dislike it).
+  mkdir -p /etc/NetworkManager/conf.d
+  cat >/etc/NetworkManager/conf.d/90-protopanda-wifi.conf <<'EOF'
+[connection]
+wifi.powersave=2
+connection.autoconnect-retries=0
 
-  cat >/etc/systemd/system/protopanda-wifi-fallback.service <<'EOF'
+[device]
+wifi.scan-rand-mac-address=no
+EOF
+  for d in $(nmcli -t -f DEVICE,TYPE dev 2>/dev/null | awk -F: '$2=="wifi"{print $1}'); do
+    iw dev "$d" set power_save off 2>/dev/null || true      # now, without reconnecting
+  done
+
+  # The old one-shot fallback is replaced by the Wi-Fi manager (protopanda_wifi.py): it also gets
+  # home Wi-Fi back later, picks the strongest saved network and serves the page's Wi-Fi section.
+  if [[ -f /etc/systemd/system/protopanda-wifi-fallback.service ]]; then
+    systemctl disable protopanda-wifi-fallback.service >/dev/null 2>&1
+    rm -f /etc/systemd/system/protopanda-wifi-fallback.service /usr/local/sbin/protopanda-wifi-fallback
+  fi
+  RUN_GROUP="$(id -gn "$RUN_USER" 2>/dev/null || echo root)"
+  cat >/etc/systemd/system/protopanda-wifi.service <<EOF
 [Unit]
-Description=ProtoPanda hotspot if home Wi-Fi is not available after boot
+Description=ProtoPanda Wi-Fi manager (home Wi-Fi, saved networks, hotspot fallback)
 After=NetworkManager.service
 Wants=NetworkManager.service
 
 [Service]
-# "simple", not "oneshot": it watches for home Wi-Fi for up to FALLBACK_WAIT seconds, and boot
-# should not count as unfinished (or hold anything up) while it does.
 Type=simple
-ExecStart=/usr/local/sbin/protopanda-wifi-fallback
-RemainAfterExit=yes
+ExecStart=/usr/bin/python3 -I $APP/protopanda_wifi.py --group $RUN_GROUP
+Restart=always
+RestartSec=3
 
 [Install]
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload
-  # enable only, NOT start: it runs at the next boot, so this SSH session is safe
-  systemctl enable protopanda-wifi-fallback.service >/dev/null 2>&1 || warn "could not enable the hotspot fallback service"
-  echo "   hotspot profile saved (autoconnect off); it starts within a few seconds if no saved network is in range, ${FALLBACK_WAIT}s at most"
+  systemctl enable protopanda-wifi.service >/dev/null 2>&1 || warn "could not enable the Wi-Fi manager"
+  # Starting it now is safe: while wlan0 is connected it only watches. If the Pi has no Wi-Fi
+  # right now (Ethernet only), it brings up the hotspot, which is what you'd want anyway.
+  systemctl restart protopanda-wifi.service || warn "Wi-Fi manager did not start (journalctl -u protopanda-wifi)"
+  echo "   Wi-Fi manager on: strongest saved network, hotspot within seconds when none is in range (${FALLBACK_WAIT}s at most),"
+  echo "   and back to home Wi-Fi by itself. Saved networks: page -> Wi-Fi"
 else
   warn "NetworkManager (nmcli) not found; hotspot fallback skipped"
 fi
@@ -428,7 +405,8 @@ cat >/usr/local/bin/protopanda-status <<'EOF'
 source /etc/protopanda.conf 2>/dev/null
 echo "Page:     http://$(hostname).local/   (on the hotspot: http://10.42.0.1/)"
 echo "Hotspot:  ${AP_SSID:-?}   password: $(sudo -n grep -s '^AP_PSK=' /etc/protopanda.conf | cut -d= -f2 || echo 'run with sudo')"
-echo "Wi-Fi:    $(nmcli -g GENERAL.CONNECTION dev show wlan0 2>/dev/null)  $(hostname -I)"
+echo "Wi-Fi:    $(nmcli -g GENERAL.CONNECTION dev show wlan0 2>/dev/null)  $(hostname -I)  signal: $(iw dev wlan0 link 2>/dev/null | grep -o 'signal: .*' || echo -)"
+echo "Wi-Fi mgr: $(systemctl is-active protopanda-wifi)  (log: journalctl -u protopanda-wifi -n 30)"
 echo "Version:  $(cat /opt/protopanda/VERSION 2>/dev/null || echo unknown)"
 echo "Service:  $(systemctl is-active protopanda)"
 echo "ESP link: $(readlink -f /dev/serial0 2>/dev/null || echo '/dev/serial0 missing (reboot after install?)')  console on it: $(grep -Eo 'console=(serial0|ttyAMA0)[^ ]*' /boot/firmware/cmdline.txt 2>/dev/null || echo none)"

@@ -236,6 +236,10 @@
     <div class="row"><label>Brightness</label><input id="ledBright" type="range" min="0" max="255"><span class="val" id="ledBrightV"></span></div>
     <div class="row"><label>Fan</label><input id="fan" type="range" min="0" max="10"><span class="val" id="fanV"></span></div>
   </div>
+  <div class="card" id="wifiCard">
+    <h2>Wi-Fi</h2>
+    <div id="wifiBox"></div>
+  </div>
   <div class="card" id="updCard">
     <h2>Update</h2>
     <div class="sub" id="updVer">Pi – · ESP –</div>
@@ -620,5 +624,6 @@ function drawSdr(b64) {
 
 renderFaces(); renderMedia(); showTab(tab); connect(true);
 </script>
+<script src="/app/wifi.js"></script>
 </body>
 </html>

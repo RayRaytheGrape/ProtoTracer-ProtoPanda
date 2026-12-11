@@ -13,7 +13,8 @@ Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over t
 - **face/animation files** copied onto the head's SD card from the page
 - **one-click updates** of the Pi app and the ESP firmware, from GitHub or an uploaded `.ppu` file (see *Updates*)
 - **wireless flashing**: upload a `.bin` on the page and tap *Flash ESP* (works over the RX/TX wires)
-- its own **Wi-Fi hotspot** (`ProtoPanda`) when home Wi-Fi is out of range (a few seconds after boot, 20 s at most)
+- **Wi-Fi that copes with a weak signal**: several saved networks (home, your phone's hotspot...), the strongest one wins,
+  its own **hotspot** (`ProtoPanda`) within seconds when none is in range, and back to home Wi-Fi by itself (see *Wi-Fi*)
 
 ## Wiring
 - **ESP link (UART):** Pi **GPIO14 / TXD (pin 8)** → Proto Panda **RX**, Pi **GPIO15 / RXD (pin 10)** → Proto Panda **TX**,
@@ -42,9 +43,7 @@ That manual install is only needed once. After it, updates come from the page (s
 
 What the installer does, and doesn't do:
 - Never changes or restarts the Wi-Fi you are connected through, and never reboots.
-- The hotspot profile is saved with autoconnect off. A boot service (`protopanda-wifi-fallback`) starts it
-  right away if no Wi-Fi is saved, as soon as a scan shows none of your saved networks (about 6 s), or after
-  `FALLBACK_WAIT` (20 s) if home Wi-Fi still hasn't connected.
+- The hotspot profile is saved with autoconnect off; the Wi-Fi manager (`protopanda-wifi`) decides when it runs (see *Wi-Fi*).
 - UART: adds `enable_uart=1` and `dtoverlay=disable-bt` to `config.txt` (the Pi's own Bluetooth is turned off so
   the full UART is free), removes the serial console and `dwc_otg.speed=1` from `cmdline.txt`.
 - Installs ffmpeg and Pillow for media; uploaded files live in `/var/lib/protopanda/media`.
@@ -73,10 +72,27 @@ sudo protopanda-status     # same, plus the hotspot password
 ## Using it
 - At home: open **http://proto.local/** on any device on the same Wi-Fi.
 - Away: join **ProtoPanda** from your phone, then open **http://10.42.0.1/**.
-- Stop the hotspot by hand: `sudo nmcli con down protopanda-ap` (home Wi-Fi reconnects on its own or at next boot).
-- Change the max wait: edit `FALLBACK_WAIT=` in `/etc/protopanda.conf`.
+- Wi-Fi networks, signal and the hotspot: the **Wi-Fi** section (page, and More in the app).
 - Boot time: `sudo protopanda-status` shows the total, when the bridge came up and the slowest services.
   More detail: `systemd-analyze critical-chain` and `systemd-analyze blame | head -15`.
+
+## Wi-Fi
+The Wi-Fi manager (`protopanda_wifi.py`, service `protopanda-wifi`) keeps the Pi reachable:
+- **Saved networks**: add them on the page (Wi-Fi section): home, your phone's hotspot, a friend's. It joins the
+  strongest one in range; tap ★ to prefer one over the others. On an iPhone hotspot turn on **Maximize Compatibility**
+  (the Pi Zero 2 W only does 2.4 GHz).
+- **Boot**: hotspot right away if nothing is saved, as soon as a scan shows none of your networks (~6 s), or after
+  `FALLBACK_WAIT` (20 s) if a saved one is in range but won't connect.
+- **Signal lost later**: waits `LOST_WAIT` (30 s) for it to come back, tries the other saved networks, then the hotspot.
+- **On the hotspot**: while nobody is connected to it, it looks for your networks after 1, 2, 4 then every 5 minutes
+  (`PROBE_MIN`/`PROBE_MAX`; the hotspot vanishes for ~10 s each time) and switches back by itself. With a phone on the
+  hotspot it stays put; tap *Look for home Wi-Fi* to switch.
+- **Weak link**: Wi-Fi power saving is off, saved networks retry forever, and it moves to another saved network
+  that is clearly stronger when the current one drops below 35 %.
+- **Second adapter**: plug a USB Wi-Fi adapter with an antenna into the hub and reboot. Home Wi-Fi then goes through
+  it (`wlan1`, much better range) and the hotspot stays on the built-in Wi-Fi all the time, so the page is always
+  reachable. Pick one with an in-kernel Linux driver, for example MT7610U (Alfa AWUS036ACHM) or MT7612U (AWUS036ACM).
+- Settings live in `/etc/protopanda.conf`; log: `journalctl -u protopanda-wifi -n 50`.
 
 ## iPhone app
 The Pi serves an app made for phones at **http://proto.local/app/** (or **http://10.42.0.1/app/** on the hotspot).
@@ -157,7 +173,7 @@ One JSON object per line at 921600 baud (older firmware: 115200, the bridge dete
 and binary frame packets on the same line (see `PiLink.h` and `media.py`).
 
 ## Troubleshooting
-- `journalctl -u protopanda -f`: bridge log. `journalctl -u protopanda-wifi-fallback`: hotspot decision.
+- `journalctl -u protopanda -f`: bridge log. `journalctl -u protopanda-wifi`: Wi-Fi and hotspot decisions.
 - Page says offline: `protopanda-status` should show `/dev/serial0 -> /dev/ttyAMA0` and no console on it.
   Check TX/RX aren't swapped and GND is connected. The log shows `trying 115200 baud` while it looks for older firmware.
 

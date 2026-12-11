@@ -22,6 +22,7 @@ import json
 import os
 import queue
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -125,6 +126,27 @@ def find_port():
             return found[0]
     return None
 
+
+
+WIFI_SOCK = os.environ.get("PP_WIFI_SOCK", "/run/protopanda/wifi.sock")
+
+
+def wifi_request(req, timeout=60):
+    """Asks the root Wi-Fi manager (protopanda_wifi.py) over its unix socket."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as c:
+            c.settimeout(timeout)
+            c.connect(WIFI_SOCK)
+            c.sendall(json.dumps(req).encode() + b"\n")
+            data = b""
+            while not data.endswith(b"\n"):
+                chunk = c.recv(65536)
+                if not chunk:
+                    break
+                data += chunk
+        return json.loads(data or b"{}")
+    except (OSError, ValueError) as e:
+        return {"ok": False, "error": f"Wi-Fi manager not reachable ({e}). Reboot once after installing."}
 
 class Bridge:
     def __init__(self, port, baud, data_dir, en_gpio=None, boot_gpio=None):
@@ -577,6 +599,8 @@ def make_handler(bridge):
                                         "log": list(bridge.log)[-200:]})
             if url.path == "/events":
                 return self._events()
+            if url.path == "/api/wifi":
+                return self._send(200, wifi_request({"op": "status"}))
             if url.path == "/api/update":
                 u = bridge.updater
                 if parse_qs(url.query).get("check"):
@@ -734,7 +758,7 @@ def make_handler(bridge):
                     if q in bridge.clients:
                         bridge.clients.remove(q)
 
-        GATED = ("/api/cmd", "/api/sdr", "/api/update/online")
+        GATED = ("/api/cmd", "/api/sdr", "/api/update/online", "/api/wifi")
         UNGATED_MEDIA = ("/api/media/upload", "/api/media/sync")
 
         def do_POST(self):
@@ -783,6 +807,12 @@ def make_handler(bridge):
                     return self._send(400, {"error": "missing cmd"})
                 ok, err = bridge.send(obj)
                 return self._send(200 if ok else 503, {"ok": ok, "error": err})
+            if url.path == "/api/wifi":
+                obj = self._json(length) or {}
+                if not isinstance(obj, dict) or obj.get("op") not in ("scan", "add", "delete", "connect", "priority", "hotspot", "home"):
+                    return self._send(400, {"ok": False, "error": "bad request"})
+                res = wifi_request(obj)
+                return self._send(200 if res.get("ok") else 409, res)
             if url.path == "/api/update/online":
                 obj = self._json(length) or {}
                 ok, err = bridge.updater.update_online(bool(obj.get("force")))
