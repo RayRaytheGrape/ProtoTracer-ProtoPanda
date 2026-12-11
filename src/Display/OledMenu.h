@@ -9,6 +9,8 @@
 //   Settings  brightness, LED strips, face colour, mic, boop, swap left/right, defaults
 //   Mic cal   quiet -> talk -> live meter, saves gain and noise gate
 //   Info      firmware, memory, uptime, reset reason, remote, mic
+//   While the Pi's radio (SDR) is running, Home shows its frequency/mode, signal and a mini spectrum
+//   in place of the face name and the rotating info.
 //
 // Settings are kept in the ESP32's NVS flash (Preferences "ppmenu"), written a couple of
 // seconds after the last change so a held button does not wear the flash.
@@ -58,6 +60,32 @@ namespace OledMenu
     inline uint32_t calStartMs = 0;
     inline float calNoise = 0.0f, calSpeech = 0.0f;
     inline float calOldGain = 1.0f, calOldGate = 0.2f;
+
+    // Radio summary pushed by the Pi ({"cmd":"sdr",...} in PiLink.h). Goes stale after 5 s.
+    namespace Sdr
+    {
+        inline uint32_t lastMs = 0;
+        inline bool on = false;
+        inline char l1[22] = "", l2[22] = "";
+        inline uint8_t bins[32] = {};      // 0..15 each
+        inline uint8_t level = 0;          // 0..100
+        inline bool Active() { return on && millis() - lastMs < 5000; }
+    }
+    inline void SdrUpdate(bool off, const char *l1, const char *l2, const char *hex, int level)
+    {
+        Sdr::on = !off;
+        Sdr::lastMs = millis();
+        if (off) return;
+        strlcpy(Sdr::l1, l1, sizeof(Sdr::l1));
+        strlcpy(Sdr::l2, l2, sizeof(Sdr::l2));
+        for (int i = 0; i < 32; ++i)
+        {
+            const char c = hex[i];
+            if (!c) { for (; i < 32; ++i) Sdr::bins[i] = 0; break; }
+            Sdr::bins[i] = c >= '0' && c <= '9' ? c - '0' : (c >= 'a' && c <= 'f' ? c - 'a' + 10 : (c >= 'A' && c <= 'F' ? c - 'A' + 10 : 0));
+        }
+        Sdr::level = uint8_t(constrain(level, 0, 100));
+    }
     inline bool calOldSoft = false;
     constexpr uint32_t kCalQuietMs = 3000, kCalTalkMs = 5000;
     constexpr int kCalMax = 600;               // samples per phase (the mic updates ~60x a second)
@@ -706,6 +734,26 @@ namespace OledMenu
         HLine(0, 9, 128);
     }
 
+    // Home while the Pi's radio runs: panel preview (the waterfall), mode/frequency, signal, mini spectrum.
+    inline void DrawHomeSdr(uint32_t now)
+    {
+        char buf[24];
+        TextRight(127, 0, "RADIO");
+        Fit(buf, sizeof(buf), Sdr::l1, 10);
+        Text(70, 12, buf);
+        Fit(buf, sizeof(buf), Sdr::l2, 10);
+        Text(70, 22, buf);
+        Text(0, 37, "S");
+        Bar(8, 37, 120, 7, Sdr::level / 100.0f);
+        // mini spectrum: 32 bars, 4 px apart, up to 15 px tall
+        for (int i = 0; i < 32; ++i)
+        {
+            const int h = Sdr::bins[i];
+            if (h) Fill(i * 4, 63 - h, 3, h);
+        }
+        if (now < toastUntil) { Fill(0, 46, 128, 10, false); Text(2, 47, toast); }
+    }
+
     inline void DrawHome(uint32_t now)
     {
         // Face preview (same 64x32 buffer the stock screen used)
@@ -713,6 +761,7 @@ namespace OledMenu
         if (gHudBuffer) gfx->pushImage(1 + ox, 1 + oy, 64, 32, gHudBuffer);
 
         char buf[24];
+        if (Sdr::Active()) { DrawHomeSdr(now); return; }
         const uint8_t face = Menu::GetFaceState();
         snprintf(buf, sizeof(buf), "%u/%u", unsigned(face + 1), unsigned(FaceCount()));
         TextRight(127, 0, buf);

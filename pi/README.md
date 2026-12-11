@@ -89,3 +89,20 @@ and binary frame packets on the same line (see `PiLink.h` and `media.py`).
 - `journalctl -u protopanda -f`: bridge log. `journalctl -u protopanda-wifi-fallback`: hotspot decision.
 - Page says offline: `protopanda-status` should show `/dev/serial0 -> /dev/ttyAMA0` and no console on it.
   Check TX/RX aren't swapped and GND is connected. The log shows `trying 115200 baud` while it looks for older firmware.
+
+## Radio (SDR)
+Plug an RTL-SDR dongle (an RTL-SDR Blog V4 works well) into a free hub port, then on the Pi:
+```
+cd protopanda-pi && sudo bash install-sdr.sh
+```
+This builds the rtl-sdr-blog driver, adds numpy and pyrtlsdr, and optionally installs dump1090 for planes.
+Open **Radio** on the page:
+- **Views on the panels:** spectrum and waterfall together, waterfall only, bars, or a planes radar.
+  Colours: rainbow, fire, ice, cyan. You can also set zoom, contrast and scroll speed, or choose *Page only* to keep the face on.
+- **OLED:** while the radio runs, the Home screen shows the frequency, mode, signal strength and a mini spectrum.
+- **Listen:** FM, NFM or AM audio plays in the phone's browser.
+- **Presets:** FM radio, airband, NOAA weather, 2 m ham, 433 MHz, PMR446 and ADS-B planes.
+- With no dongle plugged in, it shows demo signals so you can try the views.
+
+With the ESP on the GPIO UART the USB bus runs at 480 Mbit/s and everything works, planes included. If `dwc_otg.speed=1` is still set (ESP on USB), the dongle is held to 250 kHz and planes are off.
+Panel frames use the media player's path (UDP 127.0.0.1:5005, 64x32 RGB24). The face comes back about 2.5 s after you stop the radio.

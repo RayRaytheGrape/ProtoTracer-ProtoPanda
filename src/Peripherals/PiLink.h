@@ -13,6 +13,8 @@
 //   {"cmd":"fan","level":6}               0..10
 //   {"cmd":"game","name":"snake"}  / {"cmd":"game","stop":true}
 //   {"cmd":"reboot"}
+//   {"cmd":"sdr","l1":"FM 101.1","l2":"-42 dB","s":"<32 hex digits>","lv":60}   radio summary for the OLED
+//   {"cmd":"sdr","off":true}             (silent: no reply, sent a few times a second)
 //   {"op":"media.stream","name":"cat.gif"} and the other media.* ops (see Media/MediaService.h)
 //   {"cmd":"download"}                    reboot into the ROM bootloader so the Pi can run esptool
 // Replies and status are single lines starting with "#PP " followed by JSON, so the Pi can
@@ -276,6 +278,7 @@ namespace PiLink
         lastCommandMs = millis();
         using A = BleRemote::Action;
 
+        if (!strcmp(cmd, "sdr")) { OledMenu::SdrUpdate(doc["off"] | false, doc["l1"] | "", doc["l2"] | "", doc["s"] | "", doc["lv"] | 0); return; }
         if (!strcmp(cmd, "status")) { SendStatus(); return; }
         if (!strcmp(cmd, "faces")) { SendFaces(); return; }
         if (!strcmp(cmd, "face"))
