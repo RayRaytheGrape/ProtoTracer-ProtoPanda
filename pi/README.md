@@ -21,7 +21,7 @@ Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over t
 - **Optional recovery wires** (only needed if a bad firmware stops answering): Pi **GPIO17 (pin 11)** → ESP **EN**,
   Pi **GPIO27 (pin 13)** → ESP **IO0**. Install with `sudo ESP_EN_GPIO=17 ESP_BOOT_GPIO=27 bash install.sh`.
   The bridge only ever pulls them low or lets go (never drives them high), so the board's buttons still work.
-  With only the IO0 wire (`sudo ESP_BOOT_GPIO=27 bash install.sh`), the Pi holds IO0 low and catches the next
+  With only the IO0 wire (the installer default: GPIO27, pin 13), the Pi holds IO0 low and catches the next
   crash/watchdog reboot (up to 30 s), so a crash-looping firmware recovers by itself; a hung one needs a power-cycle
   of the head while the flash is waiting. Without any wire: hold BOOT, tap RESET, release BOOT, then flash from the page.
 - **USB** stays at normal high speed (480 Mbit/s) for the Ethernet adapter and the SDR; the installer removes the old

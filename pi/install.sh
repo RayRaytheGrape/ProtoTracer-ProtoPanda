@@ -40,9 +40,9 @@ if [[ -z "${AP_PSK:-}" || ${#AP_PSK} -lt 8 ]]; then
 fi
 FALLBACK_WAIT="${FALLBACK_WAIT:-20}"
 [[ "$FALLBACK_WAIT" == 60 ]] && FALLBACK_WAIT=20   # old default
-# Optional recovery wires: Pi GPIO -> ESP EN / IO0 (e.g. ESP_EN_GPIO=17 ESP_BOOT_GPIO=27). Empty = not wired.
+# Optional recovery wires: Pi GPIO -> ESP EN / IO0 (default: IO0 on GPIO27, no EN). Empty = not wired.
 ESP_EN_GPIO="${ESP_EN_GPIO:-}"
-ESP_BOOT_GPIO="${ESP_BOOT_GPIO:-}"
+ESP_BOOT_GPIO="${ESP_BOOT_GPIO-27}"   # Ray's head: BOOT wired to Pi pin 13; set ESP_BOOT_GPIO= to disable
 umask 077
 printf 'AP_SSID=%q\nAP_PSK=%q\nFALLBACK_WAIT=%q\nESP_EN_GPIO=%q\nESP_BOOT_GPIO=%q\n' \
   "$AP_SSID" "$AP_PSK" "$FALLBACK_WAIT" "$ESP_EN_GPIO" "$ESP_BOOT_GPIO" >"$CONF"
