@@ -38,7 +38,8 @@ AP_SSID="${AP_SSID_ENV:-${AP_SSID:-ProtoPanda}}"
 if [[ -z "${AP_PSK:-}" || ${#AP_PSK} -lt 8 ]]; then
   AP_PSK="$(tr -dc 'a-km-np-z2-9' </dev/urandom 2>/dev/null | head -c 10)"
 fi
-FALLBACK_WAIT="${FALLBACK_WAIT:-60}"
+FALLBACK_WAIT="${FALLBACK_WAIT:-20}"
+[[ "$FALLBACK_WAIT" == 60 ]] && FALLBACK_WAIT=20   # old default
 umask 077
 printf 'AP_SSID=%q\nAP_PSK=%q\nFALLBACK_WAIT=%q\n' "$AP_SSID" "$AP_PSK" "$FALLBACK_WAIT" >"$CONF"
 umask 022
@@ -71,34 +72,49 @@ step "Serial access for user '$RUN_USER'"
 if id "$RUN_USER" >/dev/null 2>&1; then usermod -aG dialout "$RUN_USER"
 else warn "user $RUN_USER not found, the service will run as root"; RUN_USER=root; fi
 
-# ─── 4. USB host mode ──────────────────────────────────────────────────────
-step "USB host mode (for the ESP's CH343 USB-serial)"
+# ─── 4. USB (dwc_otg, full speed) ──────────────────────────────────────────
+# Tested on Ray's head: with the dwc2 overlay (or plain dwc_otg) every full/low-speed device behind
+# the VL812 hub (the ESP's CH340/CH343, a mouse) failed with error -71. The stock dwc_otg driver
+# plus dwc_otg.speed=1 (whole bus at USB 1.1 full speed) fixes it. The default dwc_otg driver
+# already runs the port as host when nothing drives it as a gadget.
+step "USB setup for the ESP's USB-serial (dwc_otg, full speed)"
 BOOTCFG=/boot/firmware/config.txt
 [[ -f "$BOOTCFG" ]] || BOOTCFG=/boot/config.txt
-NEED_REBOOT=0
+CMDLINE="$(dirname "$BOOTCFG")/cmdline.txt"
 if [[ -f "$BOOTCFG" ]]; then
-  if grep -q '^# >>> ProtoPanda' "$BOOTCFG"; then
-    echo "   already set in $BOOTCFG"
+  [[ -f "$BOOTCFG.protopanda.bak" ]] || cp "$BOOTCFG" "$BOOTCFG.protopanda.bak"
+  # Drop the block an older installer added, and comment out any dwc2 overlay that applies to a
+  # Pi Zero (outside board-specific sections such as [cm4] / [cm5]).
+  awk '
+    /^# >>> ProtoPanda/ { skip=1; next }
+    skip && /^# <<< ProtoPanda/ { skip=0; next }
+    skip { next }
+    /^\[/ { sect=$0 }
+    (sect=="" || sect=="[all]" || sect ~ /^\[pi0/ || sect ~ /^\[pi02/) && /^[[:space:]]*dtoverlay=dwc2/ {
+      print "# " $0 "   # disabled by ProtoPanda installer (uses dwc_otg)"; next }
+    { print }' "$BOOTCFG" >"$BOOTCFG.tmp" && cat "$BOOTCFG.tmp" >"$BOOTCFG" && rm -f "$BOOTCFG.tmp"
+  # remove the "[all]" left dangling at the very end by the old block
+  sed -i -e ':a' -e '/^\n*$/{$d;N;ba' -e '}' "$BOOTCFG"
+  if [[ "$(tail -n1 "$BOOTCFG")" == "[all]" ]] && [[ "$(grep -c '^\[all\]' "$BOOTCFG")" -gt 1 ]]; then sed -i '$d' "$BOOTCFG"; fi
+  if grep -Eq '^[[:space:]]*dtoverlay=dwc2' <(awk '/^\[/{s=$0} s==""||s=="[all]"' "$BOOTCFG"); then
+    warn "a dtoverlay=dwc2 line is still active in $BOOTCFG; comment it out"
   else
-    [[ -f "$BOOTCFG.protopanda.bak" ]] || cp "$BOOTCFG" "$BOOTCFG.protopanda.bak"
-    # Comment out dwc2 lines that would put the port in gadget/OTG mode, but only outside
-    # board-specific sections such as [cm4] / [cm5], which do not apply to a Pi Zero.
-    awk '
-      /^\[/ { sect=$0 }
-      (sect=="" || sect=="[all]" || sect ~ /^\[pi0/) && /^[[:space:]]*dtoverlay=dwc2/ && !/dr_mode=host/ {
-        print "# " $0 "   # disabled by ProtoPanda installer"; next }
-      { print }' "$BOOTCFG" >"$BOOTCFG.tmp" && cat "$BOOTCFG.tmp" >"$BOOTCFG" && rm -f "$BOOTCFG.tmp"
-    printf '\n[all]\n# >>> ProtoPanda: USB port in host mode (ESP board on the USB port / USB pads)\ndtoverlay=dwc2,dr_mode=host\n# <<< ProtoPanda\n' >>"$BOOTCFG"
-    echo "   added 'dtoverlay=dwc2,dr_mode=host' under a final [all] in $BOOTCFG"
-    NEED_REBOOT=1
+    echo "   no dwc2 overlay active (default dwc_otg driver)"
   fi
-  CMDLINE="$(dirname "$BOOTCFG")/cmdline.txt"
-  if [[ -f "$CMDLINE" ]] && grep -Eq 'modules-load=[^ ]*(g_ether|g_serial|libcomposite)' "$CMDLINE"; then
-    warn "USB gadget mode is enabled in $CMDLINE (g_ether/libcomposite). Remove that modules-load=... part, or the ESP will not be seen."
-  fi
-  echo "   effective line:  $(grep -n '^dtoverlay=dwc2,dr_mode=host' "$BOOTCFG" | tail -1)"
 else
-  warn "config.txt not found; add 'dtoverlay=dwc2,dr_mode=host' under [all] yourself"
+  warn "config.txt not found; make sure no dtoverlay=dwc2 line is active"
+fi
+if [[ -f "$CMDLINE" ]]; then
+  [[ -f "$CMDLINE.protopanda.bak" ]] || cp "$CMDLINE" "$CMDLINE.protopanda.bak"
+  LINE="$(head -n1 "$CMDLINE" | tr -d '\r')"
+  NEW="$(echo "$LINE" | sed -E 's/(^| )dwc_otg\.speed=[0-9]+//g; s/  +/ /g; s/ +$//') dwc_otg.speed=1"
+  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; echo "   added dwc_otg.speed=1 to $CMDLINE"
+  else echo "   dwc_otg.speed=1 already in $CMDLINE"; fi
+  if grep -Eq 'modules-load=[^ ]*(dwc2|g_ether|g_serial|libcomposite)' "$CMDLINE"; then
+    warn "USB gadget mode is enabled in $CMDLINE (modules-load=dwc2/g_ether). Remove that part, or the ESP will not be seen."
+  fi
+else
+  warn "cmdline.txt not found; add dwc_otg.speed=1 to it yourself"
 fi
 
 # ─── 5. bridge service ─────────────────────────────────────────────────────
@@ -106,7 +122,7 @@ step "protopanda service (web page on port 80)"
 cat >/etc/systemd/system/protopanda.service <<EOF
 [Unit]
 Description=ProtoPanda companion bridge (ESP32 serial + web page)
-After=network.target
+After=local-fs.target
 
 [Service]
 User=$RUN_USER
@@ -126,7 +142,7 @@ systemctl restart protopanda.service || warn "protopanda.service did not start (
 systemctl enable avahi-daemon >/dev/null 2>&1; systemctl start avahi-daemon >/dev/null 2>&1
 
 # ─── 6. hotspot fallback (never touches the current Wi-Fi) ─────────────────
-step "Wi-Fi hotspot fallback '$AP_SSID' (only used when home Wi-Fi fails at boot)"
+step "Wi-Fi hotspot fallback '$AP_SSID' (only used when home Wi-Fi is not available at boot)"
 if command -v nmcli >/dev/null; then
   # Remove an older profile made by the previous installer (it had autoconnect on).
   # Only deleted if it is NOT the active connection, so the SSH session is never touched.
@@ -172,25 +188,48 @@ EOF
 
   cat >/usr/local/sbin/protopanda-wifi-fallback <<'EOF'
 #!/usr/bin/env bash
-# Started once at boot. If wlan0 has not joined a normal Wi-Fi network after FALLBACK_WAIT
-# seconds, start the ProtoPanda hotspot. Does nothing while home Wi-Fi works.
+# Started once at boot. Starts the ProtoPanda hotspot as soon as it is clear home Wi-Fi is not
+# coming: right away if no Wi-Fi network is saved, as soon as a scan shows none of the saved
+# networks, or after FALLBACK_WAIT seconds at the latest. Does nothing while home Wi-Fi works.
 source /etc/protopanda.conf 2>/dev/null
-WAIT="${FALLBACK_WAIT:-60}"
+WAIT="${FALLBACK_WAIT:-20}"
+AP=protopanda-ap
 connected() {
   local con
   con="$(nmcli -g GENERAL.CONNECTION dev show wlan0 2>/dev/null)"
-  [[ -n "$con" && "$con" != "--" && "$con" != protopanda-ap ]] &&
+  [[ -n "$con" && "$con" != "--" && "$con" != "$AP" ]] &&
     nmcli -g GENERAL.STATE dev show wlan0 2>/dev/null | grep -q '^100'
 }
-for ((t=0; t<WAIT; t+=5)); do
+known_ssids() {   # SSIDs of saved Wi-Fi client profiles
+  nmcli -t -f NAME,TYPE con show 2>/dev/null | while IFS=: read -r name type; do
+    [[ "$type" == 802-11-wireless && "$name" != "$AP" ]] || continue
+    [[ "$(nmcli -g 802-11-wireless.mode con show "$name" 2>/dev/null)" == ap ]] && continue
+    nmcli -g 802-11-wireless.ssid con show "$name" 2>/dev/null
+  done
+}
+start_ap() {
+  echo "starting hotspot $AP: $1"
+  nmcli con load /etc/NetworkManager/system-connections/$AP.nmconnection 2>/dev/null
+  nmcli con up "$AP"
+  exit $?
+}
+for i in $(seq 1 20); do nmcli -t general status >/dev/null 2>&1 && break; sleep 0.5; done
+KNOWN="$(known_ssids | sort -u)"
+[[ -z "$KNOWN" ]] && start_ap "no Wi-Fi network saved"
+SECONDS=0
+while ((SECONDS < WAIT)); do
   if connected; then echo "home Wi-Fi is up ($(nmcli -g GENERAL.CONNECTION dev show wlan0)), hotspot not needed"; exit 0; fi
-  sleep 5
+  if ((SECONDS >= 4)); then
+    SEEN="$(nmcli -t -f SSID dev wifi list --rescan no 2>/dev/null | sed '/^$/d' | sort -u)"
+    if [[ -n "$SEEN" ]] && ! grep -Fxq -f <(echo "$KNOWN") <(echo "$SEEN"); then
+      sleep 2; connected && exit 0
+      start_ap "none of the saved networks is in range"
+    fi
+  fi
+  sleep 1
 done
 connected && exit 0
-echo "no Wi-Fi after ${WAIT}s, starting hotspot protopanda-ap"
-nmcli con load /etc/NetworkManager/system-connections/protopanda-ap.nmconnection 2>/dev/null
-nmcli con reload 2>/dev/null
-nmcli con up protopanda-ap
+start_ap "no Wi-Fi after ${WAIT}s"
 EOF
   chmod 755 /usr/local/sbin/protopanda-wifi-fallback
 
@@ -204,7 +243,7 @@ Wants=NetworkManager.service
 Type=oneshot
 ExecStart=/usr/local/sbin/protopanda-wifi-fallback
 RemainAfterExit=yes
-TimeoutStartSec=180
+TimeoutStartSec=120
 
 [Install]
 WantedBy=multi-user.target
@@ -212,9 +251,39 @@ EOF
   systemctl daemon-reload
   # enable only, NOT start: it runs at the next boot, so this SSH session is safe
   systemctl enable protopanda-wifi-fallback.service >/dev/null 2>&1 || warn "could not enable the hotspot fallback service"
-  echo "   hotspot profile saved (autoconnect off); it only starts if Wi-Fi is down ${FALLBACK_WAIT}s after boot"
+  echo "   hotspot profile saved (autoconnect off); it starts within a few seconds if no saved network is in range, ${FALLBACK_WAIT}s at most"
 else
   warn "NetworkManager (nmcli) not found; hotspot fallback skipped"
+fi
+
+# ─── 6b. faster boot ───────────────────────────────────────────────────────
+# Skip with:  sudo FAST_BOOT=0 bash install.sh
+if [[ "${FAST_BOOT:-1}" == 1 ]]; then
+  step "Faster boot"
+  # Nothing here needs to wait for "network online"; the page and hotspot handle that themselves.
+  for u in NetworkManager-wait-online.service systemd-networkd-wait-online.service \
+           ModemManager.service triggerhappy.service triggerhappy.socket e2scrub_reap.service \
+           apt-daily.timer apt-daily-upgrade.timer man-db.timer; do
+    if systemctl list-unit-files "$u" 2>/dev/null | grep -q "^$u"; then
+      systemctl disable "$u" >/dev/null 2>&1 && echo "   disabled $u"
+    fi
+  done
+  # cloud-init only matters on the first boot (it turned network-config into a netplan file).
+  # Once that file exists, skip it on later boots. To change Wi-Fi later use: sudo nmtui
+  # (or re-enable it: sudo rm /etc/cloud/cloud-init.disabled).
+  if [[ -d /etc/cloud ]] && ls /etc/netplan/*.yaml >/dev/null 2>&1 && grep -qs 'wifis:' /etc/netplan/*.yaml; then
+    touch /etc/cloud/cloud-init.disabled && echo "   cloud-init disabled after first-boot setup (Wi-Fi config kept)"
+  fi
+  if [[ -f "$BOOTCFG" ]]; then
+    for kv in disable_splash=1 boot_delay=0 camera_auto_detect=0 display_auto_detect=0; do
+      k="${kv%%=*}"
+      if grep -q "^$k=" "$BOOTCFG"; then sed -i "s/^$k=.*/$kv/" "$BOOTCFG"; else printf '%s\n' "$kv" >>"$BOOTCFG.pp_add"; fi
+    done
+    if [[ -f "$BOOTCFG.pp_add" ]]; then
+      { printf '\n[all]\n# ProtoPanda: faster boot\n'; cat "$BOOTCFG.pp_add"; } >>"$BOOTCFG"; rm -f "$BOOTCFG.pp_add"
+    fi
+    echo "   config.txt: no splash, no boot delay, no camera/display probing"
+  fi
 fi
 
 # ─── 7. status helper ──────────────────────────────────────────────────────
@@ -225,7 +294,8 @@ echo "Page:     http://$(hostname).local/   (on the hotspot: http://10.42.0.1/)"
 echo "Hotspot:  ${AP_SSID:-?}   password: $(sudo -n grep -s '^AP_PSK=' /etc/protopanda.conf | cut -d= -f2 || echo 'run with sudo')"
 echo "Wi-Fi:    $(nmcli -g GENERAL.CONNECTION dev show wlan0 2>/dev/null)  $(hostname -I)"
 echo "Service:  $(systemctl is-active protopanda)"
-echo "USB mode: $(grep -n '^dtoverlay=dwc2' /boot/firmware/config.txt 2>/dev/null | tail -1)"
+echo "USB mode: $(grep -o 'dwc_otg.speed=[0-9]' /boot/firmware/cmdline.txt 2>/dev/null || echo 'dwc_otg.speed missing')  overlay: $(grep -c '^dtoverlay=dwc2' /boot/firmware/config.txt 2>/dev/null) dwc2 lines (stock [cm5] one is fine)"
+echo "Boot:     $(systemd-analyze 2>/dev/null | head -1)"
 echo "ESP port: $(ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null | tr '\n' ' ')$(ls /dev/serial/by-id/ 2>/dev/null | tr '\n' ' ')"
 echo "USB devs:"; lsusb 2>/dev/null | sed 's/^/          /'
 EOF
@@ -255,7 +325,7 @@ cat <<EOF
 
  NEXT: write the password down, then reboot yourself with:
      sudo reboot
- (needed for USB host mode and serial permissions)
+ (needed for the USB settings, serial permissions and boot tweaks)
 ================================================================
 EOF
 sleep 1   # let the log finish writing
