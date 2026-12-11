@@ -51,9 +51,16 @@ umask 022
 # ─── 1. packages ───────────────────────────────────────────────────────────
 step "Packages (this takes a few minutes on a Pi Zero)"
 export DEBIAN_FRONTEND=noninteractive
-for i in 1 2 3; do apt-get update -q && break; echo "   apt update failed, retrying in 10 s"; sleep 10; done
-apt-get install -y -q python3-venv python3-pip avahi-daemon dnsmasq-base ffmpeg fonts-dejavu-core \
-  || die "apt-get install failed (is the Pi online?  try: ping -c3 deb.debian.org)"
+ONLINE=0
+for i in 1 2 3; do apt-get update -q && { ONLINE=1; break; }; echo "   apt update failed, retrying in 10 s"; sleep 10; done
+if [[ $ONLINE == 0 ]]; then
+  warn "no internet (on the hotspot?). Installing the app anyway; media conversion needs ffmpeg/Pillow, so re-run this once the Pi is online"
+fi
+if ! apt-get install -y -q python3-venv python3-pip avahi-daemon dnsmasq-base; then
+  dpkg -s python3-venv avahi-daemon >/dev/null 2>&1 || die "apt-get install failed (is the Pi online?  try: ping -c3 deb.debian.org)"
+  warn "apt-get failed; the basic packages are already there, carrying on"
+fi
+apt-get install -y -q ffmpeg fonts-dejavu-core || warn "ffmpeg not installed: videos won't play until you re-run this online"
 if dpkg -s brltty >/dev/null 2>&1; then
   echo "   removing brltty (it grabs USB-serial chips)"
   apt-get remove -y -q brltty || warn "could not remove brltty"
@@ -66,10 +73,14 @@ cp -r "$SRC/protopanda_bridge.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/web"
 [[ -x "$APP/venv/bin/python" ]] || python3 -m venv "$APP/venv" || die "creating python venv"
 ok=0
 for i in 1 2 3; do
+  [[ $ONLINE == 0 && $i -gt 1 ]] && break
   "$APP/venv/bin/pip" install -q --disable-pip-version-check --upgrade "pyserial>=3.5" "esptool>=5.0" "pillow>=10" && { ok=1; break; }
   echo "   pip failed, retrying in 10 s"; sleep 10
 done
-[[ $ok == 1 ]] || die "pip install of pyserial/esptool/pillow failed"
+if [[ $ok == 0 ]]; then
+  "$APP/venv/bin/python" -c "import serial, esptool" 2>/dev/null || die "pip install of pyserial/esptool failed (is the Pi online?)"
+  warn "pip could not install/upgrade esptool 5 and Pillow (offline?): GIFs/pictures and flashing over the wires need them, re-run this online"
+fi
 DATA=/var/lib/protopanda
 mkdir -p "$DATA/media"
 
