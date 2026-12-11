@@ -733,6 +733,8 @@ void setup()
   // HUB75 boot tests, asset checks and the factory indicator delay.
   const bool fsReady = RemoteFileSync::EnsureFsMounted();
   if (fsReady) SdImport::Run();  // no-op unless BoardPins.h defines SD pins
+  MediaService::card = SdImport::Card();  // saved clips go to the SD card when one is mounted
+  MediaService::cardFree = SdImport::FreeBytes;
   const bool hadLocalUserConfig = fsReady && LittleFS.exists(kUserConfigPath);
   Serial.printf("[REGISTER] Boot config=%u\n", unsigned(hadLocalUserConfig));
 

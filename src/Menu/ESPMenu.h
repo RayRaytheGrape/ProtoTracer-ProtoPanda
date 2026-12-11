@@ -356,8 +356,8 @@ namespace
         media["version"] = 1;
         media["width"] = 64; media["height"] = 32;
         media["stream"] = true; media["gif"] = true;
-        media["max_file_bytes"] = MediaService::MaxFile;
-        media["slots"] = MediaService::Slots;
+        media["max_file_bytes"] = MediaService::MaxFileBytes();
+        media["slots"] = MediaService::SlotCount();
 
         JsonObject repo = doc.createNestedObject("repo");
         repo["asset_base_url"] = relayBaseUrl;
