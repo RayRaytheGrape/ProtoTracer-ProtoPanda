@@ -98,6 +98,7 @@ class Bridge:
         entry = {"t": time.time(), "line": line}
         self.log.append(entry)
         self.publish("log", entry)
+        print(line, flush=True)             # also into journalctl -u protopanda
 
     # ── serial ──
     def _open(self):
