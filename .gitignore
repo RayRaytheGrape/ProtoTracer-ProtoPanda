@@ -34,3 +34,4 @@ __pycache__/
 
 # CMake/IDE build output dir (not part of PlatformIO firmware build)
 build/
+dist/

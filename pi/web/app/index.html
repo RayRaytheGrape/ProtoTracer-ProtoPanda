@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="ProtoPanda">
+<meta name="theme-color" content="#0b0f17">
+<link rel="manifest" href="/app/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/app/icon-180.png">
+<link rel="icon" type="image/png" href="/app/icon-192.png">
+<title>ProtoPanda</title>
+<style>
+  :root { --bg:#0b0f17; --card:#151b27; --card2:#1d2535; --line:#263044; --text:#e8edf6; --dim:#8b97ad;
+          --acc:#3ad6c4; --acc2:#78a6ff; --warn:#ff6b6b; --tabh:58px; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:16px/1.35 -apple-system, system-ui, sans-serif;
+               overscroll-behavior-y:none; }
+  input, textarea { -webkit-user-select:text; user-select:text; }
+  main { padding:calc(env(safe-area-inset-top) + 8px) 14px calc(var(--tabh) + env(safe-area-inset-bottom) + 20px); }
+  .view { display:none; } .view.on { display:block; animation:fade .18s ease-out; }
+  @keyframes fade { from { opacity:.4; transform:translateY(4px); } to { opacity:1; transform:none; } }
+  .top { display:flex; align-items:center; gap:8px; margin:4px 2px 10px; }
+  .top h1 { font-size:30px; margin:0; flex:1; letter-spacing:-.02em; }
+  .pill { font-size:12px; padding:4px 9px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); white-space:nowrap; }
+  .pill.on { color:#04201c; background:var(--acc); border-color:var(--acc); }
+  .pill.bad { color:#fff; background:var(--warn); border-color:var(--warn); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px; margin:0 0 12px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; font-weight:600; }
+  .hero .big { font-size:26px; font-weight:700; letter-spacing:-.01em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .sub { color:var(--dim); font-size:14px; }
+  .small { color:var(--dim); font-size:12px; }
+  button, .btn { font:inherit; font-size:15px; color:var(--text); background:var(--card2); border:1px solid var(--line); border-radius:12px;
+           padding:12px 8px; min-height:46px; position:relative; transition:transform .07s, background .15s; touch-action:manipulation; }
+  button:active { transform:scale(.96); background:#2a3550; }
+  button.sel { background:var(--acc); color:#04201c; border-color:var(--acc); font-weight:600; }
+  button.pri { background:linear-gradient(135deg, var(--acc), var(--acc2)); color:#04201c; border:0; font-weight:600; }
+  button.dang { color:var(--warn); }
+  button:disabled { opacity:.45; }
+  button.busy { color:transparent !important; pointer-events:none; }
+  button.busy::after { content:""; position:absolute; left:50%; top:50%; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%;
+           border:2px solid rgba(255,255,255,.25); border-top-color:var(--acc); animation:spin .8s linear infinite; }
+  button.sel.busy::after, button.pri.busy::after { border-color:rgba(0,0,0,.2); border-top-color:#04201c; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .spin { display:inline-block; width:13px; height:13px; border:2px solid rgba(255,255,255,.25); border-top-color:var(--acc);
+          border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; margin-right:6px; }
+  .g2 { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
+  .g3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
+  .g4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
+  .seg { display:flex; gap:4px; background:#0e131d; padding:3px; border-radius:12px; border:1px solid var(--line); }
+  .seg button { flex:1; border:0; background:transparent; min-height:38px; padding:8px 4px; font-size:14px; border-radius:9px; }
+  .seg button.sel { background:var(--card2); color:var(--text); box-shadow:0 1px 4px rgba(0,0,0,.4); }
+  .row { display:flex; align-items:center; gap:10px; margin:10px 0; }
+  .row > label { flex:0 0 86px; color:var(--dim); font-size:14px; }
+  .row .seg { flex:1; }
+  input[type=range] { flex:1; accent-color:var(--acc); height:34px; }
+  .val { width:46px; text-align:right; color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; }
+  input[type=text], input[type=number], select { font:inherit; color:var(--text); background:#0e131d; border:1px solid var(--line);
+           border-radius:12px; padding:11px; flex:1; min-width:0; }
+  .faces button { font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .cross { display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 58px); gap:8px; }
+  .cross button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .pad { grid-template-rows:repeat(3, 74px); } .pad button { font-size:22px; }
+  .lib { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
+  .item { background:#0e131d; border:1px solid var(--line); border-radius:14px; padding:6px; display:flex; flex-direction:column; gap:6px; min-width:0; position:relative; }
+  .item.sel { border-color:var(--acc); }
+  .item .thumb { width:100%; aspect-ratio:2/1; object-fit:contain; background:#000; border-radius:9px; image-rendering:pixelated; border:0; padding:0; min-height:0; }
+  .item .nm { font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 2px; }
+  .item .acts { display:flex; gap:6px; } .item .acts button { flex:1; min-height:38px; padding:6px 2px; font-size:14px; }
+  .item.loading::after { content:""; position:absolute; left:50%; top:22%; width:24px; height:24px; margin-left:-12px; border-radius:50%;
+           border:3px solid rgba(255,255,255,.25); border-top-color:var(--acc); animation:spin .8s linear infinite; }
+  .bar { height:6px; background:#0e131d; border-radius:99px; overflow:hidden; margin-top:8px; } .bar i { display:block; height:100%; width:0; background:var(--acc); transition:width .2s; }
+  .meter { flex:1; height:10px; background:#0e131d; border-radius:99px; overflow:hidden; } .meter i { display:block; height:100%; width:0; background:var(--acc); transition:width .1s; }
+  .sw { aspect-ratio:1; border-radius:10px; border:2px solid transparent; padding:0; min-height:0; }
+  .sw.sel { border-color:#fff; }
+  .swatches { display:grid; grid-template-columns:repeat(7, 1fr); gap:6px; }
+  .hidden { display:none !important; }
+  .list button { width:100%; text-align:left; padding:12px; margin-bottom:6px; display:flex; justify-content:space-between; }
+  pre { background:#06090f; border-radius:10px; padding:8px; max-height:260px; overflow:auto; font:11px/1.35 ui-monospace, Menlo, monospace; margin:0;
+        white-space:pre-wrap; word-break:break-all; -webkit-user-select:text; user-select:text; }
+  details summary { color:var(--dim); font-size:14px; padding:4px 0; }
+  canvas.view64 { width:100%; image-rendering:pixelated; background:#000; border-radius:10px; display:block; }
+  /* tab bar */
+  nav { position:fixed; left:0; right:0; bottom:0; z-index:10; display:flex; background:rgba(13,18,28,.88);
+        -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); border-top:1px solid var(--line);
+        padding-bottom:env(safe-area-inset-bottom); }
+  nav button { flex:1; background:none; border:0; border-radius:0; min-height:var(--tabh); padding:6px 0 4px; color:var(--dim);
+        font-size:10.5px; display:flex; flex-direction:column; align-items:center; gap:3px; }
+  nav button:active { background:none; }
+  nav button svg { width:25px; height:25px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  nav button.on { color:var(--acc); }
+  /* banner + toast */
+  #banner { position:fixed; left:12px; right:12px; top:calc(env(safe-area-inset-top) + 6px); z-index:20; background:var(--warn); color:#fff;
+        border-radius:14px; padding:10px 14px; font-size:14px; display:flex; gap:10px; align-items:center; box-shadow:0 6px 24px rgba(0,0,0,.5);
+        transform:translateY(-140%); transition:transform .25s; }
+  #banner.show { transform:none; }
+  #banner button { min-height:34px; padding:6px 12px; background:rgba(255,255,255,.2); border:0; color:#fff; }
+  #toast { position:fixed; left:50%; bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 14px); z-index:20; transform:translate(-50%, 20px);
+        background:#2a3550; color:var(--text); border:1px solid var(--line); border-radius:99px; padding:10px 16px; font-size:14px;
+        opacity:0; transition:all .2s; pointer-events:none; max-width:90vw; text-align:center; }
+  #toast.show { opacity:1; transform:translate(-50%, 0); }
+  .skel { color:transparent !important; background:linear-gradient(90deg, #1a2130 25%, #222b3d 50%, #1a2130 75%); background-size:200% 100%;
+        animation:sk 1.2s infinite linear; border-radius:12px; }
+  @keyframes sk { to { background-position:-200% 0; } }
+  .filebtn { display:flex; align-items:center; justify-content:center; text-align:center; cursor:pointer; }
+  .filebtn input { display:none; }
+  a { color:var(--acc); }
+</style>
+</head>
+<body>
+<div id="banner"><span class="spin"></span><span id="bannerText" style="flex:1">Looking for the head…</span><button data-a="reconnect">Retry</button></div>
+<div id="toast"></div>
+<main>
+
+<!-- ───────── Face ───────── -->
+<section class="view on" id="v-face">
+  <div class="top"><h1>Face</h1><span id="remotePill" class="pill">remote</span><span id="linkPill" class="pill">…</span></div>
+  <div class="card hero">
+    <div class="big" id="faceName">&nbsp;</div>
+    <div class="sub" id="faceSub">Connecting…</div>
+  </div>
+  <div class="card">
+    <h2>Favourites</h2>
+    <div class="cross">
+      <span></span><button data-a="fav" data-v="0">–</button><span></span>
+      <button data-a="fav" data-v="3">–</button><button data-a="random" class="pri">Random</button><button data-a="fav" data-v="1">–</button>
+      <span></span><button data-a="fav" data-v="2">–</button><span></span>
+    </div>
+    <details id="favEdit" style="margin-top:8px"><summary>Change favourites</summary>
+      <div class="small" style="margin:6px 0">Pick a slot, then tap a face below.</div>
+      <div class="seg"><button data-a="favslot" data-v="0">Up</button><button data-a="favslot" data-v="1">Right</button><button data-a="favslot" data-v="2">Down</button><button data-a="favslot" data-v="3">Left</button></div>
+    </details>
+  </div>
+  <div class="card">
+    <h2>Expressions</h2>
+    <div class="g3 faces" id="faces"></div>
+  </div>
+  <div class="card">
+    <h2>Panels</h2>
+    <div class="row"><label>Brightness</label><input id="bright" type="range" min="10" max="255"><span class="val" id="brightV"></span></div>
+    <div class="row"><label>Mic mouth</label><div class="seg"><button data-a="mic" data-v="1">On</button><button data-a="mic" data-v="0">Off</button></div></div>
+    <div class="row"><label>Mic level</label><div class="meter"><i id="micBar"></i></div></div>
+    <div class="row"><label>Boop</label><div class="seg"><button data-a="boop" data-v="1">On</button><button data-a="boop" data-v="0">Off</button></div></div>
+  </div>
+</section>
+
+<!-- ───────── Media ───────── -->
+<section class="view" id="v-media">
+  <div class="top"><h1>Media</h1></div>
+  <div class="card">
+    <div class="row" style="margin:0"><div class="sub" id="mediaNow" style="flex:1">Nothing playing</div><button data-a="mstop" style="padding:8px 16px">Stop</button></div>
+  </div>
+  <div class="card">
+    <h2>Library</h2>
+    <label class="btn filebtn pri" id="addBtn" style="color:#04201c;font-weight:600;border:0;background:linear-gradient(135deg,var(--acc),var(--acc2))">
+      + Add GIFs, photos or videos<input type="file" id="mediaFile" accept="image/*,video/*,.gif,.webp,.mp4,.mov,.webm" multiple></label>
+    <div class="bar hidden" id="upBar"><i></i></div>
+    <div class="small hidden" id="upInfo" style="margin-top:4px"></div>
+    <div class="lib" id="mediaLib" style="margin-top:10px"></div>
+    <div class="small" style="margin-top:8px">Tap a picture to play it from the Pi. ⇩ saves it onto the head so it works with the Pi off.</div>
+  </div>
+  <div class="card">
+    <h2>Display</h2>
+    <div class="seg" style="margin-bottom:8px"><button data-a="fit" data-v="fit">Fit</button><button data-a="fit" data-v="fill">Fill</button><button data-a="fit" data-v="stretch">Stretch</button></div>
+    <div class="seg" style="margin-bottom:8px"><button data-a="rot" data-v="0">0°</button><button data-a="rot" data-v="90">90°</button><button data-a="rot" data-v="180">180°</button><button data-a="rot" data-v="270">270°</button></div>
+    <div class="g2"><button data-a="mirror" id="mirrorBtn">Mirror</button><button data-a="enhance" id="enhanceBtn">Enhance</button></div>
+  </div>
+  <div class="card">
+    <h2>Scrolling text</h2>
+    <div class="row" style="margin:0"><input type="text" id="mText" placeholder="Hello!" maxlength="200" enterkeyhint="send">
+      <input type="color" id="mColor" value="#3ad6c4" style="width:46px;height:46px;border:0;background:none;padding:0">
+      <button data-a="mtext" style="padding:10px 16px">Show</button></div>
+  </div>
+  <div class="card">
+    <h2>On the head <span class="small" id="headStore"></span></h2>
+    <button data-a="saveall" id="saveAllBtn" style="width:100%;margin-bottom:8px">Copy whole library to the head</button>
+    <div id="jobBox" class="hidden"><div class="sub" id="jobInfo"></div><div class="bar"><i id="jobBar"></i></div></div>
+    <div class="list" id="headClips" style="margin-top:8px"></div>
+  </div>
+</section>
+
+<!-- ───────── Games ───────── -->
+<section class="view" id="v-games">
+  <div class="top"><h1>Games</h1></div>
+  <div class="card">
+    <div class="g2">
+      <button data-a="game" data-v="snake">🐍 Snake</button><button data-a="game" data-v="breakout">🧱 Breakout</button>
+      <button data-a="game" data-v="tetris">🟦 Tetris</button><button data-a="game" data-v="slots">🎰 Slots</button>
+    </div>
+    <div class="sub" id="gameInfo" style="margin-top:10px">Not playing</div>
+  </div>
+  <div class="card">
+    <h2>Remote</h2>
+    <div class="cross pad">
+      <button data-a="btn" data-v="back" data-rapid style="font-size:15px">Back</button><button data-a="btn" data-v="up" data-rapid>▲</button><span></span>
+      <button data-a="btn" data-v="left" data-rapid>◀</button><button data-a="btn" data-v="ok" data-rapid class="pri">OK</button><button data-a="btn" data-v="right" data-rapid>▶</button>
+      <span></span><button data-a="btn" data-v="down" data-rapid>▼</button><button data-a="gstop" class="dang" style="font-size:15px">Stop</button>
+    </div>
+    <div class="small" style="margin-top:8px">Works like the Bluetooth remote, so it drives the OLED menu too.</div>
+  </div>
+</section>
+
+<!-- ───────── Radio ───────── -->
+<section class="view" id="v-radio">
+  <div class="top"><h1>Radio</h1><span class="pill" id="sdrState">off</span></div>
+  <div class="card">
+    <canvas class="view64" id="sdrView" width="64" height="32"></canvas>
+    <div class="hero" style="margin-top:10px"><div class="big" id="sdrFreq">–</div><div class="sub" id="sdrSub">Plug an RTL-SDR into the Pi, or it shows demo signals.</div></div>
+    <div class="g2" style="margin-top:10px"><button data-a="sdr" data-v="start" class="pri">Start</button><button data-a="sdr" data-v="stop">Stop</button></div>
+  </div>
+  <div class="card">
+    <h2>Tune</h2>
+    <div class="g3" id="sdrPresets"></div>
+    <div class="g4" style="margin-top:8px"><button data-a="step" data-v="-0.2">−200k</button><button data-a="step" data-v="-0.025">−25k</button><button data-a="step" data-v="0.025">+25k</button><button data-a="step" data-v="0.2">+200k</button></div>
+    <div class="row"><label>MHz</label><input id="sdrMhz" type="number" step="0.025" inputmode="decimal"><button data-a="tune" style="padding:10px 14px">Go</button></div>
+  </div>
+  <div class="card">
+    <div class="row" style="margin-top:0"><label>View</label><div class="seg"><button data-a="sset" data-k="view" data-v="both">Both</button><button data-a="sset" data-k="view" data-v="waterfall">Fall</button><button data-a="sset" data-k="view" data-v="spectrum">Bars</button><button data-a="sset" data-k="view" data-v="radar">Planes</button></div></div>
+    <div class="row"><label>Sound</label><div class="seg"><button data-a="sset" data-k="audio" data-v="wfm">FM</button><button data-a="sset" data-k="audio" data-v="nfm">NFM</button><button data-a="sset" data-k="audio" data-v="am">AM</button></div></div>
+    <div class="row"><label>Colours</label><div class="seg"><button data-a="sset" data-k="theme" data-v="turbo">Rainbow</button><button data-a="sset" data-k="theme" data-v="fire">Fire</button><button data-a="sset" data-k="theme" data-v="ice">Ice</button><button data-a="sset" data-k="theme" data-v="mono">Cyan</button></div></div>
+    <div class="row"><label>On panels</label><div class="seg"><button data-a="sset" data-k="panels" data-v="1">Yes</button><button data-a="sset" data-k="panels" data-v="0">Phone only</button></div></div>
+    <div class="small">Listening to audio and the plane radar settings are on the <a href="/#radio">full page</a>.</div>
+  </div>
+</section>
+
+<!-- ───────── More ───────── -->
+<section class="view" id="v-more">
+  <div class="top"><h1>More</h1></div>
+  <div class="card">
+    <h2>LED strips</h2>
+    <div class="seg"><button data-a="side" data-v="both">Both</button><button data-a="side" data-v="left">Left</button><button data-a="side" data-v="right">Right</button></div>
+    <div class="g3" style="margin-top:8px" id="ledModes"></div>
+    <div class="swatches" style="margin-top:8px" id="swatches"></div>
+    <div class="row"><label>Brightness</label><input id="ledBright" type="range" min="0" max="255"><span class="val" id="ledBrightV"></span></div>
+    <div class="row"><label>Fan</label><input id="fan" type="range" min="0" max="10"><span class="val" id="fanV"></span></div>
+  </div>
+  <div class="card" id="wifiCard">
+    <h2>Wi-Fi</h2>
+    <div id="wifiBox"></div>
+  </div>
+  <div class="card" id="updCard">
+    <h2>Update</h2>
+    <div class="sub" id="updVer">Pi – · ESP –</div>
+    <div class="small" id="updLatest" style="margin:6px 0"></div>
+    <div class="g2"><button data-a="updcheck">Check</button><button data-a="updonline" class="pri">Update from GitHub</button></div>
+    <label class="btn filebtn" style="margin-top:8px">Install a .ppu file…<input type="file" id="updFile" accept=".ppu,.gz,.tgz,.bin,application/gzip,application/octet-stream"></label>
+    <label class="small" style="display:block;margin-top:8px"><input type="checkbox" id="updForce"> Reinstall even if it's the same version</label>
+    <div class="sub" id="updState" style="margin-top:8px"></div>
+    <div class="bar hidden" id="updBarBox"><i id="updBar"></i></div>
+  </div>
+  <div class="card">
+    <h2>Colours look wrong?</h2>
+    <div class="small" style="margin-bottom:8px">Tap Colour test: the panels should show <b style="color:#f55">red</b> | <b style="color:#5f5">green</b> | <b style="color:#59f">blue</b>. Pick what you actually see, then apply (the head restarts).</div>
+    <button data-a="testcard" style="width:100%">Colour test</button>
+    <div class="row"><select id="colorOrder">
+      <option value="RGB">red green blue (normal)</option><option value="RBG">red blue green</option><option value="GRB">green red blue</option>
+      <option value="GBR">green blue red</option><option value="BRG">blue red green</option><option value="BGR">blue green red</option></select></div>
+    <button data-a="colorapply" style="width:100%">Apply &amp; restart head</button>
+  </div>
+  <div class="card">
+    <h2>About</h2>
+    <div class="small" id="sysInfo">–</div>
+    <div class="small" style="margin-top:6px">Everything else (manual firmware flashing, face files, planes radar) is on the <a href="/">full page</a>.</div>
+    <details style="margin-top:8px"><summary>Serial log</summary><pre id="log"></pre></details>
+  </div>
+</section>
+</main>
+
+<nav id="tabs">
+  <button data-tab="face" class="on"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="4"/><path d="M7 10h3M14 10h3M8 15l2-1 2 1 2-1 2 1"/></svg>Face</button>
+  <button data-tab="media"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Media</button>
+  <button data-tab="games"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.5 12.5h3M15 12h.01M18 13h.01"/></svg>Games</button>
+  <button data-tab="radio"><svg viewBox="0 0 24 24"><path d="M4 18a10 10 0 0 1 0-12M20 6a10 10 0 0 1 0 12M7.5 15a5 5 0 0 1 0-6M16.5 9a5 5 0 0 1 0 6"/><circle cx="12" cy="12" r="1.5"/></svg>Radio</button>
+  <button data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg>More</button>
+</nav>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+let S = {}, faces = [], media = {library:[], head:{clips:[], builtins:[]}}, sdr = null, upd = null, online = false;
+let fit = localStorage.getItem("fit") || "fit", ledSide = "both", favSlot = -1, tab = localStorage.getItem("tab") || "face";
+const MODES = ["off","pride","solid","breathe","audio"];
+const HUES = [0,20,40,60,80,120,160,180,200,220,240,260,280,300,320,340,30,50,140,330,360];
+
+// ───────── toast ─────────
+let toastT;
+function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 2600); }
+
+// ───────── requests: one in flight per action, safe retries, timeouts ─────────
+// Every request carries an X-Req-Id; if the network drops and we retry, the Pi answers the
+// retry from memory instead of doing the thing twice. The same request while one is still on
+// its way is shared, not sent again.
+const flights = new Map();
+let reqN = 0;
+function api(path, body, opt = {}) {
+  const isJson = body !== undefined && !(body instanceof Blob);
+  const key = opt.key === false ? null : opt.key || (body instanceof Blob ? null : path + " " + (isJson ? JSON.stringify(body) : ""));
+  if (key && flights.has(key)) return flights.get(key);
+  const rid = Date.now().toString(36) + "-" + (++reqN) + "-" + Math.random().toString(36).slice(2, 6);
+  const go = async (attempt) => {
+    const ctrl = new AbortController(), t = setTimeout(() => ctrl.abort(), opt.timeout || 8000);
+    try {
+      const r = await fetch(path, {method: body === undefined ? "GET" : "POST", signal: ctrl.signal, cache: "no-store",
+        headers: Object.assign({"X-Req-Id": rid}, isJson ? {"Content-Type": "application/json"} : {}),
+        body: body === undefined ? undefined : (isJson ? JSON.stringify(body) : body)});
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok && !j.busy && !opt.quiet) toast(j.error || `Failed (${r.status})`);
+      return Object.assign(j, {_ok: r.ok, _status: r.status});
+    } catch (e) {
+      if (attempt === 0 && body === undefined || attempt === 0 && isJson) {   // one retry, same id = no double action
+        await new Promise(r => setTimeout(r, 600));
+        return go(1);
+      }
+      if (!opt.quiet) toast("Can't reach the head");
+      return {_ok: false, error: "unreachable"};
+    } finally { clearTimeout(t); }
+  };
+  const p = go(0).finally(() => key && flights.delete(key));
+  if (key) flights.set(key, p);
+  return p;
+}
+const cmd = o => api("/api/cmd", o);
+const mpost = (p, o) => api("/api/media/" + p, o || {}, {timeout: 15000}).then(j => { if (j.state) { media = j.state; renderMedia(); } return j; });
+
+// ───────── taps: each button busy until its request is answered, double taps dropped ─────────
+const busy = new Set(), lastTap = {};
+const tapKey = b => b.dataset.a + ":" + (b.dataset.k || "") + ":" + (b.dataset.v || "");
+function paintBusy() { $$("[data-a]").forEach(b => b.classList.toggle("busy", busy.has(tapKey(b)))); }
+document.addEventListener("click", e => {
+  const tb = e.target.closest("[data-tab]");
+  if (tb) return showTab(tb.dataset.tab);
+  const b = e.target.closest("[data-a]"); if (!b || b.disabled) return;
+  const k = tapKey(b), rapid = "rapid" in b.dataset, now = Date.now();
+  if (!rapid) {
+    if (busy.has(k) || now - (lastTap[k] || 0) < 350) return;
+    lastTap[k] = now;
+  }
+  const fn = A[b.dataset.a]; if (!fn) return;
+  const r = fn(b.dataset.v, b);
+  if (r && r.then && !rapid) {
+    busy.add(k); paintBusy();
+    const guard = setTimeout(() => { busy.delete(k); paintBusy(); }, 20000);
+    r.catch(() => {}).finally(() => { clearTimeout(guard); setTimeout(() => { busy.delete(k); paintBusy(); }, 120); });
+  }
+});
+
+// sliders: wait for a pause, one request at a time, only the latest value after it
+function slider(el, send, show) {
+  let t, inFlight = false, next = null;
+  const go = async v => { if (inFlight) { next = v; return; } inFlight = true; await send(v).catch(() => {}); inFlight = false;
+    if (next !== null) { const n = next; next = null; go(n); } };
+  el.oninput = () => { el._drag = Date.now(); show && show(); clearTimeout(t); t = setTimeout(() => go(+el.value), 140); };
+}
+
+// ───────── actions ─────────
+const A = {
+  reconnect: () => connect(true),
+  face: v => {
+    const i = +v;
+    if (favSlot >= 0) { const s = favSlot; favSlot = -1; renderFavEdit(); return cmd({cmd:"fav", slot:s, i}).then(() => toast("Favourite saved")); }
+    S.face = i; S.faceName = faces[i]; renderStatus();                 // show it straight away
+    return cmd({cmd:"face", i});
+  },
+  fav: v => { const f = (S.fav || [])[+v]; if (f === undefined) return; S.face = f; S.faceName = faces[f]; renderStatus(); return cmd({cmd:"face", i:f}); },
+  favslot: v => { favSlot = +v; renderFavEdit(); toast("Now tap an expression"); },
+  random: () => faces.length && A.face(String(Math.floor(Math.random() * faces.length))),
+  mic: v => { S.mic = v === "1"; renderStatus(); return cmd({cmd:"mic", on: v === "1"}); },
+  boop: v => { S.boop = v === "1"; renderStatus(); return cmd({cmd:"boop", on: v === "1"}); },
+  game: v => cmd({cmd:"game", name:v}),
+  gstop: () => cmd({cmd:"game", stop:true}),
+  btn: v => api("/api/cmd", {cmd:"button", b:v}, {key:false}),     // every press counts (games)
+  side: v => { ledSide = v; renderStatus(); },
+  ledmode: v => cmd({cmd:"led", side:ledSide, mode:v}),
+  ledhue: v => cmd({cmd:"led", side:ledSide, hue: v === "360" ? "white" : +v}),
+  // media
+  play: v => { media.loading = v; renderMedia(); return mpost("play", {name:v, fit}); },
+  msave: v => mpost("save", {name:v, fit}).then(j => j._ok && toast("Saving to the head…")),
+  mdel: v => confirm(`Delete ${v} from the Pi?`) && mpost("delete", {name:v}),
+  mstop: () => { media.loading = ""; media.playing = ""; renderMedia(); return mpost("stop"); },
+  fit: v => { fit = v; localStorage.setItem("fit", v); renderMedia(); },
+  rot: v => { media.rotate = +v; renderMedia(); return mpost("orient", {rotate:+v}); },
+  mirror: () => { media.mirror = !media.mirror; renderMedia(); return mpost("orient", {mirror:media.mirror}); },
+  enhance: () => { media.enhance = media.enhance === false; renderMedia(); return mpost("orient", {enhance:media.enhance}); },
+  mtext: () => { const t = $("#mText").value.trim(); if (!t) return toast("Type something first");
+    const c = $("#mColor").value, rgb = [1,3,5].map(i => parseInt(c.substr(i, 2), 16));
+    $("#mText").blur(); return mpost("text", {text:t, color:rgb, speed:30}); },
+  saveall: () => mpost("save_all", {fit}).then(j => j._ok && toast("Copying everything to the head…")),
+  hplay: v => mpost("head/play", {slot:+v}),
+  hbuilt: v => mpost("head/play", {builtin:v}),
+  hdel: v => confirm("Delete this clip from the head?") && mpost("head/delete", {slot:+v}),
+  testcard: () => mpost("testcard"),
+  colorapply: async () => {
+    const cur = (S.colorOrder || "RGB").toUpperCase(), seen = $("#colorOrder").value;
+    const combined = [0,1,2].map(i => seen["RGB".indexOf(cur[i])]).join("");
+    if (combined === cur && !confirm("That matches the current setting. Restart anyway?")) return;
+    const j = await cmd({cmd:"colororder", v:combined});
+    if (j._ok) toast(`Colour order ${combined} saved, the head is restarting…`);
+  },
+  // radio
+  sdr: v => api("/api/sdr", {action:v}).then(gotSdr),
+  sset: (v, b) => { const k = b.dataset.k, val = k === "panels" ? v === "1" : v;
+    if (sdr) { sdr.conf[k] = val; renderSdr(); } return api("/api/sdr", {[k]: val}).then(gotSdr); },
+  preset: v => { const x = sdr && sdr.presets[+v]; if (!x) return;
+    const o = x.audio === "adsb" ? {view:"radar", freq:x.freq} : {freq:x.freq, audio:x.audio, view: sdr.conf.view === "radar" ? "both" : sdr.conf.view};
+    return api("/api/sdr", o).then(gotSdr); },
+  step: v => sdr && api("/api/sdr", {freq: sdr.conf.freq + Math.round(parseFloat(v) * 1e6)}, {key:"sdr-step"}).then(gotSdr),
+  tune: () => { const f = parseFloat($("#sdrMhz").value); if (!(f > 0)) return toast("Enter a frequency in MHz");
+    $("#sdrMhz").blur(); return api("/api/sdr", {freq: Math.round(f * 1e6)}).then(gotSdr); },
+  // update
+  updcheck: async () => { $("#updState").textContent = "Checking GitHub…"; await loadUpd("?check=force"); if (upd && !(upd.state || {}).msg) $("#updState").textContent = ""; },
+  updonline: async () => {
+    if (!confirm("Download and install the latest release? The head and Pi restart when it's done.")) return;
+    $("#updState").textContent = "Starting…";
+    const j = await api("/api/update/online", {force: $("#updForce").checked}, {timeout: 15000});
+    if (!j._ok && !j.busy) $("#updState").textContent = j.error || "failed";
+  },
+};
+
+// ───────── rendering ─────────
+function showTab(t) {
+  tab = t; localStorage.setItem("tab", t);
+  $$(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + t));
+  $$("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
+  window.scrollTo(0, 0);
+  if (t === "radio") loadSdr();
+  if (t === "more" && !upd) loadUpd();
+  if (t === "media") api("/api/media?head=1", undefined, {quiet:true, key:"media-head"}).then(j => { if (j.library) { media = j; renderMedia(); } });
+}
+function renderFaces() {
+  $("#faces").innerHTML = faces.length ? faces.map((n, i) => `<button data-a="face" data-v="${i}">${esc(n)}</button>`).join("")
+    : Array(9).fill('<button class="skel">…</button>').join("");
+  renderStatus();
+}
+function renderFavEdit() { $$("[data-a=favslot]").forEach(b => b.classList.toggle("sel", +b.dataset.v === favSlot)); }
+function pct(v) { return Math.round(v / 255 * 100) + "%"; }
+function renderStatus() {
+  const s = S;
+  if (s.faceName !== undefined) {
+    $("#faceName").textContent = s.faceName || "–";
+    $("#faceSub").textContent = s.faces ? `Expression ${s.face + 1} of ${s.faces}` + (s.fps ? ` · ${s.fps.toFixed(0)} fps` : "") : "";
+  }
+  $$("#faces button").forEach(b => b.classList.toggle("sel", +b.dataset.v === s.face));
+  (s.fav || []).forEach((f, k) => { const b = $(`[data-a=fav][data-v="${k}"]`); if (b) { b.textContent = faces[f] || `#${f + 1}`; b.classList.toggle("sel", f === s.face); } });
+  const setR = (id, v) => { const el = $(id); if (v !== undefined && Date.now() - (el._drag || 0) > 1500) el.value = v; };
+  setR("#bright", s.bright); setR("#fan", s.fan); setR("#ledBright", s.ledBright);
+  $("#brightV").textContent = pct($("#bright").value);
+  $("#ledBrightV").textContent = pct($("#ledBright").value);
+  $("#fanV").textContent = $("#fan").value == 0 ? "off" : $("#fan").value * 10 + "%";
+  $$("[data-a=mic]").forEach(b => b.classList.toggle("sel", (b.dataset.v === "1") === !!s.mic));
+  $$("[data-a=boop]").forEach(b => b.classList.toggle("sel", (b.dataset.v === "1") === !!s.boop));
+  $("#micBar").style.width = Math.round((s.micLevel || 0) * 100) + "%";
+  $$("[data-a=side]").forEach(b => b.classList.toggle("sel", b.dataset.v === ledSide));
+  const led = s.led ? s.led[ledSide === "right" ? 1 : 0] : null;
+  $$("[data-a=ledmode]").forEach(b => b.classList.toggle("sel", !!led && b.dataset.v === led.mode));
+  $$("[data-a=ledhue]").forEach(b => b.classList.toggle("sel", !!led && +b.dataset.v === led.hue));
+  $("#remotePill").className = "pill" + (s.remote ? " on" : "");
+  $("#gameInfo").textContent = s.game ? `${s.game}: score ${s.score}${s.gameOver ? " · game over (OK = again)" : ""}` : "Not playing";
+  $$("[data-a=game]").forEach(b => b.classList.toggle("sel", b.dataset.v === s.game));
+  if (s.uptime !== undefined) $("#sysInfo").textContent = `Firmware ${s.fw} · up ${Math.floor(s.uptime / 3600)}h${String(Math.floor(s.uptime / 60) % 60).padStart(2, "0")}m · RAM ${(s.ram / 1024).toFixed(1)} KB`;
+  paintBusy();
+}
+function renderMedia() {
+  const loading = media.loading;
+  const playing = media.playing || (S.media && S.media !== "face" ? (S.mediaName || S.media) : "");
+  $("#mediaNow").innerHTML = loading ? `<span class="spin"></span>Loading ${esc(loading)}…`
+    : esc(playing ? `Playing: ${playing}` + (media.streaming && media.fps ? ` · ${media.fps} fps` : "") : "Nothing playing");
+  $$("[data-a=fit]").forEach(b => b.classList.toggle("sel", b.dataset.v === fit));
+  $$("[data-a=rot]").forEach(b => b.classList.toggle("sel", +b.dataset.v === (media.rotate || 0)));
+  $("#mirrorBtn").classList.toggle("sel", !!media.mirror);
+  $("#enhanceBtn").classList.toggle("sel", media.enhance !== false);
+  $("#mediaLib").innerHTML = (media.library || []).map(it => `<div class="item${media.playing === it.name && !loading ? " sel" : ""}${loading === it.name ? " loading" : ""}">
+      <button class="thumb" data-a="play" data-v="${esc(it.name)}" style="background:#000 url('/media/thumb/${encodeURIComponent(it.name)}') center/contain no-repeat" aria-label="Play ${esc(it.name)}"></button>
+      <div class="nm">${esc(it.name)}</div>
+      <div class="acts"><button data-a="play" data-k="b" data-v="${esc(it.name)}">▶</button><button data-a="msave" data-v="${esc(it.name)}">⇩</button><button data-a="mdel" data-v="${esc(it.name)}" class="dang">✕</button></div></div>`).join("")
+    || `<div class="small">Nothing yet. Add a GIF or a video from your Photos.</div>`;
+  const h = media.head || {};
+  $("#headStore").textContent = h.slots ? `· ${h.card ? "SD card" : "flash"}, ${((h.free_bytes || 0) / 1048576).toFixed(0)} MB free` : "";
+  $("#headClips").innerHTML = (h.clips || []).map(c => `<div class="row" style="margin:0 0 6px"><button style="flex:1;text-align:left" data-a="hplay" data-v="${c.slot}">▶ ${esc(c.name || "clip " + c.slot)}</button><button class="dang" data-a="hdel" data-v="${c.slot}" style="padding:8px 14px">Delete</button></div>`).join("")
+    + (h.builtins || []).map(b => `<button data-a="hbuilt" data-v="${esc(b)}">▶ ${esc(b)}</button>`).join("");
+  const job = media.job;
+  $("#jobBox").classList.toggle("hidden", !job);
+  if (job) { $("#jobBar").style.width = (job.total ? 100 * (job.sent || 0) / job.total : 5) + "%";
+    $("#jobInfo").textContent = `${job.kind === "save" ? "Saving" : "Sending"} ${job.name}: ${job.stage}…`; }
+  $("#saveAllBtn").disabled = !!(media.busy || job);
+  paintBusy();
+}
+function gotSdr(j) { if (j && j.conf) { sdr = j; renderSdr(); } return j; }
+function renderSdr() {
+  if (!sdr) return;
+  const c = sdr.conf;
+  $("#sdrFreq").textContent = c.view === "radar" ? `${sdr.planes} planes` : `${(c.freq / 1e6).toFixed(3)} MHz`;
+  $("#sdrState").textContent = sdr.running ? (sdr.source || "on") : "off";
+  $("#sdrState").className = "pill" + (sdr.running ? " on" : "") + (sdr.error ? " bad" : "");
+  $("#sdrSub").textContent = sdr.error || (sdr.running ? `${(sdr.rate / 1000).toFixed(0)} kHz wide` : "Plug an RTL-SDR into the Pi, or it shows demo signals.");
+  if (document.activeElement !== $("#sdrMhz")) $("#sdrMhz").value = (c.freq / 1e6).toFixed(3);
+  $$("[data-a=sset]").forEach(b => { const k = b.dataset.k, v = c[k]; b.classList.toggle("sel", k === "panels" ? (b.dataset.v === "1") === !!v : b.dataset.v === v); });
+  const p = $("#sdrPresets");
+  if (!p.children.length && sdr.presets) p.innerHTML = sdr.presets.map((x, i) => `<button data-a="preset" data-v="${i}">${esc(x.name)}</button>`).join("");
+  paintBusy();
+}
+function renderUpd() {
+  if (!upd) return;
+  $("#updVer").textContent = `Pi ${upd.pi} · ESP ${S.fw || upd.fw || "?"}`;
+  const L = upd.latest;
+  $("#updLatest").textContent = !L ? "" : L.error ? L.error
+    : `Latest: ${L.name} · ${(L.size / 1048576).toFixed(1)} MB` + (L.tag === upd.pi ? " · already installed" : "");
+  const st = upd.state || {};
+  if (st.msg) $("#updState").textContent = st.msg; else if (upd.result) $("#updState").textContent = upd.result.msg;
+  $("#updBarBox").classList.toggle("hidden", st.pct == null);
+  $("#updBar").style.width = (st.pct || 0) + "%";
+  const running = ["checking", "downloading", "staging", "installing", "flashing"].includes(st.phase) || upd.applying;
+  $$("[data-a=updonline], [data-a=updcheck]").forEach(b => b.disabled = !!running);
+}
+async function loadUpd(q) { const j = await api("/api/update" + (q || ""), undefined, {quiet: true, key: "upd" + (q || "")}); if (j._ok) { upd = j; renderUpd(); } }
+async function loadSdr() { gotSdr(await api("/api/sdr", undefined, {quiet: true, key: "sdr-get"})); }
+
+// static controls
+$("#ledModes").innerHTML = MODES.map(m => `<button data-a="ledmode" data-v="${m}">${m[0].toUpperCase() + m.slice(1)}</button>`).join("");
+$("#swatches").innerHTML = HUES.sort((a, b) => a - b).map(h => `<button class="sw" data-a="ledhue" data-v="${h}" style="background:${h === 360 ? "#fff" : `hsl(${h},100%,50%)`}" aria-label="hue ${h}"></button>`).join("");
+slider($("#bright"), v => cmd({cmd:"bright", v}), () => $("#brightV").textContent = pct($("#bright").value));
+slider($("#ledBright"), v => cmd({cmd:"led", side:"both", bright:v}), () => $("#ledBrightV").textContent = pct($("#ledBright").value));
+slider($("#fan"), v => cmd({cmd:"fan", level:v}), () => $("#fanV").textContent = $("#fan").value == 0 ? "off" : $("#fan").value * 10 + "%");
+$("#mText").addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); A.mtext(); } });
+
+// uploads with progress (XHR: fetch can't report upload progress). One batch at a time.
+function upload(url, file, onPct) {
+  return new Promise(res => {
+    const x = new XMLHttpRequest();
+    x.open("POST", url); x.timeout = 30 * 60 * 1000;
+    x.upload.onprogress = e => e.lengthComputable && onPct(e.loaded / e.total);
+    x.onload = () => { let j = {}; try { j = JSON.parse(x.responseText); } catch (e) {} res(Object.assign(j, {_ok: x.status < 300})); };
+    x.onerror = x.ontimeout = () => res({_ok: false, error: "upload failed"});
+    x.send(file);
+  });
+}
+$("#mediaFile").onchange = async () => {
+  const inp = $("#mediaFile"), files = [...inp.files]; if (!files.length) return;
+  inp.disabled = true; $("#addBtn").style.opacity = .5;
+  $("#upBar").classList.remove("hidden"); $("#upInfo").classList.remove("hidden");
+  let ok = 0;
+  for (const [i, f] of files.entries()) {
+    $("#upInfo").textContent = `Uploading ${f.name} (${i + 1}/${files.length}, ${(f.size / 1048576).toFixed(1)} MB)…`;
+    const j = await upload("/api/media/upload?name=" + encodeURIComponent(f.name), f,
+      p => $("#upBar i").style.width = (100 * (i + p) / files.length) + "%");
+    if (j._ok) ok++; else toast(`${f.name}: ${j.error || "failed"}`);
+  }
+  inp.value = ""; inp.disabled = false; $("#addBtn").style.opacity = "";
+  $("#upBar").classList.add("hidden"); $("#upInfo").classList.add("hidden");
+  const m = await api("/api/media", undefined, {quiet: true}); if (m.library) { media = m; renderMedia(); }
+  if (ok) toast(ok === 1 ? "Added" : `Added ${ok} files`);
+};
+$("#updFile").onchange = async () => {
+  const inp = $("#updFile"), f = inp.files[0]; if (!f) return;
+  if (!confirm(`Install ${f.name}? The head and Pi restart when it's done.`)) { inp.value = ""; return; }
+  inp.disabled = true; $("#updBarBox").classList.remove("hidden");
+  const j = await upload(`/api/update/upload?name=${encodeURIComponent(f.name)}&force=${$("#updForce").checked ? 1 : 0}`, f, p => {
+    $("#updBar").style.width = Math.round(p * 100) + "%"; $("#updState").textContent = `Uploading ${Math.round(p * 100)}%…`; });
+  inp.value = ""; inp.disabled = false;
+  if (!j._ok) $("#updState").textContent = j.error || "upload failed";
+};
+
+// ───────── live connection ─────────
+let es = null, retryT = null, lastMsg = 0;
+function setOnline(on, text) {
+  online = on;
+  $("#linkPill").textContent = on ? (S.faceName !== undefined ? "online" : "Pi only") : "offline";
+  $("#linkPill").className = "pill " + (on ? "on" : "bad");
+  $("#banner").classList.toggle("show", !on);
+  if (text) $("#bannerText").textContent = text;
+}
+function addLog(line) {
+  const pre = $("#log"); pre.textContent += line + "\n";
+  if (pre.textContent.length > 30000) pre.textContent = pre.textContent.slice(-20000);
+}
+async function loadState() {
+  const s = await api("/api/state", undefined, {quiet: true, key: "state", timeout: 5000});
+  if (!s._ok) return false;
+  S = s.status || {}; faces = s.faces || [];
+  $("#log").textContent = ""; (s.log || []).slice(-150).forEach(e => addLog(e.line));
+  renderFaces(); renderMedia();
+  setOnline(true);
+  if (!s.connected) toast("The Pi is up but the head isn't answering yet");
+  return true;
+}
+function connect(now) {
+  clearTimeout(retryT);
+  if (es) { es.close(); es = null; }
+  $("#bannerText").textContent = "Looking for the head… (join its Wi-Fi \"ProtoPanda\" or the same network as the Pi)";
+  loadState().then(ok => {
+    if (!ok) { setOnline(false); retryT = setTimeout(connect, now ? 1500 : 4000); return; }
+    api("/api/media?head=1", undefined, {quiet: true}).then(j => { if (j.library) { media = j; renderMedia(); } });
+    if (tab === "radio") loadSdr();
+    loadUpd();
+    es = new EventSource("/events");
+    lastMsg = Date.now();
+    const on = (n, f) => es.addEventListener(n, e => { lastMsg = Date.now(); f(JSON.parse(e.data)); });
+    on("status", d => { S = d; if (!online) setOnline(true); renderStatus(); renderMedia(); if (upd && d.fw !== upd.fw) { upd.fw = d.fw; renderUpd(); } });
+    on("media", d => { media = d; renderMedia(); });
+    on("media_error", d => toast(d.error));
+    on("faces", d => { faces = d; renderFaces(); });
+    on("log", d => addLog(d.line));
+    on("link", d => { if (!d.connected) toast("The head stopped answering"); });
+    on("update", d => { upd = d; renderUpd(); });
+    on("sdr", d => { if (tab !== "radio") return; drawSdr(d.frame); if (sdr && d.planes != null) { sdr.planes = d.planes; renderSdr(); } });
+    es.onerror = () => { setOnline(false, "Lost the head, reconnecting…"); es.close(); es = null; retryT = setTimeout(connect, 2500); };
+  });
+}
+// iOS freezes pages in the background: reconnect as soon as the app is opened again
+document.addEventListener("visibilitychange", () => { if (!document.hidden && (!es || Date.now() - lastMsg > 20000)) connect(true); });
+window.addEventListener("pageshow", e => { if (e.persisted) connect(true); });
+setInterval(() => { if (es && Date.now() - lastMsg > 40000) connect(true); if (tab === "radio" && !document.hidden) loadSdr(); }, 5000);
+
+const cv = $("#sdrView"), g = cv.getContext("2d"), img = g.createImageData(64, 32);
+function drawSdr(b64) {
+  const raw = atob(b64);
+  for (let i = 0, j = 0; i < raw.length && j < img.data.length; i += 3, j += 4) {
+    img.data[j] = raw.charCodeAt(i); img.data[j + 1] = raw.charCodeAt(i + 1); img.data[j + 2] = raw.charCodeAt(i + 2); img.data[j + 3] = 255;
+  }
+  g.putImageData(img, 0, 0);
+}
+
+renderFaces(); renderMedia(); showTab(tab); connect(true);
+</script>
+<script src="/app/wifi.js"></script>
+</body>
+</html>
