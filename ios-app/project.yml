@@ -1,0 +1,56 @@
+# XcodeGen spec: `xcodegen generate` turns this into ProtoPanda.xcodeproj.
+# CI (.github/workflows/ios-app.yml) does that on a GitHub macOS runner and builds an unsigned .ipa.
+name: ProtoPanda
+options:
+  bundleIdPrefix: com.protopanda
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    TARGETED_DEVICE_FAMILY: "1,2"
+targets:
+  ProtoPanda:
+    type: application
+    platform: iOS
+    sources:
+      - path: ProtoPanda
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.protopanda.remote
+        PRODUCT_NAME: ProtoPanda
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+    info:
+      path: ProtoPanda/Info.plist
+      properties:
+        CFBundleDisplayName: ProtoPanda
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
+           UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIStatusBarStyle: UIStatusBarStyleLightContent
+        UIUserInterfaceStyle: Dark
+        UIRequiresFullScreen: true
+        # The Pi speaks plain http on the local network (proto.local / 10.42.0.1): no HTTPS needed.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: ProtoPanda talks to your head's Raspberry Pi on your Wi-Fi or its hotspot.
+        NSBonjourServices: [_http._tcp]
+        NSPhotoLibraryUsageDescription: Pick GIFs, pictures and videos to show on the head.
+        NSCameraUsageDescription: The camera mirror shows your face on the visor, made into 64x32 pixels on the phone.
+        NSLocationWhenInUseUsageDescription: Centres the planes radar on where you are.
+        NSMicrophoneUsageDescription: The music visualizer listens to sound around you and draws it on the head. Nothing is recorded or saved.

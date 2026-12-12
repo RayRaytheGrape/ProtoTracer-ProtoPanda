@@ -18,6 +18,9 @@
 
 #include <Arduino.h>
 #include "BoardPins.h" // all board GPIOs (-D PROTOPANDA selects the Proto Panda map)
+#ifndef STATUS_NEOPIXEL_COUNT
+#define STATUS_NEOPIXEL_COUNT 1
+#endif
 #include <string>
 
 uint8_t maxBrightness = 50;
@@ -38,6 +41,10 @@ uint8_t maxAccentBrightness = 100;
 #include "Peripherals/SdImport.h" // face/animation files from the SD card (Proto Panda)
 #ifdef PROTOPANDA
 #include "Display/OledMenu.h" // Proto Panda style OLED menu driven by the remote
+#include "Peripherals/PiLink.h" // JSON commands from the Pi companion over the serial port
+#define PANEL_GAME_ACTIVE() Games::Active()
+#else
+#define PANEL_GAME_ACTIVE() false
 #endif
 #include <Adafruit_NeoPixel.h>
 #if defined(__has_include)
@@ -335,10 +342,10 @@ void GestureBusRecovery()
 // Controller selection per target
 #if defined(TASESP32S3)
 TasESP32S3KitV1 controller = TasESP32S3KitV1(maxBrightness);
-Adafruit_NeoPixel nowpixels(1, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel nowpixels(STATUS_NEOPIXEL_COUNT, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #elif defined(TASESP32P4)
 TasESP32P4KitV0 controller = TasESP32P4KitV0(maxBrightness);
-Adafruit_NeoPixel nowpixels(1, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel nowpixels(STATUS_NEOPIXEL_COUNT, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #endif
 
 JsonDrivenProtogenAnimation animation = JsonDrivenProtogenAnimation();
@@ -595,13 +602,14 @@ static void DoWifiTeardownAndBleInit()
   }
   sAlreadyDone = true;
 
-  Serial.println("[INFO] Shutting down WiFi to free memory for BLE...");
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_OFF);
-  delay(200);
-
-  server.reset();
-  server.end();
+  if (WiFi.getMode() != WIFI_OFF) {  // offline boot never starts WiFi
+    Serial.println("[INFO] Shutting down WiFi to free memory for BLE...");
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    delay(200);
+    server.reset();
+    server.end();
+  }
   Serial.printf("[INFO] WiFi + HTTP server off — intFree=%u largestBlk=%u psramFree=%u\n",
                 GetFreeInternalDRAM(), GetLargestFreeInternalBlock(), GetFreePSRAM());
 
@@ -618,6 +626,7 @@ static void DoWifiTeardownAndBleInit()
   if (BLEDevice::getInitialized()) BleRemote::Begin();  // no-op unless BLE_REMOTE_ENABLED
 #ifdef PROTOPANDA
   OledMenu::Begin(display, [](uint8_t i) { return animation.ExpressionNameForDisplay(i); });  // also loads saved settings
+  PiLink::Begin();
 #endif
   protogc::ProtoGC::collectLight("post-ble-init");
   Serial.println("[INFO] BLE initialised");
@@ -637,7 +646,17 @@ void setup()
   // On a shared 5 V rail the ESP32 boots faster than the panels, which can leave the system dead until power-cycled.
   // Change with -D STARTUP_DELAY_MS=<ms>; 0 disables it.
 #ifndef STARTUP_DELAY_MS
+#ifdef PROTOPANDA
+#define STARTUP_DELAY_MS 1000  // faster boot; raise again if the panels ever stay dark after power-on
+#else
 #define STARTUP_DELAY_MS 2000
+#endif
+#endif
+#ifdef PROTOPANDA
+  // Faster boot: drop splash-screen pauses (they only held text on the OLED).
+  #define BOOT_PAUSE(ms) do {} while (0)
+#else
+  #define BOOT_PAUSE(ms) delay(ms)
 #endif
 #if STARTUP_DELAY_MS > 0
   delay(STARTUP_DELAY_MS);
@@ -658,7 +677,13 @@ void setup()
 
   pinMode(OTA_BTN, INPUT_PULLUP);
   if (BACKLIGHT_PIN >= 0) pinMode(BACKLIGHT_PIN, OUTPUT);  // LED/backlight — set early to avoid GPIO spam before Menu::Initialize
+#ifdef PROTOPANDA
+  // Pi companion link: faster console so the Pi can stream media frames (PiLink.h).
+  Serial.setRxBufferSize(2048);
+  Serial.begin(PI_LINK_BAUD);
+#else
   Serial.begin(115200);
+#endif
 #if ARDUINO_USB_CDC_ON_BOOT
   // USB attachment does not imply that a host is consuming the console.
   // FIX: a timeout of 0 makes HWCDC::write() spin forever when the USB host looks
@@ -725,6 +750,17 @@ void setup()
   // HUB75 boot tests, asset checks and the factory indicator delay.
   const bool fsReady = RemoteFileSync::EnsureFsMounted();
   if (fsReady) SdImport::Run();  // no-op unless BoardPins.h defines SD pins
+#ifdef PROTOPANDA
+  PiLink::setColorOrder = [](const char *order) {
+    String o(order);
+    o.toUpperCase();
+    if (o.indexOf('R') < 0 || o.indexOf('G') < 0 || o.indexOf('B') < 0) return false;
+    userConfig.hub75_color_order = o;
+    return SaveUserConfig(userConfig);
+  };
+#endif
+  MediaService::card = SdImport::Card();  // saved clips go to the SD card when one is mounted
+  MediaService::cardFree = SdImport::FreeBytes;
   const bool hadLocalUserConfig = fsReady && LittleFS.exists(kUserConfigPath);
   Serial.printf("[REGISTER] Boot config=%u\n", unsigned(hadLocalUserConfig));
 
@@ -761,7 +797,7 @@ void setup()
     else
     {
       display->println(TXT("Starting...", "启动中..."));
-      delay(1000);
+      BOOT_PAUSE(1000);
     }
   }
 
@@ -843,7 +879,7 @@ void setup()
     display->println(TXT("Device ID:", "设备ID:"));
     display->println(userConfig.device_id);
     display->display();
-    delay(1500);
+    BOOT_PAUSE(1500);
   }
 
   if (digitalRead(OTA_BTN) == LOW)
@@ -924,13 +960,14 @@ void setup()
     }
   }
 
-  WiFi.mode(WIFI_AP_STA);
-  delay(200); // Let RF calibration settle before NetWizard AP start
-
   // Offline boot: skip WiFi connect / internet probe / downloads. The face and animation
   // are already on the board and the device is controlled over Bluetooth.
   // Set kForceOfflineBoot to false to restore the original WiFi / NetWizard / update flow.
   static constexpr bool kForceOfflineBoot = true;
+  if (!kForceOfflineBoot) {  // offline boot never needs the radio: skip RF calibration + teardown
+    WiFi.mode(WIFI_AP_STA);
+    delay(200); // Let RF calibration settle before NetWizard AP start
+  }
   bool wifiConnected = kForceOfflineBoot ? false : ConnectWifiWithNetWizard(userConfig, server, 15000, display, gRegistrationDisplayHeld);
   RefreshRegistrationDisplay(true);
 
@@ -1117,7 +1154,7 @@ void setup()
       startupDisplay->println(TXT("Network unavailable", "网络不可用"));
       startupDisplay->println(TXT("Using local files", "使用本地文件"));
       startupDisplay->display();
-      delay(1200);
+      BOOT_PAUSE(1200);
     }
   }
   else
@@ -1337,7 +1374,7 @@ void setup()
 #ifndef VERBOSE_STARTUP
   if (display) display->progressBar(14, 50, 100, 8, 100);
 #endif
-  delay(1000);
+  BOOT_PAUSE(1000);
   if (display) display->clear();
 }
 
@@ -1446,7 +1483,9 @@ void loop()
     LedStrips::Update(millis());
 #ifdef PROTOPANDA
     BleRemote::Update([](BleRemote::Action a) { OledMenu::OnButton(a); });
+    HeadMotion::Tick();  // MPU6050 on the OLED's I2C bus (same task as the OLED drawing)
     OledMenu::Tick();
+    PiLink::Tick();
 #endif
   }
 
@@ -1618,7 +1657,7 @@ void loop()
   // the animation task and written by MenuUpdate; on ESP32-S3 aligned
   // word accesses are hardware-atomic, so stale-read is the worst case.
 
-  if (MediaService::Active()) {
+  if (MediaService::Active() || PANEL_GAME_ACTIVE()) {
     animation.MenuUpdate();
   } else {
 #if ANIM_RENDER_PIPELINE
@@ -1690,7 +1729,11 @@ void loop()
           }
       }
     }
-  } else controller.Render(animation.GetScene());
+  }
+#ifdef PROTOPANDA
+  else if (Games::Active()) Games::Frame(controller.GetCameras()[0]->GetPixelGroup()->GetColors());  // mini game owns the panels
+#endif
+  else controller.Render(animation.GetScene());
 #ifdef PRINTINFO
   if (profileFace && gProfileMaterial) profileFace->SetMaterial(originalMaterial);
 #endif

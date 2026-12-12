@@ -1,0 +1,722 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0b0f17">
+<title>ProtoPanda</title>
+<style>
+  :root { --bg:#0b0f17; --card:#151b27; --line:#263044; --text:#e8edf6; --dim:#8b97ad; --acc:#3ad6c4; --warn:#ff6b6b; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 -apple-system, system-ui, sans-serif;
+         padding:env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 24px); }
+  header { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 0 8px; display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:18px; margin:0; flex:1; }
+  .pill { font-size:12px; padding:3px 8px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); }
+  .pill.on { color:#062; background:var(--acc); border-color:var(--acc); }
+  .pill.bad { color:#fff; background:var(--warn); border-color:var(--warn); }
+  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin:10px 0; }
+  section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; }
+  .now { font-size:24px; font-weight:600; }
+  .sub { color:var(--dim); font-size:13px; }
+  button { font:inherit; color:var(--text); background:#1d2535; border:1px solid var(--line); border-radius:10px; padding:10px 6px; }
+  button:active { background:#2a3550; }
+  button.sel { background:var(--acc); color:#04201c; border-color:var(--acc); font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .grid4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
+  .cross { display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 52px); gap:6px; }
+  .cross button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .row { display:flex; align-items:center; gap:10px; margin:8px 0; }
+  .row label { flex:0 0 92px; color:var(--dim); font-size:13px; }
+  input[type=range] { flex:1; accent-color:var(--acc); height:28px; }
+  .val { width:44px; text-align:right; font-variant-numeric:tabular-nums; color:var(--dim); font-size:13px; }
+  .swatches { display:grid; grid-template-columns:repeat(10, 1fr); gap:5px; }
+  .sw { aspect-ratio:1; border-radius:8px; border:2px solid transparent; padding:0; }
+  .sw.sel { border-color:#fff; }
+  .seg { display:flex; gap:6px; } .seg button { flex:1; }
+  .meter { flex:1; height:10px; background:#0e131d; border-radius:99px; overflow:hidden; }
+  .meter i { display:block; height:100%; width:0; background:var(--acc); transition:width .1s; }
+  pre { background:#06090f; border-radius:10px; padding:8px; height:260px; overflow:auto; font:11px/1.35 ui-monospace, Menlo, monospace; margin:0; white-space:pre-wrap; word-break:break-all; }
+  .small { font-size:12px; color:var(--dim); }
+  details summary { cursor:pointer; color:var(--dim); font-size:13px; margin:4px 0; }
+  .hidden { display:none; }
+  .lib { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .item { background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:4px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+  .item.sel { border-color:var(--acc); }
+  .item { position:relative; }
+  .item.loading::after { content:""; position:absolute; left:50%; top:22%; width:22px; height:22px; margin-left:-11px;
+    border:3px solid rgba(255,255,255,.25); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  .spin { display:inline-block; width:12px; height:12px; border:2px solid rgba(255,255,255,.25); border-top-color:var(--acc);
+    border-radius:50%; animation:spin .8s linear infinite; vertical-align:-1px; margin-right:6px; }
+  button { transition:transform .06s; } button:active { transform:scale(.96); }
+  .thumb { width:100%; aspect-ratio:2/1; object-fit:contain; background:#000; border-radius:6px; image-rendering:pixelated; }
+  .item .nm { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .item .acts { display:flex; gap:4px; } .item .acts button { flex:1; padding:6px 2px; font-size:12px; }
+  input[type=text] { font:inherit; color:var(--text); background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:9px; flex:1; min-width:0; }
+  button.busy { opacity:.6; position:relative; color:transparent !important; }
+  button.busy::after { content:""; position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px 0 0 -7px;
+    border:2px solid rgba(255,255,255,.3); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
+  button.sel.busy::after { border-color:rgba(0,0,0,.25); border-top-color:#04201c; }
+  .bar { height:6px; background:#0e131d; border-radius:99px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--acc); width:0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>ProtoPanda</h1>
+  <a href="/app/" class="pill" style="text-decoration:none;color:var(--acc)">iPhone app</a>
+  <span id="remote" class="pill">remote</span>
+  <span id="link" class="pill bad">offline</span>
+</header>
+
+<section>
+  <div class="now" id="faceName">–</div>
+  <div class="sub" id="nowSub">waiting for the ESP…</div>
+</section>
+
+<section>
+  <h2>Media</h2>
+  <div class="row" style="margin-top:0"><div class="sub" id="mediaNow" style="flex:1">Nothing playing</div><button id="mediaStop" style="padding:8px 14px">Stop</button></div>
+  <div class="seg" style="margin-bottom:6px">
+    <button data-fit="fit" class="sel">Fit</button><button data-fit="fill">Fill</button><button data-fit="stretch">Stretch</button>
+  </div>
+  <div class="seg" style="margin-bottom:8px">
+    <button data-rot="0" class="sel">0°</button><button data-rot="90">90°</button><button data-rot="180">180°</button><button data-rot="270">270°</button><button id="mirror">Mirror</button><button id="enhance" title="More colour, sharper, smooth gradients">Enhance</button>
+  </div>
+  <label class="small">Add GIFs, pictures or videos:</label>
+  <input type="file" id="mediaFile" accept="image/*,video/*,.gif,.webp,.mp4,.mov,.webm,.mkv" multiple style="margin:4px 0 8px;width:100%">
+  <div class="bar hidden" id="upBar"><i></i></div>
+  <div class="lib" id="mediaLib"></div>
+  <div class="small" style="margin-top:6px">▶ plays it from the Pi. ⇩ saves it onto the head so it works with the Pi off (videos are trimmed to fit).</div>
+  <div class="row"><input type="text" id="mediaText" placeholder="Scrolling text…" maxlength="200"><input type="color" id="mediaColor" value="#3ad6c4" style="width:44px;height:40px;border:0;background:none"><button id="mediaTextGo" style="padding:9px 14px">Show</button></div>
+  <h2 style="margin-top:14px">On the head <span id="headStore" class="small"></span></h2>
+  <button id="saveAll" style="width:100%;margin-bottom:8px">Copy whole library to the head</button>
+  <div class="grid" id="headClips"></div>
+  <div class="bar hidden" id="jobBar"><i></i></div>
+  <div class="sub" id="jobInfo"></div>
+  <details style="margin-top:8px"><summary>Face &amp; animation files</summary>
+    <div class="small" style="margin:6px 0">Copies face.json / animation.json onto the head's SD card (or its flash if no card), then restarts it.</div>
+    <div class="row"><label>face.json</label><input type="file" id="syncFace" accept=".json"></div>
+    <div class="row"><label>animation.json</label><input type="file" id="syncAnim" accept=".json"></div>
+    <button id="syncGo" style="width:100%">Send to head</button>
+  </details>
+</section>
+
+<section>
+  <h2>Favourites</h2>
+  <div class="cross">
+    <span></span><button data-fav="0">–</button><span></span>
+    <button data-fav="3">–</button><button id="randomFace">Random</button><button data-fav="1">–</button>
+    <span></span><button data-fav="2">–</button><span></span>
+  </div>
+  <details><summary>Change favourites</summary>
+    <div class="small">Pick a slot, then tap a face below.</div>
+    <div class="seg" style="margin-top:6px">
+      <button data-favslot="0">Up</button><button data-favslot="1">Right</button><button data-favslot="2">Down</button><button data-favslot="3">Left</button>
+    </div>
+  </details>
+</section>
+
+<section>
+  <h2>Faces</h2>
+  <div class="grid" id="faces"></div>
+</section>
+
+<section>
+  <h2>Panels</h2>
+  <div class="row"><label>Brightness</label><input id="bright" type="range" min="10" max="255"><span class="val" id="brightV"></span></div>
+  <div class="row"><label>Mic mouth</label><div class="seg" style="flex:1"><button data-mic="1">On</button><button data-mic="0">Off</button></div></div>
+  <div class="row"><label>Mic level</label><div class="meter"><i id="micBar"></i></div></div>
+  <div class="row"><label>Boop</label><div class="seg" style="flex:1"><button data-boop="1">On</button><button data-boop="0">Off</button></div></div>
+  <div class="row"><label>Fan</label><input id="fan" type="range" min="0" max="10"><span class="val" id="fanV"></span></div>
+  <details style="margin-top:8px"><summary>Colours look wrong?</summary>
+    <div class="small" style="margin:6px 0">Tap Colour test: the panels should show <b style="color:#f55">red</b> | <b style="color:#5f5">green</b> | <b style="color:#59f">blue</b> from left to right. Pick the colours you actually see, in that order, and apply. The head restarts with the fix for faces, games and media alike.</div>
+    <div class="row"><button id="testCard" style="flex:1">Colour test</button>
+      <select id="colorOrder" style="flex:1;font:inherit;color:var(--text);background:#1d2535;border:1px solid var(--line);border-radius:10px;padding:9px">
+        <option value="RGB">red green blue (normal)</option><option value="RBG">red blue green</option><option value="GRB">green red blue</option>
+        <option value="GBR">green blue red</option><option value="BRG">blue red green</option><option value="BGR">blue green red</option></select></div>
+    <button id="colorApply" style="width:100%">Apply &amp; restart head</button>
+  </details>
+</section>
+
+<section>
+  <h2>LED strips</h2>
+  <div class="seg"><button data-side="both" class="sel">Both</button><button data-side="left">Left</button><button data-side="right">Right</button></div>
+  <div class="grid" style="margin-top:8px" id="modes"></div>
+  <div class="swatches" style="margin-top:8px" id="swatches"></div>
+  <div class="row"><label>LED brightness</label><input id="ledBright" type="range" min="0" max="255"><span class="val" id="ledBrightV"></span></div>
+</section>
+
+<section>
+  <h2>Games &amp; remote</h2>
+  <div class="grid">
+    <button data-game="snake">Snake</button><button data-game="breakout">Breakout</button><button data-game="tetris">Tetris</button><button data-game="slots">Slots</button>
+  </div>
+  <div class="sub" id="gameInfo" style="margin:8px 0">Not playing</div>
+  <div class="cross">
+    <button data-btn="back">Back</button><button data-btn="up">▲</button><span></span>
+    <button data-btn="left">◀</button><button data-btn="ok">OK</button><button data-btn="right">▶</button>
+    <span></span><button data-btn="down">▼</button><button id="stopGame">Stop</button>
+  </div>
+  <div class="small" style="margin-top:6px">These buttons act exactly like the Bluetooth remote, so they drive the OLED menu too.</div>
+</section>
+
+<section id="radio">
+  <h2>Radio (SDR)</h2>
+  <canvas id="sdrView" width="64" height="32" style="width:100%;image-rendering:pixelated;background:#000;border-radius:8px"></canvas>
+  <div class="row"><span class="now" id="sdrFreq" style="flex:1">–</span><span class="pill" id="sdrState">off</span></div>
+  <div class="sub" id="sdrSub">Plug an RTL-SDR into the hub, or try it with demo signals.</div>
+  <div class="seg" style="margin-top:8px"><button id="sdrStart">Start</button><button id="sdrStop">Stop</button><button id="sdrListen" data-nobusy>Listen</button></div>
+  <div class="grid" style="margin-top:8px" id="sdrPresets"></div>
+  <div class="row"><label>Tune (MHz)</label><input id="sdrMhz" type="number" step="0.025" inputmode="decimal" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:#0e131d;color:var(--text)"></div>
+  <div class="seg"><button data-step="-0.2">−200k</button><button data-step="-0.025">−25k</button><button data-step="0.025">+25k</button><button data-step="0.2">+200k</button></div>
+  <div class="row"><label>View</label><div class="seg" style="flex:1"><button data-view="both">Both</button><button data-view="waterfall">Waterfall</button><button data-view="spectrum">Bars</button><button data-view="radar">Planes</button></div></div>
+  <div class="row"><label>Sound</label><div class="seg" style="flex:1"><button data-audio="wfm">FM</button><button data-audio="nfm">NFM</button><button data-audio="am">AM</button></div></div>
+  <div class="row"><label>Colours</label><div class="seg" style="flex:1"><button data-theme="turbo">Rainbow</button><button data-theme="fire">Fire</button><button data-theme="ice">Ice</button><button data-theme="mono">Cyan</button></div></div>
+  <div class="row"><label>Zoom</label><div class="seg" style="flex:1"><button data-zoom="1">1×</button><button data-zoom="2">2×</button><button data-zoom="4">4×</button></div></div>
+  <div class="row"><label>Contrast</label><input id="sdrRange" type="range" min="15" max="70"><span class="val" id="sdrRangeV"></span></div>
+  <div class="row"><label>Speed</label><input id="sdrSpeed" type="range" min="1" max="30"><span class="val" id="sdrSpeedV"></span></div>
+  <div class="row"><label>On panels</label><div class="seg" style="flex:1"><button data-panels="1">Yes</button><button data-panels="0">Page only</button></div></div>
+  <details><summary>Planes radar position and compass</summary>
+    <div class="small">The radar is centred on you. Tap to use this phone's location.</div>
+    <button id="sdrHere" style="width:100%;margin-top:6px">Use my location</button>
+    <div class="row"><label>Head turn</label><div class="seg" style="flex:1"><button data-turn="1">Turns with me</button><button data-turn="0">North up</button></div></div>
+    <div class="small" id="sdrHdg">No head sensor (MPU6050/MPU9250) seen yet.</div>
+    <div class="seg" style="margin-top:6px"><button id="sdrNorth">I'm facing north</button><button id="sdrRecenter">Recenter</button></div>
+    <div id="cmpBox" style="margin-top:10px">
+      <div class="small" id="cmpInfo"></div>
+      <div id="cmpRun" style="display:none;margin-top:6px">
+        <div class="small" id="cmpRunText"></div>
+        <div style="height:8px;background:#0006;border-radius:4px;margin:6px 0"><div id="cmpBar" style="height:8px;width:0;background:#3ad29f;border-radius:4px;transition:width .3s"></div></div>
+      </div>
+      <div class="seg" style="margin-top:6px"><button id="cmpCal">Calibrate compass</button><button id="cmpFinish" style="display:none">Finish now</button><button id="cmpCancel" style="display:none">Cancel</button><button id="cmpClear">Forget</button></div>
+    </div>
+  </details>
+</section>
+
+<section id="wifi">
+  <h2>Wi-Fi</h2>
+  <div id="wifiBox"></div>
+</section>
+
+<section id="update">
+  <h2>Update</h2>
+  <div class="sub" id="updVer">Pi – · ESP –</div>
+  <div class="seg" style="margin-top:8px">
+    <button id="updCheck">Check for updates</button><button id="updOnline" class="sel">Update from GitHub</button>
+  </div>
+  <div class="small" id="updLatest" style="margin:6px 0"></div>
+  <div class="small" style="margin:8px 0 4px">No internet (hotspot)? Get the <b>.ppu</b> file on your phone from
+    <a id="updRelLink" href="#" target="_blank" style="color:var(--acc)">the releases page</a>, then pick it here:</div>
+  <input type="file" id="updFile" accept=".ppu,.gz,.tgz,.bin,application/gzip,application/octet-stream">
+  <button id="updUpload" style="width:100%;margin-top:6px">Install this file</button>
+  <label class="small" style="display:block;margin-top:6px"><input type="checkbox" id="updForce"> Reinstall even if it's the same version</label>
+  <div class="sub" id="updState" style="margin-top:8px"></div>
+  <div class="bar hidden" id="updBar"><i></i></div>
+  <details style="margin-top:8px"><summary>Last update log</summary><pre id="updLog" style="height:180px"></pre></details>
+  <details style="margin-top:4px"><summary>Flash a firmware .bin by hand</summary>
+  <input type="file" id="fw" accept=".bin" style="margin-top:6px">
+  <div class="seg" style="margin-top:8px">
+    <button data-fwmode="update" class="sel">Update (0x10000)</button><button data-fwmode="full">Full image (0x0)</button>
+  </div>
+  <div class="small" style="margin:6px 0">Update keeps your settings. Full image erases them; use it only for a first install or when the faces changed.</div>
+  <button id="flashBtn" style="width:100%">Flash ESP</button>
+  <div class="sub" id="flashState" style="margin-top:6px"></div>
+  </details>
+</section>
+
+<section>
+  <h2>Serial log</h2>
+  <div class="seg" style="margin-bottom:6px"><button id="logPause">Pause</button><button id="logClear">Clear</button></div>
+  <pre id="log"></pre>
+</section>
+
+<section class="small" id="sys">–</section>
+
+<script>
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+
+// ── spam-tap guard ──
+// One request per button at a time: a tapped button shows a spinner and ignores taps until the
+// Pi answers (or 20 s pass). Quick double taps (< 350 ms) are dropped. Identical requests that
+// are already on their way are shared instead of sent again. Remote/game buttons stay rapid-fire.
+const busyKeys = new Set();
+const keyOf = b => b.id ? "#" + b.id : Object.entries(b.dataset).map(([k, v]) => k + "=" + v).join("&");
+function setBusy(b, on) {
+  const k = keyOf(b); if (!k) return;
+  if (on) busyKeys.add(k); else busyKeys.delete(k);
+  reapplyBusy();
+}
+function reapplyBusy() {     // lists are redrawn often; keep the spinner on the redrawn button
+  $$("button").forEach(b => { const on = busyKeys.has(keyOf(b)); b.classList.toggle("busy", on); b.setAttribute("aria-busy", on); });
+}
+let tapEl = null;
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const rapid = b.matches("[data-btn]") || b.hasAttribute("data-nobusy");
+  if (!rapid) {
+    const now = Date.now();
+    if (busyKeys.has(keyOf(b)) || now - (b._tapAt || 0) < 350) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    b._tapAt = now;
+  }
+  tapEl = rapid ? null : b; setTimeout(() => { tapEl = null; }, 0);
+  // run the button's own handler here so we can keep it busy until its work is done
+  if (!rapid && typeof b.onclick === "function") {
+    e.stopImmediatePropagation();
+    const ret = b.onclick.call(b, e);
+    if (ret && typeof ret.then === "function") {
+      setBusy(b, true);
+      const t = setTimeout(() => setBusy(b, false), 20000);
+      ret.finally(() => { clearTimeout(t); setTimeout(() => setBusy(b, false), 150); });
+    }
+  }
+}, true);
+const rawFetch = window.fetch.bind(window), inflight = new Map();
+let reqN = 0;
+window.fetch = (url, opts = {}) => {
+  const method = (opts.method || "GET").toUpperCase();
+  if (method === "GET") return rawFetch(url, opts);
+  const key = typeof opts.body === "string" ? method + " " + url + " " + opts.body : null;
+  if (key && inflight.has(key)) return inflight.get(key).then(r => r.clone());
+  const el = tapEl; if (el) setBusy(el, true);
+  const headers = Object.assign({"X-Req-Id": Date.now().toString(36) + "-" + (++reqN)}, opts.headers || {});
+  const p = rawFetch(url, Object.assign({}, opts, {headers})).finally(() => {
+    if (key) inflight.delete(key);
+    if (el) setTimeout(() => setBusy(el, false), 150);
+  });
+  if (key) inflight.set(key, p);
+  return p.then(r => r.clone());
+};
+let status = {}, faces = [], ledSide = "both", fwMode = "update", favSlot = -1, logPaused = false;
+const MODES = ["off","pride","solid","breathe","audio"];
+const HUES = [0,20,40,60,80,100,120,140,160,180,200,220,240,260,280,300,320,340];
+
+async function cmd(obj) {
+  try {
+    const r = await fetch("/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(obj)});
+    if (!r.ok) { const j = await r.json().catch(()=>({})); if (!j.busy) toast(j.error || "failed"); }
+  } catch (e) { toast("Pi not reachable"); }
+}
+function toast(t) { $("#nowSub").textContent = t; }
+
+function renderFaces() {
+  const box = $("#faces"); box.innerHTML = "";
+  faces.forEach((n, i) => {
+    const b = document.createElement("button"); b.textContent = n; b.dataset.face = i;
+    b.onclick = () => {
+      if (favSlot >= 0) { cmd({cmd:"fav", slot:favSlot, i}); favSlot = -1; $$("[data-favslot]").forEach(x=>x.classList.remove("sel")); }
+      else cmd({cmd:"face", i});
+    };
+    box.appendChild(b);
+  });
+  reapplyBusy();
+  renderStatus();
+}
+
+function renderStatus() {
+  const s = status;
+  if (s.faceName !== undefined) {
+    $("#faceName").textContent = s.faceName;
+    $("#nowSub").textContent = `Face ${s.face+1}/${s.faces} · ${s.fps?.toFixed?.(0) ?? "?"} fps`;
+  }
+  $$("#faces button").forEach(b => b.classList.toggle("sel", +b.dataset.face === s.face));
+  (s.fav || []).forEach((f, k) => { const b = $(`[data-fav="${k}"]`); if (b) { b.textContent = faces[f] || `#${f+1}`; b.classList.toggle("sel", f === s.face); } });
+  if (document.activeElement !== $("#bright") && s.bright !== undefined) { $("#bright").value = s.bright; }
+  $("#brightV").textContent = Math.round(($("#bright").value / 255) * 100) + "%";
+  if (document.activeElement !== $("#fan") && s.fan !== undefined) $("#fan").value = s.fan;
+  $("#fanV").textContent = $("#fan").value == 0 ? "off" : $("#fan").value * 10 + "%";
+  if (document.activeElement !== $("#ledBright") && s.ledBright !== undefined) $("#ledBright").value = s.ledBright;
+  $("#ledBrightV").textContent = Math.round(($("#ledBright").value / 255) * 100) + "%";
+  $$("[data-mic]").forEach(b => b.classList.toggle("sel", (b.dataset.mic === "1") === !!s.mic));
+  $$("[data-boop]").forEach(b => b.classList.toggle("sel", (b.dataset.boop === "1") === !!s.boop));
+  $("#micBar").style.width = Math.round((s.micLevel || 0) * 100) + "%";
+  const led = s.led ? s.led[ledSide === "right" ? 1 : 0] : null;
+  $$("#modes button").forEach(b => b.classList.toggle("sel", led && b.dataset.mode === led.mode));
+  $$("#swatches button").forEach(b => b.classList.toggle("sel", led && +b.dataset.hue === led.hue));
+  $("#remote").className = "pill" + (s.remote ? " on" : "");
+  $("#gameInfo").textContent = s.game ? `${s.game}: score ${s.score}${s.gameOver ? " · game over (OK = again)" : ""}` : "Not playing";
+  if (s.uptime !== undefined) $("#sys").textContent = `Firmware ${s.fw} · up ${Math.floor(s.uptime/3600)}h${String(Math.floor(s.uptime/60)%60).padStart(2,"0")}m · internal RAM ${(s.ram/1024).toFixed(1)} KB`;
+}
+
+function setLink(on) { const l = $("#link"); l.textContent = on ? "online" : "offline"; l.className = "pill " + (on ? "on" : "bad"); }
+
+function addLog(line) {
+  if (logPaused) return;
+  const pre = $("#log"), atBottom = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 20;
+  pre.textContent += line + "\n";
+  if (pre.textContent.length > 60000) pre.textContent = pre.textContent.slice(-40000);
+  if (atBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+// build static controls
+MODES.forEach(m => { const b = document.createElement("button"); b.textContent = m[0].toUpperCase()+m.slice(1); b.dataset.mode = m;
+  b.onclick = () => cmd({cmd:"led", side:ledSide, mode:m}); $("#modes").appendChild(b); });
+HUES.concat([360]).forEach(h => { const b = document.createElement("button"); b.className = "sw"; b.dataset.hue = h;
+  b.style.background = h === 360 ? "#fff" : `hsl(${h},100%,50%)`;
+  b.onclick = () => cmd({cmd:"led", side:ledSide, hue: h === 360 ? "white" : h}); $("#swatches").appendChild(b); });
+$$("[data-side]").forEach(b => b.onclick = () => { ledSide = b.dataset.side; $$("[data-side]").forEach(x=>x.classList.toggle("sel", x===b)); renderStatus(); });
+$$("[data-fav]").forEach(b => b.onclick = () => { const f = (status.fav||[])[+b.dataset.fav]; if (f !== undefined) cmd({cmd:"face", i:f}); });
+$$("[data-favslot]").forEach(b => b.onclick = () => { favSlot = +b.dataset.favslot; $$("[data-favslot]").forEach(x=>x.classList.toggle("sel", x===b)); toast("Now tap a face for that slot"); });
+$("#randomFace").onclick = () => faces.length && cmd({cmd:"face", i:Math.floor(Math.random()*faces.length)});
+$$("[data-mic]").forEach(b => b.onclick = () => cmd({cmd:"mic", on: b.dataset.mic === "1"}));
+$$("[data-boop]").forEach(b => b.onclick = () => cmd({cmd:"boop", on: b.dataset.boop === "1"}));
+$$("[data-game]").forEach(b => b.onclick = () => cmd({cmd:"game", name:b.dataset.game}));
+$$("[data-btn]").forEach(b => b.onclick = () => cmd({cmd:"button", b:b.dataset.btn}));
+$("#stopGame").onclick = () => cmd({cmd:"game", stop:true});
+// sliders: wait for a pause in dragging, keep one request in flight and send only the latest value after it
+function slider(el, fn) {
+  let t, busy = false, next = null;
+  const go = async v => {
+    if (busy) { next = v; return; }
+    busy = true;
+    try { await fn(v); } catch (e) {}
+    busy = false;
+    if (next !== null) { const n = next; next = null; go(n); }
+  };
+  el.oninput = () => { renderStatus(); clearTimeout(t); t = setTimeout(() => go(+el.value), 120); };
+}
+slider($("#bright"), v => cmd({cmd:"bright", v}));
+slider($("#fan"), v => cmd({cmd:"fan", level:v}));
+slider($("#ledBright"), v => cmd({cmd:"led", side:"both", bright:v}));
+$$("[data-fwmode]").forEach(b => b.onclick = () => { fwMode = b.dataset.fwmode; $$("[data-fwmode]").forEach(x=>x.classList.toggle("sel", x===b)); });
+$("#flashBtn").onclick = async () => {
+  const f = $("#fw").files[0];
+  if (!f) return $("#flashState").textContent = "Choose a .bin file first.";
+  if (fwMode === "full" && !confirm("A full image erases saved settings and best scores. Continue?")) return;
+  $("#flashState").textContent = `Uploading ${(f.size/1048576).toFixed(1)} MB…`;
+  const r = await fetch(`/api/flash?mode=${fwMode}`, {method:"POST", body:f}).catch(() => null);
+  const j = r ? await r.json().catch(()=>({})) : {error:"Pi not reachable"};
+  $("#flashState").textContent = r && r.ok ? "Flashing… watch the log below." : (j.error || "failed");
+};
+// ── media ──
+let media = {library:[], head:{clips:[], builtins:[]}}, fit = "fit", pendingPlay = "";
+const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+async function mpost(path, body) {
+  const r = await fetch("/api/media/" + path, {method:"POST", body: body instanceof Blob ? body : JSON.stringify(body || {})}).catch(() => null);
+  const j = r ? await r.json().catch(() => ({})) : {error:"Pi not reachable"};
+  if (j.state) { media = j.state; renderMedia(); }
+  if ((!r || !r.ok) && !j.busy) toast(j.error || "failed");
+  return j;
+}
+function renderMedia() {
+  const playing = media.playing || (status.media && status.media !== "face" ? (status.mediaName || status.media) : "");
+  const loading = pendingPlay || media.loading;
+  $("#mediaNow").innerHTML = loading ? `<span class="spin"></span>Loading ${esc(loading)}…`
+    : esc(playing ? `Playing: ${playing}` + (media.streaming && media.fps ? ` · ${media.fps} fps` : "") : "Nothing playing");
+  $$("[data-rot]").forEach(b => b.classList.toggle("sel", +b.dataset.rot === (media.rotate || 0)));
+  $("#mirror").classList.toggle("sel", !!media.mirror);
+  $("#enhance").classList.toggle("sel", media.enhance !== false);
+  $("#mediaLib").innerHTML = media.library.map(it => `<div class="item${media.playing===it.name&&!loading?" sel":""}${loading===it.name?" loading":""}">
+      <img class="thumb" loading="lazy" src="/media/thumb/${encodeURIComponent(it.name)}" alt="">
+      <div class="nm">${esc(it.name)}</div>
+      <div class="acts"><button data-mplay="${esc(it.name)}">▶</button><button data-msave="${esc(it.name)}">⇩</button><button data-mdel="${esc(it.name)}">✕</button></div></div>`).join("")
+    || `<div class="small">No files yet.</div>`;
+  const h = media.head || {};
+  $("#headStore").textContent = h.slots ? `(${h.card ? "SD card" : "flash"}, ${((h.free_bytes||0)/1048576).toFixed(0)} MB free)` : "";
+  $("#headClips").innerHTML = (h.clips||[]).map(c => `<button data-hplay="${c.slot}" title="${c.bytes} bytes">${esc(c.name || ("clip " + c.slot))}</button><span></span><button data-hdel="${c.slot}">Delete</button>`).join("")
+    + (h.builtins||[]).map(b => `<button data-hbuilt="${esc(b)}">${esc(b)}</button>`).join("");
+  const job = media.job;
+  $("#jobBar").classList.toggle("hidden", !job);
+  if (job) { $("#jobBar i").style.width = (job.total ? 100 * (job.sent||0) / job.total : 5) + "%";
+    $("#jobInfo").textContent = `${job.kind === "save" ? "Saving" : "Sending"} ${job.name}: ${job.stage}…`; }
+  else if ($("#jobInfo").textContent.endsWith("…")) $("#jobInfo").textContent = "";
+  $("#saveAll").disabled = !!media.busy;
+  reapplyBusy();
+}
+$("#mediaLib").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.mplay) {
+    pendingPlay = b.dataset.mplay; renderMedia();          // show "loading" straight away
+    mpost("play", {name:b.dataset.mplay, fit}).finally(() => { pendingPlay = ""; renderMedia(); });
+  }
+  if (b.dataset.msave) mpost("save", {name:b.dataset.msave, fit}).then(j => j.ok && toast("Saving to the head…"));
+  if (b.dataset.mdel && confirm(`Delete ${b.dataset.mdel} from the Pi?`)) mpost("delete", {name:b.dataset.mdel});
+};
+$("#headClips").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  if (b.dataset.hplay) mpost("head/play", {slot:+b.dataset.hplay});
+  if (b.dataset.hbuilt) mpost("head/play", {builtin:b.dataset.hbuilt});
+  if (b.dataset.hdel && confirm("Delete this clip from the head?")) mpost("head/delete", {slot:+b.dataset.hdel});
+};
+$$("[data-rot]").forEach(b => b.onclick = () => { media.rotate = +b.dataset.rot; renderMedia(); mpost("orient", {rotate:+b.dataset.rot}); });
+$("#mirror").onclick = () => { media.mirror = !media.mirror; renderMedia(); mpost("orient", {mirror:media.mirror}); };
+$("#saveAll").onclick = () => mpost("save_all", {fit}).then(j => j.ok && toast("Copying everything to the head…"));
+$("#enhance").onclick = () => { media.enhance = media.enhance === false; renderMedia(); mpost("orient", {enhance:media.enhance}); };
+$$("[data-fit]").forEach(b => b.onclick = () => { fit = b.dataset.fit; $$("[data-fit]").forEach(x => x.classList.toggle("sel", x === b)); });
+$("#mediaStop").onclick = () => { pendingPlay = ""; media.loading = ""; media.playing = ""; renderMedia(); mpost("stop"); };
+$("#mediaTextGo").onclick = () => {
+  const c = $("#mediaColor").value; const rgb = [1,3,5].map(i => parseInt(c.substr(i,2),16));
+  if ($("#mediaText").value.trim()) mpost("text", {text:$("#mediaText").value, color:rgb, speed:30});
+};
+$("#mediaFile").onchange = async () => {
+  const files = [...$("#mediaFile").files];
+  if (!files.length) return;
+  $("#mediaFile").disabled = true;          // no second batch while this one uploads
+  $("#upBar").classList.remove("hidden");
+  for (const [i, f] of files.entries()) {
+    toast(`Uploading ${f.name} (${(f.size/1048576).toFixed(1)} MB)…`);
+    $("#upBar i").style.width = (100 * i / files.length) + "%";
+    await mpost("upload?name=" + encodeURIComponent(f.name), f);
+  }
+  $("#upBar").classList.add("hidden"); $("#mediaFile").value = ""; $("#mediaFile").disabled = false;
+  fetch("/api/media").then(r => r.json()).then(m => { media = m; renderMedia(); toast("Upload done"); });
+};
+$("#syncGo").onclick = async () => {
+  const face = $("#syncFace").files[0], anim = $("#syncAnim").files[0];
+  if (!face && !anim) return toast("Choose face.json and/or animation.json");
+  if (anim) { const r = await fetch(`/api/media/sync?target=animation&reboot=${face ? 0 : 1}`, {method:"POST", body:anim}).then(r=>r.json()).catch(()=>({error:"failed"}));
+    if (!r.ok) return toast(r.error || "failed"); }
+  if (face) { const r = await fetch("/api/media/sync?target=face&reboot=1", {method:"POST", body:face}).then(r=>r.json()).catch(()=>({error:"failed"}));
+    if (!r.ok) return toast(r.error || "failed"); }
+  toast("Sending to the head… it restarts when done.");
+};
+fetch("/api/media?head=1").then(r => r.json()).then(m => { media = m; renderMedia(); }).catch(() => {});
+
+$("#testCard").onclick = () => mpost("testcard");
+$("#colorApply").onclick = async () => {
+  const order = $("#colorOrder").value;
+  // what you saw is relative to the current fix, so combine the two
+  const cur = (status.colorOrder || "RGB").toUpperCase(), seen = order;
+  const combined = [0,1,2].map(i => seen["RGB".indexOf(cur[i])]).join("");
+  if (combined === cur && !confirm("That matches the current setting. Restart anyway?")) return;
+  await cmd({cmd:"colororder", v: combined});
+  toast(`Colour order ${combined} saved, the head is restarting…`);
+};
+$("#logPause").onclick = () => { logPaused = !logPaused; $("#logPause").textContent = logPaused ? "Resume" : "Pause"; };
+$("#logClear").onclick = () => $("#log").textContent = "";
+
+// initial state + live events
+fetch("/api/state").then(r => r.json()).then(s => {
+  setLink(s.connected); status = s.status || {}; faces = s.faces || [];
+  (s.log || []).forEach(e => addLog(e.line)); renderFaces();
+});
+function connectEvents() {
+  const es = new EventSource("/events");
+  es.addEventListener("status", e => { status = JSON.parse(e.data); setLink(true); renderStatus(); renderMedia(); });
+  es.addEventListener("media", e => { media = JSON.parse(e.data); renderMedia(); });
+  es.addEventListener("media_error", e => toast(JSON.parse(e.data).error));
+  es.addEventListener("faces", e => { faces = JSON.parse(e.data); renderFaces(); });
+  es.addEventListener("log", e => addLog(JSON.parse(e.data).line));
+  es.addEventListener("link", e => setLink(JSON.parse(e.data).connected));
+  es.addEventListener("flash", e => { const st = JSON.parse(e.data).state;
+    $("#flashState").textContent = st === "running" ? "Flashing…" : st === "ok" ? "Done. The ESP is restarting." : "Flash failed, see the log."; });
+  es.onerror = () => { setLink(false); es.close(); setTimeout(connectEvents, 3000); };
+}
+connectEvents();
+
+// ── one-click update ──
+(() => {
+  let upd = null, waitBack = 0;
+  const show = (t) => $("#updState").textContent = t;
+  function render() {
+    if (!upd) return;
+    $("#updVer").textContent = `Pi ${upd.pi} · ESP ${status.fw || upd.fw || "?"}`;
+    $("#updRelLink").href = upd.releases;
+    const L = upd.latest;
+    if (L) $("#updLatest").textContent = L.error ? L.error
+      : `Latest: ${L.name}${L.tag && L.tag !== L.name ? " (" + L.tag + ")" : ""} · ${(L.size/1048576).toFixed(1)} MB`
+        + (L.tag === upd.pi ? " · this Pi already has it" : "");
+    const st = upd.state || {};
+    if (st.msg) show(st.msg);
+    else if (upd.result) show(upd.result.msg);
+    const bar = $("#updBar"); bar.classList.toggle("hidden", st.pct == null);
+    bar.querySelector("i").style.width = (st.pct || 0) + "%";
+  }
+  async function load(q) {
+    const r = await fetch("/api/update" + (q || "")).catch(() => null);
+    if (r && r.ok) { upd = await r.json(); render(); return true; }
+    return false;
+  }
+  async function loadLog() {
+    const r = await fetch("/api/update/log").catch(() => null);
+    if (r && r.ok) $("#updLog").textContent = await r.text();
+  }
+  // While the Pi installs, the bridge restarts: keep polling until it answers again.
+  async function waitForRestart() {
+    if (waitBack) return;
+    waitBack = Date.now();
+    await new Promise(r => setTimeout(r, 4000));
+    while (Date.now() - waitBack < 240000) {
+      const ok = await load();
+      if (ok && upd && !upd.applying && upd.state.phase !== "installing"
+          && (!upd.result || upd.result.at * 1000 > waitBack - 10000 || Date.now() - waitBack > 120000)) break;
+      if (!ok) show("Installing… the Pi page restarts, it comes back by itself.");
+      await new Promise(r => setTimeout(r, 3000));
+    }
+    waitBack = 0; loadLog();
+  }
+  $("#updCheck").onclick = async () => { show("Checking GitHub…"); await load("?check=force"); if (upd && !upd.state.msg) show(""); };
+  $("#updOnline").onclick = async () => {
+    show("Starting…");
+    const r = await fetch("/api/update/online", {method:"POST", body: JSON.stringify({force: $("#updForce").checked})}).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {error: "Pi not reachable"};
+    if (!r || !r.ok) show(j.error || "failed");
+  };
+  $("#updUpload").onclick = async () => {
+    const f = $("#updFile").files[0];
+    if (!f) return show("Pick the .ppu file first (or a firmware .bin).");
+    show(`Uploading ${(f.size/1048576).toFixed(1)} MB…`);
+    const r = await fetch(`/api/update/upload?name=${encodeURIComponent(f.name)}&force=${$("#updForce").checked ? 1 : 0}`,
+                          {method:"POST", body:f}).catch(() => null);
+    const j = r ? await r.json().catch(() => ({})) : {error: "Pi not reachable"};
+    if (!r || !r.ok) show(j.error || "upload failed");
+  };
+  const hook = () => {
+    // the main EventSource is recreated on errors; listen on our own for update events
+    const es = new EventSource("/events");
+    es.addEventListener("update", e => { upd = JSON.parse(e.data); render();
+      if (upd.state.phase === "installing") waitForRestart();
+      if (["done","error"].includes(upd.state.phase)) loadLog(); });
+    es.addEventListener("status", e => { const s = JSON.parse(e.data); if (upd && s.fw !== upd.fw) { upd.fw = s.fw; render(); } });
+    es.onerror = () => { es.close(); setTimeout(hook, 3000); };
+  };
+  load().then(() => { loadLog(); if (upd && upd.applying) waitForRestart(); });
+  hook();
+})();
+</script>
+<script>
+// ── Radio (SDR) ──
+(() => {
+  let sdr = null, audio = null;
+  const api = async (body) => {
+    const r = await fetch("/api/sdr", body ? {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(body)} : {});
+    if (r.ok) { sdr = await r.json(); render(); }
+  };
+  const set = o => api(o);
+  function render() {
+    if (!sdr) return;
+    const c = sdr.conf;
+    $("#sdrFreq").textContent = c.view === "radar" ? `${sdr.planes} planes` : `${(c.freq/1e6).toFixed(3)} MHz`;
+    $("#sdrState").textContent = sdr.running ? (sdr.source || "on") : "off";
+    $("#sdrState").className = "pill" + (sdr.running ? " on" : "") + (sdr.error ? " bad" : "");
+    $("#sdrSub").textContent = sdr.error ? sdr.error :
+      sdr.running ? `USB ${sdr.usb ? sdr.usb + " Mbit/s" : "?"} · ${(sdr.rate/1000).toFixed(0)} kHz wide` + (sdr.usb && sdr.usb < 480 ? " · slow USB: no planes" : "")
+                  : "Plug an RTL-SDR into the hub, or it shows demo signals.";
+    if (document.activeElement !== $("#sdrMhz")) $("#sdrMhz").value = (c.freq/1e6).toFixed(3);
+    $$("[data-view]").forEach(b => b.classList.toggle("sel", b.dataset.view === c.view));
+    $$("[data-audio]").forEach(b => b.classList.toggle("sel", b.dataset.audio === c.audio));
+    $$("[data-theme]").forEach(b => b.classList.toggle("sel", b.dataset.theme === c.theme));
+    $$("[data-zoom]").forEach(b => b.classList.toggle("sel", +b.dataset.zoom === c.zoom));
+    $$("[data-panels]").forEach(b => b.classList.toggle("sel", (b.dataset.panels === "1") === !!c.panels));
+    $$("[data-turn]").forEach(b => b.classList.toggle("sel", (b.dataset.turn === "1") === (c.radar_turn !== false)));
+    renderCompass();
+    $("#sdrRange").value = c.range; $("#sdrRangeV").textContent = c.range + " dB";
+    $("#sdrSpeed").value = c.speed; $("#sdrSpeedV").textContent = c.speed + "/s";
+    $("#sdrListen").textContent = audio ? "Mute" : "Listen";
+    const p = $("#sdrPresets");
+    if (!p.children.length) sdr.presets.forEach(x => { const b = document.createElement("button"); b.textContent = x.name;
+      b.onclick = () => set(x.audio === "adsb" ? {view:"radar", freq:x.freq} : {freq:x.freq, audio:x.audio, view: c.view === "radar" ? "both" : c.view});
+      p.appendChild(b); });
+  }
+  $("#sdrStart").onclick = () => api({action:"start"});
+  $("#sdrStop").onclick = () => { stopAudio(); api({action:"stop"}); };
+  $("#sdrMhz").onchange = e => set({freq: Math.round(parseFloat(e.target.value) * 1e6)});
+  $$("[data-step]").forEach(b => b.onclick = () => set({freq: sdr.conf.freq + Math.round(parseFloat(b.dataset.step) * 1e6)}));
+  $$("[data-view]").forEach(b => b.onclick = () => set({view:b.dataset.view}));
+  $$("[data-audio]").forEach(b => b.onclick = () => set({audio:b.dataset.audio}));
+  $$("[data-theme]").forEach(b => b.onclick = () => set({theme:b.dataset.theme}));
+  $$("[data-zoom]").forEach(b => b.onclick = () => set({zoom:+b.dataset.zoom}));
+  $$("[data-panels]").forEach(b => b.onclick = () => set({panels: b.dataset.panels === "1"}));
+  $$("[data-turn]").forEach(b => b.onclick = () => set({radar_turn: b.dataset.turn === "1"}));
+  $("#sdrNorth").onclick = () => api({action:"north"});
+  // ── compass (MPU9250) ──
+  const CMP_ON = ["ok", "bad"];
+  function renderCompass() {
+    const cp = sdr.compass || {}, st = cp.state, cal = cp.cal || {};
+    const running = cal.state === "run" || cal.state === "starting";
+    let h;
+    if (sdr.heading == null) h = "No head sensor (MPU6050/MPU9250) seen yet.";
+    else if (st === "ok") h = `Heading ${Math.round(sdr.heading)}° from the compass. "I'm facing north" fine-tunes it (local declination and how the sensor sits).`;
+    else if (st === "bad") h = `Heading ${Math.round(sdr.heading)}°, gyro only for now: the magnetic field looks wrong here (steel, speaker or a power wire nearby). The compass takes over again once it looks right.`;
+    else if (st === "uncal") h = `Heading ${Math.round(sdr.heading)}° (gyro only). The compass isn't calibrated yet: press "Calibrate compass".`;
+    else h = `Heading ${Math.round(sdr.heading)}° (gyro only: drifts a little, press "I'm facing north" now and then)`;
+    $("#sdrHdg").textContent = h;
+    $("#cmpBox").style.display = st && st !== "none" ? "" : "none";
+    let info = "";
+    if (cal.state === "done") info = `Calibrated: field ${cal.field} µT, error ${(cal.rms * 100).toFixed(1)} %` +
+      (cal.soft ? ", magnet and soft iron corrected." : ", magnet corrected. For better accuracy, calibrate again and tip your head further (ear to shoulder, chin to chest, look up).");
+    else if (cal.state === "failed") info = `Calibration didn't work: ${cal.why || "try again"}.`;
+    else if (!running) info = st === "uncal" ? "Compass found, not calibrated yet." : st ? "Compass calibrated." + (cp.field ? ` Field now ${Math.round(cp.field)} µT.` : "") : "";
+    $("#cmpInfo").textContent = info;
+    $("#cmpRun").style.display = running ? "" : "none";
+    if (running) {
+      const cov = Math.round((cal.cov || 0) * 100);
+      $("#cmpRunText").textContent = cal.state === "starting" ? "Starting…" :
+        `Slowly turn your head every way: look up and down, tip ear to shoulder both sides, and turn all the way round. ${cov}% of directions seen, ${cal.t || 0} s. It finishes by itself (up to a minute).`;
+      $("#cmpBar").style.width = cov + "%";
+    }
+    $("#cmpCal").style.display = running ? "none" : "";
+    $("#cmpClear").style.display = running || st === "uncal" ? "none" : "";
+    $("#cmpFinish").style.display = running && cal.state === "run" ? "" : "none";
+    $("#cmpCancel").style.display = running ? "" : "none";
+  }
+  $("#cmpCal").onclick = () => api({action:"magcal_start"});
+  $("#cmpFinish").onclick = () => api({action:"magcal_finish"});
+  $("#cmpCancel").onclick = () => api({action:"magcal_cancel"});
+  $("#cmpClear").onclick = () => confirm("Forget the compass calibration?") && api({action:"magcal_clear"});
+  $("#sdrRecenter").onclick = () => api({action:"recenter"});
+  slider($("#sdrRange"), v => set({range:v}));
+  slider($("#sdrSpeed"), v => set({speed:v}));
+  $("#sdrHere").onclick = () => navigator.geolocation && navigator.geolocation.getCurrentPosition(
+    p => set({lat: +p.coords.latitude.toFixed(4), lon: +p.coords.longitude.toFixed(4)}), () => toast("No location access"));
+
+  // audio: raw 16-bit 25 kHz PCM, scheduled with Web Audio
+  async function startAudio() {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const ctrl = new AbortController();
+    audio = {ctx, ctrl}; render();
+    let t = ctx.currentTime + 0.3, rest = new Uint8Array(0);
+    try {
+      const r = await fetch("/sdr/audio", {signal: ctrl.signal});
+      const rate = +(r.headers.get("X-Sample-Rate") || 25000), reader = r.body.getReader();
+      for (;;) {
+        const {value, done} = await reader.read(); if (done) break;
+        const buf = new Uint8Array(rest.length + value.length); buf.set(rest); buf.set(value, rest.length);
+        const n = buf.length >> 1; rest = buf.slice(n * 2);
+        const pcm = new Int16Array(buf.buffer, 0, n), ab = ctx.createBuffer(1, n, rate), ch = ab.getChannelData(0);
+        for (let i = 0; i < n; i++) ch[i] = pcm[i] / 32768;
+        const src = ctx.createBufferSource(); src.buffer = ab; src.connect(ctx.destination);
+        if (t < ctx.currentTime) t = ctx.currentTime + 0.15;   // fell behind: small catch-up gap
+        src.start(t); t += ab.duration;
+      }
+    } catch (e) {}
+    stopAudio();
+  }
+  function stopAudio() { if (!audio) return; audio.ctrl.abort(); audio.ctx.close(); audio = null; render(); }
+  $("#sdrListen").onclick = () => audio ? stopAudio() : startAudio();
+
+  // live preview of the panels
+  const cv = $("#sdrView"), g = cv.getContext("2d"), img = g.createImageData(64, 32);
+  function hook() {
+    const es = new EventSource("/events");
+    es.addEventListener("sdr", e => {
+      const d = JSON.parse(e.data), raw = atob(d.frame);
+      for (let i = 0, j = 0; i < raw.length; i += 3, j += 4) {
+        img.data[j] = raw.charCodeAt(i); img.data[j+1] = raw.charCodeAt(i+1); img.data[j+2] = raw.charCodeAt(i+2); img.data[j+3] = 255;
+      }
+      g.putImageData(img, 0, 0);
+      if (sdr && d.planes != null) { sdr.planes = d.planes; render(); }
+    });
+    es.addEventListener("imu", e => {
+      const d = JSON.parse(e.data);
+      if (sdr) {
+        const trim = CMP_ON.includes(d.cmp) ? (sdr.conf.mag_trim || 0) : (sdr.conf.north || 0);
+        sdr.heading = ((d.hdg + trim) % 360 + 360) % 360;
+        sdr.compass = Object.assign(sdr.compass || {}, {state: d.cmp || "none", field: d.fld});
+        render();
+      }
+    });
+    es.addEventListener("magcal", e => {
+      if (sdr) { sdr.compass = Object.assign(sdr.compass || {}, {cal: JSON.parse(e.data)}); render(); }
+    });
+    es.onerror = () => { es.close(); setTimeout(hook, 3000); };
+  }
+  hook();
+  api(); setInterval(() => api(), 4000);
+})();
+</script>
+<script src="/app/wifi.js"></script>
+</body>
+</html>
