@@ -573,6 +573,8 @@ def make_handler(bridge):
                     return self._send(200, f.read(), "text/html; charset=utf-8")
             if url.path == "/app" or url.path.startswith("/app/"):
                 return self._app_file(url.path)
+            if url.path == "/api/live":
+                return self._send(200, dict(bridge.media.phone_frames, now=time.time()))
             if url.path == "/api/state":
                 return self._send(200, {"connected": bridge.connected, "flashing": bridge.flashing,
                                         "status": bridge.status, "faces": bridge.faces,
@@ -772,6 +774,11 @@ def make_handler(bridge):
                 gate.end(info, code, data)
 
         def _post(self, url, length):
+            if url.path == "/api/live":           # one live frame from the phone (when UDP can't get through)
+                if length != 6144:
+                    return self._send(400, {"error": "a frame is 6144 bytes (64x32 RGB)"})
+                bridge.media.phone_frame(self.rfile.read(length), "http")
+                return self._send(200, {"ok": True})
             if url.path.startswith("/api/media/"):
                 return self._media_post(url, length)
             if url.path == "/api/cmd":

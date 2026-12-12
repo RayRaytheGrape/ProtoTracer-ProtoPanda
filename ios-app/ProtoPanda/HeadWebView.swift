@@ -6,6 +6,7 @@ import WebKit
 /// pull to refresh, and links to other sites opened in Safari.
 struct HeadWebView: UIViewRepresentable {
     let base: URL
+    var path = "/app/"
     let onLost: () -> Void
     let onSearch: () -> Void
     let onChangeAddress: () -> Void
@@ -52,7 +53,7 @@ struct HeadWebView: UIViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "native")
     }
 
-    var appURL: URL { URL(string: base.absoluteString + "/app/") ?? base }
+    var appURL: URL { URL(string: base.absoluteString + path) ?? base }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
         var parent: HeadWebView

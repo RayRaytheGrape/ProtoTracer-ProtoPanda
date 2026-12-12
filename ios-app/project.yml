@@ -51,6 +51,6 @@ targets:
         NSLocalNetworkUsageDescription: ProtoPanda talks to your head's Raspberry Pi on your Wi-Fi or its hotspot.
         NSBonjourServices: [_http._tcp]
         NSPhotoLibraryUsageDescription: Pick GIFs, pictures and videos to show on the head.
-        NSCameraUsageDescription: Take a picture or video to show on the head.
+        NSCameraUsageDescription: The camera mirror shows your face on the visor, made into 64x32 pixels on the phone.
         NSLocationWhenInUseUsageDescription: Centres the planes radar on where you are.
-        NSMicrophoneUsageDescription: Only used if you record a video to show on the head.
+        NSMicrophoneUsageDescription: The music visualizer listens to sound around you and draws it on the head. Nothing is recorded or saved.

@@ -35,6 +35,8 @@ except ImportError:  # the page still works for live frames; conversions report 
 W, H = 64, 32
 FRAME_BYTES = W * H * 3
 UDP_PORT = 5005
+PHONE_UDP_PORT = 5006   # live frames from the iPhone app over Wi-Fi, in 4 chunks (see _phone_udp)
+PHONE_MAGIC = b"PPL1"
 IMAGE_EXT = {".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".mpg", ".mpeg"}
 STREAM_TIMEOUT_S = 2.5          # the ESP drops back to the face after this long without frames
@@ -289,6 +291,8 @@ class Media:
         self.stream_started = 0.0
         threading.Thread(target=self._worker, daemon=True).start()
         threading.Thread(target=self._udp, daemon=True).start()
+        self.phone_frames = {"udp": 0, "http": 0, "at": 0.0}
+        threading.Thread(target=self._phone_udp, daemon=True).start()
 
     # ── messages from the ESP ──
     def on_message(self, msg):
@@ -589,6 +593,43 @@ class Media:
             data, _ = sock.recvfrom(65536)
             if len(data) == FRAME_BYTES:
                 self.show_frame(data)
+
+    def _phone_udp(self):
+        """Live frames from the phone: b"PPL1" + frame id (u16) + chunk index (u8) + chunk count (u8)
+        + that chunk's rows. 4 chunks of 8 rows (1536 bytes) stay under the Wi-Fi MTU, so nothing
+        gets fragmented; a frame with a lost chunk is simply skipped (the next one is 50 ms away)."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind(("0.0.0.0", PHONE_UDP_PORT))
+        except OSError as e:
+            self.bridge.add_log(f"[media] phone UDP {PHONE_UDP_PORT} unavailable: {e}")
+            return
+        parts, current = {}, None
+        while True:
+            try:
+                data, _ = sock.recvfrom(4096)
+            except OSError:
+                time.sleep(0.1)
+                continue
+            if len(data) < 8 or data[:4] != PHONE_MAGIC:
+                continue
+            fid = (data[4] << 8) | data[5]
+            idx, count = data[6], data[7]
+            if count == 0 or idx >= count or count > 16:
+                continue
+            if fid != current:                # a newer frame started: drop what's left of the old one
+                current, parts = fid, {}
+            parts[idx] = data[8:]
+            if len(parts) == count:
+                frame = b"".join(parts[i] for i in range(count))
+                parts = {}
+                if len(frame) == FRAME_BYTES:
+                    self.phone_frame(frame, "udp")
+
+    def phone_frame(self, rgb, how):
+        self.show_frame(rgb)
+        self.phone_frames[how] += 1
+        self.phone_frames["at"] = time.time()
 
     # ── the streaming loop ──
     def _ensure_stream(self, name):

@@ -8,11 +8,7 @@ struct RootView: View {
             Color.ppBackground.ignoresSafeArea()
             switch head.state {
             case .found(let url):
-                HeadWebView(base: url,
-                            onLost: { head.search() },
-                            onSearch: { head.search() },
-                            onChangeAddress: { head.state = .notFound })
-                    .ignoresSafeArea()
+                MainTabs(base: url).id(url)
             case .searching:
                 SearchingView()
             case .notFound:
