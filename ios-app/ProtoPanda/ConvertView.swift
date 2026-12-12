@@ -22,7 +22,7 @@ struct ConvertView: View {
                 Card {
                     Button { picking = true } label: {
                         Label(job.source == nil ? "Pick a GIF, photo or video" : "Pick another", systemImage: "photo.on.rectangle.angled")
-                            .fontWeight(.semibold)
+                            .font(.body.weight(.semibold))
                             .frame(maxWidth: .infinity, minHeight: 50)
                             .background(LinearGradient(colors: [.ppAccent, Color(red: 0.47, green: 0.65, blue: 1)], startPoint: .leading, endPoint: .trailing))
                             .foregroundColor(.black)

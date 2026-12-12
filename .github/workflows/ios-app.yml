@@ -44,7 +44,9 @@ jobs:
           # compile errors as annotations, so they show on the PR's checks
           grep -E "(error|warning): " xcodebuild.log | grep -v "^ld: warning" | sort -u | head -40 | sed -E 's/^/::warning::/' || true
           grep -E "error: " xcodebuild.log | sort -u | head -20 | sed -E 's/^/::error::/' || true
-          test -d build/Build/Products/Release-iphoneos/ProtoPanda.app
+          # the .app folder appears before compiling, so only a real "BUILD SUCCEEDED" counts
+          grep -q "\*\* BUILD SUCCEEDED \*\*" xcodebuild.log
+          test -x build/Build/Products/Release-iphoneos/ProtoPanda.app/ProtoPanda
 
       - name: Package the .ipa
         run: |
