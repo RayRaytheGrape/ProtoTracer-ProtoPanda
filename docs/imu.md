@@ -28,7 +28,7 @@ Keep the wires under about 20 cm. The bus runs at 400 kHz.
 - **Low at the back of the head**, away from the magnet at the top. A magnet near the sensor ruins the compass reading. See [Mounting for the compass](#mounting-for-the-compass).
 - Keep it away from the panels' and buck's thick power wires and from the fan motor, which also disturb a magnetometer.
 - Fix it solidly (glue, screw or foam tape). It must not flop around on its wires.
-- Any orientation works. Setup learns which way round it is.
+- Any orientation works, including standing on edge or slightly tilted (for example X pointing up, chip facing forward, tilted a little to the left). **Set up motion** learns which way is up from gravity and the nod axis from your nods, and the firmware maps the compass axes to match. Just make it rigid, and run Set up motion again if you ever remount it.
 
 ## Calibrate it
 Do this once after mounting, from the OLED menu (**Menu → Settings**):
@@ -57,7 +57,7 @@ On [PR #7](https://github.com/rayraythegrape/prototracer-protopanda/pull/7) (bra
 - Mount it rigidly: the magnet must not move relative to the sensor. Recalibrate if anything near it changes.
 
 ### Calibrate the compass
-1. Do **Settings → Set up motion** first (above).
+1. Do **Settings → Set up motion** first (above). It must come before the compass calibration, and both must be redone if the sensor is remounted.
 2. Start the compass calibration from any of these:
    - OLED: **Settings → Calibrate compass** (OK finishes early, the photo/Back button stops)
    - Pi page: **Radio → Planes radar position and compass → Calibrate compass** (also Finish now, Cancel, Forget)
