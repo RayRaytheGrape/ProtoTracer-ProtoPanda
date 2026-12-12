@@ -71,8 +71,19 @@ NEED_PKGS=1
 if [[ $QUICK == 1 ]] && dpkg -s python3-venv avahi-daemon dnsmasq-base iw >/dev/null 2>&1 && command -v ffmpeg >/dev/null; then
   NEED_PKGS=0; echo "   quick update: packages already installed, skipping apt"
 fi
-for i in 1 2 3; do
-  [[ $NEED_PKGS == 0 ]] && break apt-get update -q && { ONLINE=1; break; }; echo "   apt update failed, retrying in 10 s"; sleep 10; done
+# (Earlier versions had a typo here that skipped "apt-get update" entirely and always said "no internet".)
+if [[ $NEED_PKGS == 1 ]]; then
+  for i in 1 2 3; do
+    if apt-get update -q; then ONLINE=1; break; fi
+    echo "   apt update failed (try $i of 3)"
+    if [[ $i == 1 ]]; then   # say why, once
+      echo "   default route: $(ip route show default 2>/dev/null | head -2 | tr '\n' ';')"
+      echo "   DNS:           $(getent hosts deb.debian.org >/dev/null 2>&1 && echo 'deb.debian.org resolves' || echo 'deb.debian.org does NOT resolve')"
+      echo "   clock:         $(date)   (apt refuses to update if this is far off)"
+    fi
+    sleep 10
+  done
+fi
 if [[ $NEED_PKGS == 0 ]]; then :
 elif [[ $ONLINE == 0 ]]; then
   warn "no internet (on the hotspot?). Installing the app anyway; media conversion needs ffmpeg/Pillow, so re-run this once the Pi is online"
