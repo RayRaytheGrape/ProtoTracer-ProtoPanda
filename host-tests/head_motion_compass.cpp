@@ -10,6 +10,8 @@
 //   3. heading accuracy against the truth while looking around, tilted and nodding
 //   4. no drift over 3 minutes with a gyro bias the auto-learning can't remove (head never still)
 //   5. a nearby magnet / power wire: falls back to the gyro, heading holds, compass returns
+// Runs twice: a crooked mount, and Ray's (board standing up, X up, chip forward, tipped left),
+// including "Set up motion" learning the mounting and the nod / shake / tilt reactions.
 #include <cstdio>
 #include <random>
 #include "../src/Peripherals/HeadMotion.h"
@@ -142,7 +144,7 @@ static void Boot()
     for (int i = 0; i < 300; ++i) Step(gPose);   // settle
 }
 
-int main()
+static int Run()
 {
     Serial.quiet = false;
     const double dip = 64 * D2R, B = 49;   // mid-latitude field
@@ -163,6 +165,59 @@ int main()
     Boot();
     CHECK(HeadMotion::Mag::found && !strcmp(HeadMotion::chip, "MPU9250") && !strcmp(HeadMotion::Mag::State(), "uncal"),
           "MPU9250 + AK8963 detected via bypass (%s, cmp %s)", HeadMotion::chip, HeadMotion::Mag::State());
+
+    // 2b. "Set up motion" learns the mounting itself: hold still, then nod (down first)
+    {
+        HeadMotion::learned = false;
+        for (float &v : HeadMotion::nodAx) v = 0;
+        HeadMotion::nodAx[2] = 1;
+        HeadMotion::Orthogonalize();
+        HeadMotion::StartSetup();
+        double tt = 0;
+        while (HeadMotion::setup == HeadMotion::Setup::Still && tt < 5) { tt += gDt; Step(gPose); }
+        tt = 0;
+        const Pose s0 = gPose;
+        while (HeadMotion::setup == HeadMotion::Setup::Nod && tt < 7)
+        {
+            tt += gDt;
+            Step({s0.yaw, s0.pitch - 20 * D2R * sin(2 * M_PI * 1.2 * tt), s0.roll});   // nod: look down first
+        }
+        const M3 hs = T(gMount);
+        double up[3], z[3] = {0, 0, 1}, nod[3], mx[3] = {-1, 0, 0};
+        MulV(hs, z, up); MulV(hs, mx, nod);
+        double du = 0, dn = 0;
+        for (int i = 0; i < 3; ++i) { du += up[i] * HeadMotion::up0[i]; dn += nod[i] * HeadMotion::nodAx[i]; }
+        CHECK(HeadMotion::learned && du > cos(3 * D2R) && dn > cos(5 * D2R),
+              "Set up motion learned the mounting (up off by %.1f deg, nod axis off by %.1f deg)",
+              acos(std::min(1.0, du)) / D2R, acos(std::min(1.0, dn)) / D2R);
+        for (int i = 0; i < 300; ++i) Step(gPose);
+    }
+
+    // 2c. nod / shake / tilt reactions in this mounting
+    {
+        static uint8_t face = 0;
+        static const char *names[] = {"Neutral", "Happy", "Doubt", "Confused", "Dizzy"};
+        HeadMotion::findFace = [](const char *n) { for (int i = 0; i < 5; ++i) if (!strcmp(n, names[i])) return i; return -1; };
+        HeadMotion::getFace = [] { return face; };
+        HeadMotion::setFace = [](uint8_t f) { face = f; };
+        HeadMotion::enabled = true;
+        auto gesture = [&](const char *what, int expect, auto pose, double secs) {
+            face = 0;
+            HeadMotion::EndReaction();
+            HeadMotion::cooldownUntilMs = 0;
+            for (int i = 0; i < 150; ++i) Step(gPose);
+            const Pose s0 = gPose;
+            int seen = 0;
+            for (double tt = 0; tt < secs; tt += gDt) { Step(pose(s0, tt)); if (face) seen = face; }
+            for (int i = 0; i < 80; ++i) { Step(pose(s0, secs)); if (face && !seen) seen = face; }
+            CHECK(seen == expect, "%s -> %s (got %s)", what, names[expect], names[seen]);
+            for (int i = 0; i < 400; ++i) Step(s0);
+        };
+        gesture("nod", 1, [](Pose s, double t) { return Pose{s.yaw, s.pitch - 25 * D2R * sin(2 * M_PI * 2 * t), s.roll}; }, 1.6);
+        gesture("shake", 2, [](Pose s, double t) { return Pose{s.yaw + 30 * D2R * sin(2 * M_PI * 2 * t), s.pitch, s.roll}; }, 0.75);   // short: a long shake is Dizzy
+        gesture("tilt", 3, [](Pose s, double t) { return Pose{s.yaw, s.pitch, s.roll + 30 * D2R * std::min(1.0, t / 0.3)}; }, 1.2);
+        HeadMotion::getFace = nullptr; HeadMotion::setFace = nullptr;
+    }
 
     // 3. calibration: turn the head every way like a person would (not a perfect sphere sweep)
     CHECK(HeadMotion::MagCalStart(&why), "calibration starts");
@@ -251,6 +306,22 @@ int main()
               "spin-only calibration rejected, old calibration kept (%s)", HeadMotion::Mag::calWhy);
     }
 
+    return failures;
+}
+
+int main()
+{
+    // Mount 1: crooked (tipped 30 deg, turned -70 deg).
+    printf("== crooked mount ==\n");
+    Run();
+    // Mount 2: Ray's: board standing up, its X axis pointing up, chip face forward, tipped a bit
+    // to the left. Sensor axes in head coordinates: x -> up, y -> right, z -> forward.
+    printf("\n== standing up, X up, chip forward, 8 deg left ==\n");
+    const M3 upright = {{{0, 1, 0}, {0, 0, 1}, {1, 0, 0}}};
+    gMount = Mul(RotY(-8 * D2R), upright);
+    gFakeNvs.clear();
+    gPose = gPrev = {0, 0, 0};
+    Run();
     printf(failures ? "\n%d FAILED\n" : "\nall passed\n", failures);
     return failures ? 1 : 0;
 }
