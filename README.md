@@ -7,7 +7,7 @@ ProtoTracer's 3D faces running on a **Proto Panda** ESP32-S3 protogen head, with
 
 The faces, renderer and look come from [ProtoTracer](https://github.com/coelacant1/ProtoTracer), by way of the ESP32-S3 port. The pin map, menu layout, remote mapping, boop timing and expression set come from [Proto Panda](https://github.com/mockthebear/proto-panda). See [Credits](#credits).
 
-> **Branch status (Dec 2026):** `main` holds the ESP firmware up to step 3b: faces, OLED menu, remote, boop, mic, LED strips and SD import. Most later features, including the Pi companion, media, games, the radio, head motion, one-click updates, the iPhone app and the Wi-Fi manager, are still on open pull requests #1 to #5. [docs/README.md](docs/README.md#where-each-feature-lives) has a table that says which PR or branch each feature is on and the order to merge them in.
+> **Branch status (Dec 2026):** `main` holds the ESP firmware up to step 3b: faces, OLED menu, remote, boop, mic, LED strips and SD import. Most later features, including the Pi companion, media, games, the radio, head motion, one-click updates, the iPhone app and the Wi-Fi manager, are still on open pull requests #1 to #5, and the MPU9250 compass is on #7. [docs/README.md](docs/README.md#where-each-feature-lives) has a table that says which PR or branch each feature is on and the order to merge them in.
 
 ---
 
@@ -43,7 +43,7 @@ The faces, renderer and look come from [ProtoTracer](https://github.com/coelacan
 | Display | 8-bit colour (falls back to 6-bit if memory is short), selectable panel colour order |
 | Media | GIFs, pictures, video and scrolling text from the Pi, with Enhance. Clips can be saved onto the head and play with the Pi off |
 | Games | Snake, Breakout, Tetris and Slots on the panels. A boop works as OK |
-| Motion | MPU6050 reactions (nod, shake, tilt, dizzy) and the head heading for the radar. MPU9250 compass is in progress |
+| Motion | MPU6050 reactions (nod, shake, tilt, dizzy) and the head heading for the radar. MPU9250 compass for a true-north radar (#7) |
 | Radio | RTL-SDR spectrum, waterfall and planes radar on the panels, OLED summary, listen in the browser |
 | Pi | Several saved Wi-Fi networks, automatic hotspot, faster boot, live serial log, flashing the ESP over two wires |
 | Updates | One `.ppu` file updates both the Pi and the ESP. Update from GitHub when online. Automatic rollback |

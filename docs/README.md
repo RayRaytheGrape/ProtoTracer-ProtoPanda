@@ -30,13 +30,14 @@ Most of the work is still on open pull requests. Each later branch contains the 
 | iPhone web app at `/app/`, spam-tap protection, native `.ipa` and its build workflow | [PR #3](https://github.com/rayraythegrape/prototracer-protopanda/pull/3) (`claude/project-thread-9dbp2z`) | Based on #2 |
 | Faster Pi boot, Wi-Fi power saving off | [PR #4](https://github.com/rayraythegrape/prototracer-protopanda/pull/4) (`claude/project-thread-8nkwl9`) | Based on #2 |
 | Wi-Fi manager: several saved networks, hotspot fallback and automatic return, roaming, second adapter | [PR #5](https://github.com/rayraythegrape/prototracer-protopanda/pull/5) (`claude/project-thread-m9j028`) | Contains #2, #4 and the web-app part of #3. The native `.ipa` commits are only in #3 |
-| MPU9250 compass for the radar heading | Not pushed yet | In progress |
+| MPU9250 compass for the radar heading, compass calibration on the OLED, Pi page and app | [PR #7](https://github.com/rayraythegrape/prototracer-protopanda/pull/7) (`claude/project-thread-b2iqsy`) | Targets `main`. Bundle `pp-20261212c-compass`. Not tested on hardware yet |
 
 ### Suggested merge order
 1. **#2** into `main`. #1's commits are already inside it, so #1 can be closed after this.
 2. **#3** and **#4**. Change their base to `main` first, since they currently target #2's branch.
 3. **#5** into `main`.
-4. This docs PR last, or first if you'd rather. Either way, if `README.md` conflicts, keep the version from this docs PR: it covers everything the other PRs added to the README, and the Pi and app READMEs (`pi/README.md`, `ios-app/README.md`) are left as they are.
+4. **#7** (compass) into `main`.
+5. This docs PR last, or first if you'd rather. Either way, if `README.md` conflicts, keep the version from this docs PR: it covers everything the other PRs added to the README, and the Pi and app READMEs (`pi/README.md`, `ios-app/README.md`) are left as they are.
 
 ## Releases on GitHub
 | Release | Contents |

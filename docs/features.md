@@ -39,7 +39,7 @@ After editing, `validate.ps1` checks that every morph the animation refers to ex
 | Home | Face preview, face name and number, brightness bar, live mic meter, remote status, and a line that rotates through FPS, RAM, LED mode and brightness. While the radio runs, it shows the frequency, mode, signal bar and a 32-bar mini spectrum instead |
 | Favourites | The four favourite faces on the arrows. Ok opens the faces grid with a live preview |
 | Faces | Grid of names, 2 columns by 4 rows per page. A dot marks the face in use |
-| Settings | Brightness, LED brightness, LED sides (same/separate), LED mode and colour per side, Face colour, Favourites, Fan, Mic mouth, Calibrate mic, Mic gain, Boop, Swap L/R, Head motion, Nod/Shake/Tilt/Dizzy face, Set up motion, Recenter IMU, Reset defaults |
+| Settings | Brightness, LED brightness, LED sides (same/separate), LED mode and colour per side, Face colour, Favourites, Fan, Mic mouth, Calibrate mic, Mic gain, Boop, Swap L/R, Head motion, Nod/Shake/Tilt/Dizzy face, Set up motion, Calibrate compass (#7), Recenter IMU, Reset defaults |
 | Calibrate mic | Stay quiet for 3 s, then talk normally for 4 s. A live mouth meter follows, where Up/Down nudges the gain. Ok saves, Back cancels |
 | Games | Snake, Breakout, Tetris, Slots |
 | System info | Firmware version, uptime, FPS, internal RAM, PSRAM, last reset reason, remote, face count, mic settings, boop, IMU |
@@ -98,8 +98,8 @@ Plug an RTL-SDR dongle into the Pi's hub, then on the Pi run `cd protopanda-pi &
 ## Head motion and the radar (`d5v5hq` branch, included in #2)
 Face reactions to nods, shakes, tilts and spins, and the head's heading sent to the Pi so the planes radar turns with you. Wiring, mounting and calibration are in [imu.md](imu.md).
 
-## Compass (in progress)
-An MPU9250 magnetometer for a true-north radar heading. Status is in [imu.md](imu.md#compass-mpu9250-in-progress).
+## Compass (PR #7)
+An MPU9250 magnetometer gives the radar a true-north heading that doesn't drift. Calibrate it from **Settings → Calibrate compass**, the Pi page or the app. Details in [imu.md](imu.md#compass-mpu9250-pr-7).
 
 ## Fan (`protopanda` branch and later)
 Off or 10 % to 100 % from Settings, the Pi page or the app. Wiring is in [hardware.md](hardware.md#fan).
