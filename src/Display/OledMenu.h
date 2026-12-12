@@ -32,7 +32,7 @@
 #include "../Peripherals/HeadMotion.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step7b-compass"
+#define OLED_MENU_VERSION "pp-20261212d-all"
 #endif
 
 namespace OledMenu

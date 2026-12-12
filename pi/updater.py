@@ -344,15 +344,19 @@ class Updater:
             return
         meta = self._read_json("firmware-pending.json") or {}
         want = meta.get("fw")
-        deadline = time.time() + 600
+        deadline = time.time() + 120
         while time.time() < deadline:                 # wait for the ESP to say which firmware it runs
             st = self.bridge.status or {}
             if self.bridge.connected and st.get("fw") and not self.bridge.flashing:
                 break
             time.sleep(2)
         else:
-            self._set("error", "the ESP didn't answer; its firmware update is kept and tried after the next restart")
-            return
+            # An older or stuck ESP may never report its firmware: flash it anyway rather than wait
+            # for a restart. If that fails, the file is kept and tried again after the next restart.
+            while self.bridge.flashing:
+                time.sleep(2)
+            self.bridge.add_log("[update] the ESP didn't report its firmware in 2 minutes; flashing it anyway")
+            meta["force"] = True
         time.sleep(2)
         cur = (self.bridge.status or {}).get("fw")
         if want and cur == want and not meta.get("force"):
