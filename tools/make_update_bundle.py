@@ -47,7 +47,7 @@ def pi_files():
         listed = [os.path.relpath(os.path.join(d, f), ROOT) for d, _, fs in os.walk(os.path.join(ROOT, "pi")) for f in fs]
     out = []
     for rel in sorted(listed):
-        if "__pycache__" in rel or rel.endswith((".pyc", ".gitignore")):
+        if "__pycache__" in rel or rel.endswith((".pyc", ".gitignore")) or rel.startswith("pi/tests/"):
             continue
         if os.path.isfile(os.path.join(ROOT, rel)):
             out.append(rel)
@@ -127,6 +127,7 @@ def main():
         if not args.no_pi:
             add_dir(tf, "pi", now)
             add_dir(tf, "pi/web", now)
+            add_dir(tf, "pi/web/app", now)
         for name, data, mode in payload:
             add_bytes(tf, name, data, mode, now)
     print(f"bundle:  {bundle} ({os.path.getsize(bundle) / 1048576:.2f} MB)  Pi {version}"
@@ -137,6 +138,7 @@ def main():
         with tarfile.open(legacy, "w:gz") as tf:
             add_dir(tf, "protopanda-pi", now)
             add_dir(tf, "protopanda-pi/web", now)
+            add_dir(tf, "protopanda-pi/web/app", now)
             for name, data, mode in payload:
                 if name.startswith("pi/"):
                     add_bytes(tf, "protopanda-pi/" + name[3:], data, mode, now)

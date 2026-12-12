@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b0f17">
+<link rel="apple-touch-icon" href="/app/icon-180.png">
+<title>ProtoPanda games</title>
+<style>
+  :root { --bg:#0b0f17; --card:#151b27; --line:#263044; --text:#e8edf6; --dim:#8b97ad; --acc:#3ad6c4; --acc2:#78a6ff; --warn:#ff6b6b; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:16px/1.35 -apple-system, system-ui, sans-serif; overscroll-behavior:none; }
+  body { padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 12px); min-height:100vh; display:flex; flex-direction:column; gap:10px; }
+  header { display:flex; align-items:center; gap:8px; }
+  header h1 { font-size:26px; margin:0; flex:1; }
+  a.back { color:var(--acc); text-decoration:none; font-size:15px; }
+  canvas { width:100%; aspect-ratio:2/1; image-rendering:pixelated; background:#000; border-radius:12px; display:block; }
+  .games { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
+  button { font:inherit; color:var(--text); background:#1d2535; border:1px solid var(--line); border-radius:12px; padding:12px 8px; min-height:48px; touch-action:manipulation; }
+  button:active { transform:scale(.97); }
+  button.sel { background:var(--acc); color:#04201c; border-color:var(--acc); font-weight:600; }
+  .row { display:flex; gap:8px; align-items:center; }
+  .sub { color:var(--dim); font-size:14px; }
+  .pill { font-size:12px; padding:4px 9px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); }
+  .pill.on { color:#04201c; background:var(--acc); border-color:var(--acc); }
+  #pad { flex:1; min-height:220px; background:var(--card); border:1px solid var(--line); border-radius:18px; position:relative; touch-action:none; overflow:hidden; }
+  #pad .half { position:absolute; top:0; bottom:0; width:50%; display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:14px; text-align:center; padding:10px; }
+  #pad .l { left:0; border-right:1px dashed var(--line); } #pad .r { right:0; }
+  #pad.one .half { width:100%; border:0; } #pad.one .r { display:none; }
+  #pad.flash { background:#1d2a3a; }
+</style>
+</head>
+<body>
+<header><a class="back" href="/app/" id="backLink">‹ Back</a><h1>Games</h1><span class="pill" id="livePill">preview</span></header>
+<canvas id="screen" width="64" height="32"></canvas>
+<div class="row"><div class="sub" id="info" style="flex:1">Pick a game. It runs here and shows on the visor.</div><button id="visorBtn" class="sel" style="min-height:38px;padding:6px 12px">On visor</button></div>
+<div class="games" id="list"></div>
+<div id="pad" class="one"><div class="half l" id="padL">Tap to start</div><div class="half r" id="padR"></div></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s);
+const W = 64, H = 32;
+const px = new Uint8Array(W * H * 3);
+const cv = $("#screen"), g = cv.getContext("2d"), img = g.createImageData(W, H);
+const isNative = !!window.PROTOPANDA_NATIVE;
+const native = m => { try { window.webkit.messageHandlers.native.postMessage(m); return true; } catch (e) { return false; } };
+if (isNative) $("#backLink").style.display = "none";
+
+// ───────── drawing helpers ─────────
+function clear(c = [0, 0, 0]) { for (let i = 0; i < W * H; i++) { px[i * 3] = c[0]; px[i * 3 + 1] = c[1]; px[i * 3 + 2] = c[2]; } }
+function set(x, y, c) { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 3; px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; }
+function rect(x, y, w, h, c) { for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); }
+function hsv(h, s = 1, v = 1) { const f = n => { const k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))); }; return [f(5), f(3), f(1)]; }
+const FONT = { "0":"111101101101111","1":"010110010010111","2":"111001111100111","3":"111001111001111","4":"101101111001001",
+  "5":"111100111001111","6":"111100111101111","7":"111001010010010","8":"111101111101111","9":"111101111001111",
+  "-":"000000111000000",":":"000010000010000","!":"010010010000010","?":"111001011000010"," ":"000000000000000" };
+const LETTERS = { A:"010101111101101",B:"110101110101110",C:"011100100100011",D:"110101101101110",E:"111100110100111",F:"111100110100100",
+  G:"011100101101011",H:"101101111101101",I:"111010010010111",K:"101101110101101",L:"100100100100111",M:"101111111101101",N:"110101101101101",
+  O:"010101101101010",P:"110101110100100",R:"110101110101101",S:"011100010001110",T:"111010010010010",U:"101101101101111",V:"101101101101010",
+  W:"101101111111101",Y:"101101010010010",Z:"111001010100111" };
+function text(s, x, y, c) {
+  for (const ch of String(s).toUpperCase()) {
+    const f = FONT[ch] || LETTERS[ch];
+    if (f) for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (f[j * 3 + i] === "1") set(x + i, y + j, c);
+    x += 4;
+  }
+}
+const textW = s => String(s).length * 4 - 1;
+function centered(s, y, c) { text(s, Math.floor((W - textW(s)) / 2), y, c); }
+
+// ───────── input ─────────
+// The pad: one big touch area (or two halves for 2-player games). Games read taps and finger positions.
+const input = { taps: [], fingers: new Map(), keys: new Set() };
+const pad = $("#pad");
+function padPos(e) { const r = pad.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; }
+pad.addEventListener("pointerdown", e => { e.preventDefault(); armed = true; pad.setPointerCapture(e.pointerId); const p = padPos(e);
+  input.fingers.set(e.pointerId, p); input.taps.push(p); if (isNative) native({ haptic: "light" }); });
+pad.addEventListener("pointermove", e => { if (input.fingers.has(e.pointerId)) input.fingers.set(e.pointerId, padPos(e)); });
+const lift = e => input.fingers.delete(e.pointerId);
+pad.addEventListener("pointerup", lift); pad.addEventListener("pointercancel", lift);
+addEventListener("keydown", e => { input.keys.add(e.key); if (e.key === " " || e.key === "Enter") input.taps.push({ x: 0.25, y: 0.5 }); });
+addEventListener("keyup", e => input.keys.delete(e.key));
+function fingerOn(side) {   // side: "l" | "r" | null (anywhere) -> {x,y} or null
+  for (const p of input.fingers.values()) if (!side || (side === "l" ? p.x < 0.5 : p.x >= 0.5)) return p;
+  return null;
+}
+function tapped(side) {
+  const i = input.taps.findIndex(p => !side || (side === "l" ? p.x < 0.5 : p.x >= 0.5));
+  if (i < 0) return false; input.taps.splice(i, 1); return true;
+}
+const best = k => +(localStorage.getItem("best-" + k) || 0);
+const saveBest = (k, v) => { if (v > best(k)) { localStorage.setItem("best-" + k, v); return true; } return false; };
+
+// ───────── games ─────────
+const GAMES = {
+  flappy: {
+    name: "🐦 Flappy", one: true, hint: "Tap to flap",
+    init() { this.y = 14; this.v = 0; this.pipes = []; this.t = 0; this.score = 0; this.state = "ready"; },
+    step() {
+      const flap = tapped() || input.keys.has("ArrowUp");
+      if (this.state !== "play") { if (flap) { if (this.state === "over") this.init(); this.state = "play"; this.v = -1.25; } }
+      else {
+        if (flap) this.v = -1.25;
+        this.v = Math.min(1.6, this.v + 0.13); this.y += this.v; this.t++;
+        const speed = 0.6 + Math.min(0.6, this.score * 0.03);
+        if (this.t % Math.round(30 / speed) === 0) this.pipes.push({ x: W, gap: 5 + Math.floor(Math.random() * 15), passed: false });
+        for (const p of this.pipes) {
+          p.x -= speed;
+          if (!p.passed && p.x + 3 < 12) { p.passed = true; this.score++; }
+          if (p.x < 14 && p.x + 4 > 11 && (this.y < p.gap || this.y + 2 > p.gap + 11)) this.over();
+        }
+        this.pipes = this.pipes.filter(p => p.x > -5);
+        if (this.y > H - 2 || this.y < -2) this.over();
+      }
+      clear([4, 6, 20]);
+      for (const p of this.pipes) { rect(p.x, 0, 4, p.gap, [40, 200, 70]); rect(p.x, p.gap + 11, 4, H, [40, 200, 70]); }
+      rect(12, this.y, 2, 2, [255, 220, 40]); set(13, this.y, [255, 255, 255]);
+      text(this.score, 2, 1, [255, 255, 255]);
+      if (this.state === "ready") centered("TAP!", 13, [255, 255, 255]);
+      if (this.state === "over") { rect(8, 9, 48, 14, [0, 0, 0]); centered("SCORE " + this.score, 10, [255, 255, 255]); centered("BEST " + best("flappy"), 17, [58, 214, 196]); }
+      return `Score ${this.score} · best ${best("flappy")}`;
+    },
+    over() { this.state = "over"; if (saveBest("flappy", this.score) && isNative) native({ haptic: "success" }); else if (isNative) native({ haptic: "error" }); },
+  },
+
+  pong: {
+    name: "🏓 Pong", hint: "Drag up and down. Left side: you. Right side: a friend (or the computer if nobody's there).",
+    init() { this.l = 12; this.r = 12; this.sl = 0; this.sr = 0; this.serve(1); this.cpu = true; this.win = ""; this.idle = 0; },
+    serve(dir) { this.bx = 32; this.by = 16; this.vx = 0.7 * dir; this.vy = (Math.random() - 0.5) * 0.9; this.wait = 25; },
+    step() {
+      const fl = fingerOn("l"), fr = fingerOn("r");
+      if (fr) { this.cpu = false; this.idle = 0; } else if (++this.idle > 150) this.cpu = true;
+      if (this.win) { if (tapped()) this.init(); }
+      else {
+        if (fl) this.l = fl.y * (H - 7); if (input.keys.has("w")) this.l -= 1; if (input.keys.has("s")) this.l += 1;
+        if (fr) this.r = fr.y * (H - 7); if (input.keys.has("ArrowUp")) this.r -= 1; if (input.keys.has("ArrowDown")) this.r += 1;
+        if (this.cpu) this.r += Math.max(-0.55, Math.min(0.55, this.by - 3.5 - this.r));
+        this.l = Math.max(0, Math.min(H - 7, this.l)); this.r = Math.max(0, Math.min(H - 7, this.r));
+        if (this.wait > 0) this.wait--;
+        else {
+          this.bx += this.vx; this.by += this.vy;
+          if (this.by < 0 || this.by > H - 1) { this.vy = -this.vy; this.by = Math.max(0, Math.min(H - 1, this.by)); }
+          if (this.bx < 3 && this.bx > 1 && this.by > this.l - 1 && this.by < this.l + 8) { this.vx = Math.abs(this.vx) * 1.06; this.vy += (this.by - this.l - 3.5) * 0.12; }
+          if (this.bx > 60 && this.bx < 62 && this.by > this.r - 1 && this.by < this.r + 8) { this.vx = -Math.abs(this.vx) * 1.06; this.vy += (this.by - this.r - 3.5) * 0.12; }
+          this.vx = Math.max(-2, Math.min(2, this.vx));
+          if (this.bx < 0) { this.sr++; this.serve(-1); if (isNative) native({ haptic: "error" }); }
+          if (this.bx > W) { this.sl++; this.serve(1); if (isNative) native({ haptic: "success" }); }
+          if (this.sl >= 7 || this.sr >= 7) this.win = this.sl >= 7 ? "LEFT WINS" : (this.cpu ? "CPU WINS" : "RIGHT WINS");
+        }
+      }
+      clear();
+      for (let y = 0; y < H; y += 3) set(32, y, [40, 50, 70]);
+      rect(1, this.l, 1, 7, [58, 214, 196]); rect(62, this.r, 1, 7, this.cpu ? [255, 120, 80] : [120, 166, 255]);
+      if (!this.win) set(this.bx, this.by, [255, 255, 255]);
+      text(this.sl, 24, 1, [58, 214, 196]); text(this.sr, 37, 1, [120, 166, 255]);
+      if (this.win) { centered(this.win, 13, [255, 255, 255]); centered("TAP", 20, [139, 151, 173]); }
+      return this.cpu ? `You ${this.sl} : ${this.sr} CPU · a 2nd player takes over by touching the right side` : `Left ${this.sl} : ${this.sr} Right`;
+    },
+  },
+
+  dodge: {
+    name: "☄️ Dodge", one: true, hint: "Slide your finger left and right to dodge",
+    init() { this.x = 30; this.rocks = []; this.t = 0; this.score = 0; this.state = "ready"; },
+    step() {
+      const f = fingerOn();
+      if (this.state !== "play") { if (tapped()) { if (this.state === "over") this.init(); this.state = "play"; } }
+      else {
+        if (f) this.x += (f.x * (W - 3) - this.x) * 0.5;
+        if (input.keys.has("ArrowLeft")) this.x -= 1.2; if (input.keys.has("ArrowRight")) this.x += 1.2;
+        this.x = Math.max(0, Math.min(W - 3, this.x));
+        this.t++;
+        const rate = Math.max(3, 12 - Math.floor(this.t / 150));
+        if (this.t % rate === 0) this.rocks.push({ x: Math.random() * (W - 2), y: -2, v: 0.4 + Math.random() * 0.4 + this.t / 3000, s: Math.random() < 0.2 ? 3 : 2, h: Math.random() * 60 });
+        for (const r of this.rocks) {
+          r.y += r.v;
+          if (r.y + r.s > H - 3 && r.y < H - 1 && r.x + r.s > this.x && r.x < this.x + 3) {
+            this.state = "over"; if (saveBest("dodge", this.score) && isNative) native({ haptic: "success" }); else if (isNative) native({ haptic: "error" });
+          }
+        }
+        this.rocks = this.rocks.filter(r => r.y < H);
+        if (this.t % 10 === 0) this.score++;
+      }
+      clear([6, 2, 14]);
+      for (const r of this.rocks) rect(r.x, r.y, r.s, r.s, hsv(r.h, 0.9, 1));
+      rect(this.x, H - 3, 3, 2, [58, 214, 196]); set(this.x + 1, H - 4, [255, 255, 255]);
+      text(this.score, 2, 1, [255, 255, 255]);
+      if (this.state === "ready") centered("TAP!", 13, [255, 255, 255]);
+      if (this.state === "over") { rect(8, 9, 48, 14, [0, 0, 0]); centered("SCORE " + this.score, 10, [255, 255, 255]); centered("BEST " + best("dodge"), 17, [58, 214, 196]); }
+      return `Score ${this.score} · best ${best("dodge")}`;
+    },
+  },
+
+  duel: {
+    name: "⚡ Reaction duel", hint: "Two players, one side each. Wait for GREEN, then tap your side first. Tap too early and you lose the round!",
+    init() { this.a = 0; this.b = 0; this.next(); this.msg = ""; },
+    next() { this.state = "wait"; this.go = 40 + Math.floor(Math.random() * 110); this.t = 0; },
+    step() {
+      this.t++;
+      const la = tapped("l"), lb = tapped("r");
+      if (this.state === "wait") {
+        if (la || lb) { this.round(la ? "b" : "a", "TOO EARLY"); }
+        else if (this.t >= this.go) { this.state = "go"; this.t = 0; if (isNative) native({ haptic: "light" }); }
+      } else if (this.state === "go") {
+        if (la || lb) this.round(la ? "a" : "b", "");
+      } else if (this.state === "result") {
+        if (this.t > 60) { if (this.a >= 3 || this.b >= 3) { this.state = "done"; } else this.next(); }
+      } else if (this.state === "done") {
+        if (la || lb) this.init();
+      }
+      if (this.state === "wait") clear([90, 0, 0]);
+      else if (this.state === "go") clear([0, 170, 40]);
+      else clear();
+      if (this.state === "result" || this.state === "done") {
+        const left = this.winner === "a";
+        rect(left ? 0 : 32, 0, 32, H, left ? [10, 60, 55] : [20, 35, 70]);
+        if (this.state === "done") centered((this.a > this.b ? "LEFT" : "RIGHT") + " WINS!", 13, [255, 255, 255]);
+        else { centered(this.msg || (left ? "< LEFT" : "RIGHT >"), 10, [255, 255, 255]); }
+      }
+      if (this.state === "wait") centered("WAIT...", 13, [255, 200, 200]);
+      if (this.state === "go") centered("GO!", 13, [255, 255, 255]);
+      text(this.a, 2, 26, [58, 214, 196]); text(this.b, 59, 26, [120, 166, 255]);
+      return `Left ${this.a} : ${this.b} Right · first to 3`;
+    },
+    round(w, msg) { this.winner = w; if (w === "a") this.a++; else this.b++; this.msg = msg; this.state = "result"; this.t = 0; if (isNative) native({ haptic: "success" }); },
+  },
+
+  simon: {
+    name: "🎵 Simon", one: true, hint: "Watch the colours, then tap the same corners in order",
+    init() { this.seq = [rnd4()]; this.i = 0; this.state = "show"; this.t = 0; this.lit = -1; },
+    step() {
+      this.t++;
+      if (this.state === "show") {
+        const k = Math.floor(this.t / 18), on = this.t % 18 < 12;
+        if (k >= this.seq.length) { this.state = "input"; this.i = 0; this.lit = -1; }
+        else this.lit = on ? this.seq[k] : -1;
+      } else if (this.state === "input") {
+        const tp = input.taps.shift();
+        if (tp) {
+          const q = (tp.x < 0.5 ? 0 : 1) + (tp.y < 0.5 ? 0 : 2);
+          this.lit = q; this.litT = this.t;
+          if (q !== this.seq[this.i]) { this.state = "over"; saveBest("simon", this.seq.length - 1); if (isNative) native({ haptic: "error" }); }
+          else if (++this.i >= this.seq.length) { this.seq.push(rnd4()); this.state = "pause"; this.t = 0; if (isNative) native({ haptic: "success" }); }
+        }
+        if (this.t - (this.litT || 0) > 8) this.lit = -1;
+      } else if (this.state === "pause") { if (this.t > 25) { this.state = "show"; this.t = 0; } }
+      else if (this.state === "over") { if (tapped()) this.init(); }
+      const C = [[230, 40, 40], [40, 200, 60], [40, 90, 255], [250, 210, 30]];
+      clear();
+      for (let q = 0; q < 4; q++) { const c = C[q].map(v => q === this.lit ? v : v / 6); rect((q % 2) * 32, Math.floor(q / 2) * 16, 31, 15, c); }
+      if (this.state === "over") { rect(8, 9, 48, 14, [0, 0, 0]); centered("SCORE " + (this.seq.length - 1), 10, [255, 255, 255]); centered("BEST " + best("simon"), 17, [58, 214, 196]); }
+      return this.state === "input" ? `Your turn: ${this.i}/${this.seq.length}` : this.state === "over" ? `Score ${this.seq.length - 1} · best ${best("simon")}` : "Watch…";
+    },
+  },
+};
+function rnd4() { return Math.floor(Math.random() * 4); }
+
+// ───────── loop and sending ─────────
+let armed = false, game = null, onVisor = true, sending = false, nextFrame = null, lastSend = 0;
+function sendFrame() {
+  if (!onVisor || !armed) return;      // nothing goes to the visor until you touch a game
+  const now = performance.now(); if (now - lastSend < 45) return;     // ~22 fps is plenty for the panels
+  lastSend = now;
+  if (isNative) { let s = ""; for (let i = 0; i < px.length; i++) s += String.fromCharCode(px[i]); native({ frame: btoa(s) }); return; }
+  const data = px.slice();
+  if (sending) { nextFrame = data; return; }
+  const go = d => { sending = true;
+    fetch("/api/live", { method: "POST", body: d }).catch(() => {}).finally(() => { sending = false; if (nextFrame) { const n = nextFrame; nextFrame = null; go(n); } }); };
+  go(data);
+}
+function stopVisor() {
+  if (isNative) native({ frameEnd: true });
+  fetch("/api/media/stop", { method: "POST", body: "{}" }).catch(() => {});
+}
+function pick(id) {
+  game = GAMES[id]; game.init(); input.taps = [];
+  [...document.querySelectorAll("[data-game]")].forEach(b => b.classList.toggle("sel", b.dataset.game === id));
+  pad.classList.toggle("one", !!game.one);
+  $("#padL").textContent = game.one ? game.hint : (id === "duel" ? "LEFT player" : "You");
+  $("#padR").textContent = id === "duel" ? "RIGHT player" : "Friend";
+  localStorage.setItem("lastGame", id);
+}
+$("#list").innerHTML = Object.entries(GAMES).map(([k, v]) => `<button data-game="${k}">${v.name}</button>`).join("");
+$("#list").onclick = e => { const b = e.target.closest("[data-game]"); if (b) { armed = true; pick(b.dataset.game); } };
+$("#visorBtn").onclick = () => { onVisor = !onVisor; $("#visorBtn").classList.toggle("sel", onVisor); if (!onVisor) stopVisor(); };
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopVisor(); });
+addEventListener("pagehide", stopVisor);
+
+setInterval(() => {
+  if (!game) { clear([6, 8, 16]); centered("GAMES", 8, [58, 214, 196]); centered("PICK ONE", 17, [139, 151, 173]); }
+  else $("#info").textContent = game.step() + (game.one ? "" : "") ;
+  for (let i = 0, j = 0; i < px.length; i += 3, j += 4) { img.data[j] = px[i]; img.data[j + 1] = px[i + 1]; img.data[j + 2] = px[i + 2]; img.data[j + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  if (game && !document.hidden) { sendFrame(); $("#livePill").textContent = onVisor ? "on visor" : "preview"; $("#livePill").className = "pill" + (onVisor ? " on" : ""); }
+}, 1000 / 30);
+if (GAMES[localStorage.getItem("lastGame")]) pick(localStorage.getItem("lastGame"));
+if (game && game.hint) $("#info").textContent = game.hint;
+</script>
+</body>
+</html>

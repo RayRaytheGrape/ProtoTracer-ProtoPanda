@@ -395,6 +395,7 @@ class SdrService:
         self.adsb = None
         self.audio_clients = []
         self.lock = threading.Lock()
+        self.run_lock = threading.Lock()         # start/stop one at a time, even if tapped twice
         self.changed = threading.Event()
         self.thread = None
         self.last_oled = 0.0
@@ -453,19 +454,21 @@ class SdrService:
 
     # ── start / stop ──
     def start(self):
-        if self.running:
-            return
-        self.running = True
-        self.error = None
-        self.thread = threading.Thread(target=self._run, daemon=True)
-        self.thread.start()
+        with self.run_lock:
+            if self.running:
+                return
+            self.running = True
+            self.error = None
+            self.thread = threading.Thread(target=self._run, daemon=True)
+            self.thread.start()
 
     def stop(self):
-        self.running = False
-        self.changed.set()
-        if self.thread:
-            self.thread.join(5)
-        self.thread = None
+        with self.run_lock:
+            self.running = False
+            self.changed.set()
+            if self.thread:
+                self.thread.join(5)
+            self.thread = None
 
     def _open_source(self):
         want = self.conf.get("source", "auto")

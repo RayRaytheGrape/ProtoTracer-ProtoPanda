@@ -1,0 +1,126 @@
+import Foundation
+import SwiftUI
+
+/// Live state of the head (current face, list of faces, brightness, ...) from the Pi's event stream.
+@MainActor
+final class HeadStore: ObservableObject {
+    let api: HeadAPI
+    @Published var faces: [String] = []
+    @Published var status: [String: Any] = [:]
+    @Published var online = false
+    @Published var espConnected = true
+    @Published var mediaPlaying = ""
+    @Published var library: [String] = []
+    @Published var toast: String?
+    private var loop: Task<Void, Never>?
+    private var toastTask: Task<Void, Never>?
+
+    init(base: URL) {
+        api = HeadAPI(base: base)
+    }
+
+    var face: Int { status["face"] as? Int ?? -1 }
+    var faceName: String { status["faceName"] as? String ?? "" }
+    var favourites: [Int] { status["fav"] as? [Int] ?? [] }
+    var brightness: Double { Double(status["bright"] as? Int ?? 128) }
+    var mic: Bool { status["mic"] as? Bool ?? false }
+    var boop: Bool { status["boop"] as? Bool ?? false }
+    var micLevel: Double { status["micLevel"] as? Double ?? 0 }
+    var game: String { status["game"] as? String ?? "" }
+    var score: Int { status["score"] as? Int ?? 0 }
+    var firmware: String { status["fw"] as? String ?? "?" }
+
+    func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self = self else { return }
+                await self.refresh()
+                do {
+                    for try await (event, data) in self.api.events() {
+                        self.handle(event, data)
+                    }
+                } catch {}
+                if Task.isCancelled { return }
+                self.online = false
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+        }
+    }
+
+    func stop() {
+        loop?.cancel()
+        loop = nil
+    }
+
+    func refresh() async {
+        let r = await api.get("/api/state", timeout: 4)
+        guard r.ok else { online = false; return }
+        online = true
+        espConnected = r.json["connected"] as? Bool ?? false
+        if let s = r.json["status"] as? [String: Any] { status = s }
+        if let f = r.json["faces"] as? [String] { faces = f }
+        let m = await api.get("/api/media", timeout: 4)
+        if m.ok { applyMedia(m.json) }
+    }
+
+    private func handle(_ event: String, _ data: Data) {
+        let obj = try? JSONSerialization.jsonObject(with: data)
+        switch event {
+        case "status":
+            if let s = obj as? [String: Any] { status = s; online = true; espConnected = true }
+        case "faces":
+            if let f = obj as? [String] { faces = f }
+        case "media":
+            if let m = obj as? [String: Any] { applyMedia(m) }
+        case "link":
+            if let l = obj as? [String: Any] { espConnected = l["connected"] as? Bool ?? false }
+        case "media_error":
+            if let e = (obj as? [String: Any])?["error"] as? String { show(e) }
+        default:
+            break
+        }
+    }
+
+    private func applyMedia(_ m: [String: Any]) {
+        mediaPlaying = m["playing"] as? String ?? ""
+        if let lib = m["library"] as? [[String: Any]] { library = lib.compactMap { $0["name"] as? String } }
+    }
+
+    func show(_ message: String) {
+        toast = message
+        toastTask?.cancel()
+        toastTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 2_600_000_000)
+            if !Task.isCancelled { self?.toast = nil }
+        }
+    }
+
+    // MARK: actions (optimistic: the screen changes at once, the Pi confirms through the event stream)
+    func setFace(_ i: Int) async {
+        status["face"] = i
+        if faces.indices.contains(i) { status["faceName"] = faces[i] }
+        report(await api.cmd(["cmd": "face", "i": i]))
+    }
+
+    func randomFace() async {
+        guard !faces.isEmpty else { return }
+        var i = Int.random(in: 0..<faces.count)
+        if faces.count > 1 && i == face { i = (i + 1) % faces.count }
+        await setFace(i)
+    }
+
+    func setFavourite(slot: Int, face: Int) async {
+        let r = await api.cmd(["cmd": "fav", "slot": slot, "i": face])
+        report(r)
+        if r.ok { show("Favourite saved") }
+    }
+
+    func send(_ body: [String: Any], key: String? = nil) async {
+        report(await api.cmd(body, key: key))
+    }
+
+    func report(_ r: HeadAPI.Reply) {
+        if !r.ok && !r.busy { show(r.error ?? "Failed (\(r.status))") }
+    }
+}

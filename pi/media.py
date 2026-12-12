@@ -35,6 +35,8 @@ except ImportError:  # the page still works for live frames; conversions report 
 W, H = 64, 32
 FRAME_BYTES = W * H * 3
 UDP_PORT = 5005
+PHONE_UDP_PORT = 5006   # live frames from the iPhone app over Wi-Fi, in 4 chunks (see _phone_udp)
+PHONE_MAGIC = b"PPL1"
 IMAGE_EXT = {".gif", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}
 VIDEO_EXT = {".mp4", ".mov", ".webm", ".mkv", ".avi", ".m4v", ".mpg", ".mpeg"}
 STREAM_TIMEOUT_S = 2.5          # the ESP drops back to the face after this long without frames
@@ -262,6 +264,8 @@ class Media:
         self.rid = 0
         self.req_lock = threading.Lock()
         self.sync_lock = threading.Lock()        # one media request/transfer at a time
+        self.job_lock = threading.Lock()         # claim a save/copy atomically (spam taps start only one)
+        self.load_lock = threading.Lock()        # decode one clip at a time; stale taps are skipped
         self.source = None                       # dict describing what is playing from the Pi
         self.source_gen = 0
         self.live_frame = None
@@ -287,6 +291,8 @@ class Media:
         self.stream_started = 0.0
         threading.Thread(target=self._worker, daemon=True).start()
         threading.Thread(target=self._udp, daemon=True).start()
+        self.phone_frames = {"udp": 0, "http": 0, "at": 0.0}
+        threading.Thread(target=self._phone_udp, daemon=True).start()
 
     # ── messages from the ESP ──
     def on_message(self, msg):
@@ -355,6 +361,7 @@ class Media:
         live = self.live_frame is not None and time.time() - self.live_t < STREAM_TIMEOUT_S
         return {"playing": src["name"] if src else ("Live feed" if live else ""),
                 "loading": self.loading, "streaming": self.streaming, "fps": round(self.fps, 1), "job": self.job,
+                "busy": bool(self.job) or bool(getattr(self, "batch", False)),
                 "rotate": self.settings["rotate"], "mirror": self.settings["mirror"],
                 "enhance": self.settings.get("enhance", True),
                 "head": self.head, "library": self.library()}
@@ -492,7 +499,12 @@ class Media:
         if ext in VIDEO_EXT and not shutil.which("ffmpeg"):
             return False, "ffmpeg is not installed (re-run install.sh online)"
         base = os.path.basename(p)
+        if (self.loading == base and getattr(self, "loading_fit", None) == fit
+                and time.time() - getattr(self, "loading_at", 0) < 5):
+            return True, None             # already loading exactly this: a repeated tap changes nothing
         self.loading = base
+        self.loading_fit = fit
+        self.loading_at = time.time()
         self.source_gen += 1              # stop whatever was playing right away
         self.source = None
         self.publish()
@@ -501,6 +513,12 @@ class Media:
         return True, None
 
     def _load(self, p, base, ext, fit, gen):
+        with self.load_lock:              # rapid taps on many clips: decode one at a time...
+            if gen != self.source_gen:    # ...and skip the ones somebody already tapped past
+                return
+            self._load_now(p, base, ext, fit, gen)
+
+    def _load_now(self, p, base, ext, fit, gen):
         orient = self.orient()
         replay = ("file", (base, fit))
         try:
@@ -575,6 +593,43 @@ class Media:
             data, _ = sock.recvfrom(65536)
             if len(data) == FRAME_BYTES:
                 self.show_frame(data)
+
+    def _phone_udp(self):
+        """Live frames from the phone: b"PPL1" + frame id (u16) + chunk index (u8) + chunk count (u8)
+        + that chunk's rows. 4 chunks of 8 rows (1536 bytes) stay under the Wi-Fi MTU, so nothing
+        gets fragmented; a frame with a lost chunk is simply skipped (the next one is 50 ms away)."""
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            sock.bind(("0.0.0.0", PHONE_UDP_PORT))
+        except OSError as e:
+            self.bridge.add_log(f"[media] phone UDP {PHONE_UDP_PORT} unavailable: {e}")
+            return
+        parts, current = {}, None
+        while True:
+            try:
+                data, _ = sock.recvfrom(4096)
+            except OSError:
+                time.sleep(0.1)
+                continue
+            if len(data) < 8 or data[:4] != PHONE_MAGIC:
+                continue
+            fid = (data[4] << 8) | data[5]
+            idx, count = data[6], data[7]
+            if count == 0 or idx >= count or count > 16:
+                continue
+            if fid != current:                # a newer frame started: drop what's left of the old one
+                current, parts = fid, {}
+            parts[idx] = data[8:]
+            if len(parts) == count:
+                frame = b"".join(parts[i] for i in range(count))
+                parts = {}
+                if len(frame) == FRAME_BYTES:
+                    self.phone_frame(frame, "udp")
+
+    def phone_frame(self, rgb, how):
+        self.show_frame(rgb)
+        self.phone_frames[how] += 1
+        self.phone_frames["at"] = time.time()
 
     # ── the streaming loop ──
     def _ensure_stream(self, name):
@@ -760,20 +815,40 @@ class Media:
                 return i
         return None
 
+    def _claim(self, **job):
+        """Marks a transfer as running, or says no if one already is (checked and set in one step)."""
+        with self.job_lock:
+            if self.job or getattr(self, "batch", False):
+                return False
+            self.job = job
+        self.publish()
+        return True
+
     def save_to_head(self, name, slot=None, fit="fit"):
-        if self.job:
+        if not self.path(name):
+            return False, "no such file"
+        if not self._claim(kind="save", name=name, stage="starting"):
             return False, "another transfer is running"
         threading.Thread(target=self._save_worker, args=(name, slot, fit), daemon=True).start()
         return True, None
 
     def save_all_to_head(self, fit="fit"):
         """Copies every library item that isn't on the head yet, one after another."""
-        if self.job:
-            return False, "another transfer is running"
+        with self.job_lock:
+            if self.job or getattr(self, "batch", False):
+                return False, "another transfer is running"
+            self.batch = True
         threading.Thread(target=self._save_all_worker, args=(fit,), daemon=True).start()
         return True, None
 
     def _save_all_worker(self, fit):
+        try:
+            self._save_all(fit)
+        finally:
+            self.batch = False
+            self.publish()
+
+    def _save_all(self, fit):
         self.refresh_head()
         have = {str(c.get("name", "")) for c in self.head.get("clips", [])}
         todo = [i["name"] for i in self.library() if os.path.splitext(i["name"])[0] not in have]

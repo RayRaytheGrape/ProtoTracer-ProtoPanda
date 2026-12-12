@@ -56,12 +56,17 @@
   .item .nm { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .item .acts { display:flex; gap:4px; } .item .acts button { flex:1; padding:6px 2px; font-size:12px; }
   input[type=text] { font:inherit; color:var(--text); background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:9px; flex:1; min-width:0; }
+  button.busy { opacity:.6; position:relative; color:transparent !important; }
+  button.busy::after { content:""; position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px 0 0 -7px;
+    border:2px solid rgba(255,255,255,.3); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
+  button.sel.busy::after { border-color:rgba(0,0,0,.25); border-top-color:#04201c; }
   .bar { height:6px; background:#0e131d; border-radius:99px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--acc); width:0; }
 </style>
 </head>
 <body>
 <header>
   <h1>ProtoPanda</h1>
+  <a href="/app/" class="pill" style="text-decoration:none;color:var(--acc)">iPhone app</a>
   <span id="remote" class="pill">remote</span>
   <span id="link" class="pill bad">offline</span>
 </header>
@@ -155,6 +160,7 @@
     <button data-btn="left">◀</button><button data-btn="ok">OK</button><button data-btn="right">▶</button>
     <span></span><button data-btn="down">▼</button><button id="stopGame">Stop</button>
   </div>
+  <a href="/app/games.html" style="display:block;margin-top:8px;color:var(--acc)">🎮 More games played on your phone and shown on the visor (Flappy, Pong, Dodge, Reaction duel, Simon) ›</a>
   <div class="small" style="margin-top:6px">These buttons act exactly like the Bluetooth remote, so they drive the OLED menu too.</div>
 </section>
 
@@ -163,7 +169,7 @@
   <canvas id="sdrView" width="64" height="32" style="width:100%;image-rendering:pixelated;background:#000;border-radius:8px"></canvas>
   <div class="row"><span class="now" id="sdrFreq" style="flex:1">–</span><span class="pill" id="sdrState">off</span></div>
   <div class="sub" id="sdrSub">Plug an RTL-SDR into the hub, or try it with demo signals.</div>
-  <div class="seg" style="margin-top:8px"><button id="sdrStart">Start</button><button id="sdrStop">Stop</button><button id="sdrListen">Listen</button></div>
+  <div class="seg" style="margin-top:8px"><button id="sdrStart">Start</button><button id="sdrStop">Stop</button><button id="sdrListen" data-nobusy>Listen</button></div>
   <div class="grid" style="margin-top:8px" id="sdrPresets"></div>
   <div class="row"><label>Tune (MHz)</label><input id="sdrMhz" type="number" step="0.025" inputmode="decimal" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:#0e131d;color:var(--text)"></div>
   <div class="seg"><button data-step="-0.2">−200k</button><button data-step="-0.025">−25k</button><button data-step="0.025">+25k</button><button data-step="0.2">+200k</button></div>
@@ -219,6 +225,58 @@
 
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+
+// ── spam-tap guard ──
+// One request per button at a time: a tapped button shows a spinner and ignores taps until the
+// Pi answers (or 20 s pass). Quick double taps (< 350 ms) are dropped. Identical requests that
+// are already on their way are shared instead of sent again. Remote/game buttons stay rapid-fire.
+const busyKeys = new Set();
+const keyOf = b => b.id ? "#" + b.id : Object.entries(b.dataset).map(([k, v]) => k + "=" + v).join("&");
+function setBusy(b, on) {
+  const k = keyOf(b); if (!k) return;
+  if (on) busyKeys.add(k); else busyKeys.delete(k);
+  reapplyBusy();
+}
+function reapplyBusy() {     // lists are redrawn often; keep the spinner on the redrawn button
+  $$("button").forEach(b => { const on = busyKeys.has(keyOf(b)); b.classList.toggle("busy", on); b.setAttribute("aria-busy", on); });
+}
+let tapEl = null;
+document.addEventListener("click", e => {
+  const b = e.target.closest("button"); if (!b) return;
+  const rapid = b.matches("[data-btn]") || b.hasAttribute("data-nobusy");
+  if (!rapid) {
+    const now = Date.now();
+    if (busyKeys.has(keyOf(b)) || now - (b._tapAt || 0) < 350) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    b._tapAt = now;
+  }
+  tapEl = rapid ? null : b; setTimeout(() => { tapEl = null; }, 0);
+  // run the button's own handler here so we can keep it busy until its work is done
+  if (!rapid && typeof b.onclick === "function") {
+    e.stopImmediatePropagation();
+    const ret = b.onclick.call(b, e);
+    if (ret && typeof ret.then === "function") {
+      setBusy(b, true);
+      const t = setTimeout(() => setBusy(b, false), 20000);
+      ret.finally(() => { clearTimeout(t); setTimeout(() => setBusy(b, false), 150); });
+    }
+  }
+}, true);
+const rawFetch = window.fetch.bind(window), inflight = new Map();
+let reqN = 0;
+window.fetch = (url, opts = {}) => {
+  const method = (opts.method || "GET").toUpperCase();
+  if (method === "GET") return rawFetch(url, opts);
+  const key = typeof opts.body === "string" ? method + " " + url + " " + opts.body : null;
+  if (key && inflight.has(key)) return inflight.get(key).then(r => r.clone());
+  const el = tapEl; if (el) setBusy(el, true);
+  const headers = Object.assign({"X-Req-Id": Date.now().toString(36) + "-" + (++reqN)}, opts.headers || {});
+  const p = rawFetch(url, Object.assign({}, opts, {headers})).finally(() => {
+    if (key) inflight.delete(key);
+    if (el) setTimeout(() => setBusy(el, false), 150);
+  });
+  if (key) inflight.set(key, p);
+  return p.then(r => r.clone());
+};
 let status = {}, faces = [], ledSide = "both", fwMode = "update", favSlot = -1, logPaused = false;
 const MODES = ["off","pride","solid","breathe","audio"];
 const HUES = [0,20,40,60,80,100,120,140,160,180,200,220,240,260,280,300,320,340];
@@ -226,7 +284,7 @@ const HUES = [0,20,40,60,80,100,120,140,160,180,200,220,240,260,280,300,320,340]
 async function cmd(obj) {
   try {
     const r = await fetch("/api/cmd", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify(obj)});
-    if (!r.ok) { const j = await r.json().catch(()=>({})); toast(j.error || "failed"); }
+    if (!r.ok) { const j = await r.json().catch(()=>({})); if (!j.busy) toast(j.error || "failed"); }
   } catch (e) { toast("Pi not reachable"); }
 }
 function toast(t) { $("#nowSub").textContent = t; }
@@ -241,6 +299,7 @@ function renderFaces() {
     };
     box.appendChild(b);
   });
+  reapplyBusy();
   renderStatus();
 }
 
@@ -294,7 +353,18 @@ $$("[data-boop]").forEach(b => b.onclick = () => cmd({cmd:"boop", on: b.dataset.
 $$("[data-game]").forEach(b => b.onclick = () => cmd({cmd:"game", name:b.dataset.game}));
 $$("[data-btn]").forEach(b => b.onclick = () => cmd({cmd:"button", b:b.dataset.btn}));
 $("#stopGame").onclick = () => cmd({cmd:"game", stop:true});
-function slider(el, fn) { let t; el.oninput = () => { renderStatus(); clearTimeout(t); t = setTimeout(() => fn(+el.value), 120); }; }
+// sliders: wait for a pause in dragging, keep one request in flight and send only the latest value after it
+function slider(el, fn) {
+  let t, busy = false, next = null;
+  const go = async v => {
+    if (busy) { next = v; return; }
+    busy = true;
+    try { await fn(v); } catch (e) {}
+    busy = false;
+    if (next !== null) { const n = next; next = null; go(n); }
+  };
+  el.oninput = () => { renderStatus(); clearTimeout(t); t = setTimeout(() => go(+el.value), 120); };
+}
 slider($("#bright"), v => cmd({cmd:"bright", v}));
 slider($("#fan"), v => cmd({cmd:"fan", level:v}));
 slider($("#ledBright"), v => cmd({cmd:"led", side:"both", bright:v}));
@@ -315,7 +385,7 @@ async function mpost(path, body) {
   const r = await fetch("/api/media/" + path, {method:"POST", body: body instanceof Blob ? body : JSON.stringify(body || {})}).catch(() => null);
   const j = r ? await r.json().catch(() => ({})) : {error:"Pi not reachable"};
   if (j.state) { media = j.state; renderMedia(); }
-  if (!r || !r.ok) toast(j.error || "failed");
+  if ((!r || !r.ok) && !j.busy) toast(j.error || "failed");
   return j;
 }
 function renderMedia() {
@@ -340,6 +410,8 @@ function renderMedia() {
   if (job) { $("#jobBar i").style.width = (job.total ? 100 * (job.sent||0) / job.total : 5) + "%";
     $("#jobInfo").textContent = `${job.kind === "save" ? "Saving" : "Sending"} ${job.name}: ${job.stage}…`; }
   else if ($("#jobInfo").textContent.endsWith("…")) $("#jobInfo").textContent = "";
+  $("#saveAll").disabled = !!media.busy;
+  reapplyBusy();
 }
 $("#mediaLib").onclick = e => {
   const b = e.target.closest("button"); if (!b) return;
@@ -368,13 +440,15 @@ $("#mediaTextGo").onclick = () => {
 };
 $("#mediaFile").onchange = async () => {
   const files = [...$("#mediaFile").files];
+  if (!files.length) return;
+  $("#mediaFile").disabled = true;          // no second batch while this one uploads
   $("#upBar").classList.remove("hidden");
   for (const [i, f] of files.entries()) {
     toast(`Uploading ${f.name} (${(f.size/1048576).toFixed(1)} MB)…`);
     $("#upBar i").style.width = (100 * i / files.length) + "%";
     await mpost("upload?name=" + encodeURIComponent(f.name), f);
   }
-  $("#upBar").classList.add("hidden"); $("#mediaFile").value = "";
+  $("#upBar").classList.add("hidden"); $("#mediaFile").value = ""; $("#mediaFile").disabled = false;
   fetch("/api/media").then(r => r.json()).then(m => { media = m; renderMedia(); toast("Upload done"); });
 };
 $("#syncGo").onclick = async () => {
