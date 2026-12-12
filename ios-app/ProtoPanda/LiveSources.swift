@@ -19,6 +19,7 @@ final class CameraFeed: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
     var fit: FitMode = .fill
     var enhance = true
     var effect: Effect = .none
+    var cutout = false
     var onFrame: (([UInt8]) -> Void)?
 
     private let session = AVCaptureSession()
@@ -72,7 +73,9 @@ final class CameraFeed: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
         guard now.timeIntervalSince(lastFrame) > 1.0 / 24, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastFrame = now
         // sensor frames are landscape: turn them upright for a phone held in portrait (front camera mirrored)
-        var img = CIImage(cvPixelBuffer: pixels).oriented(front ? .leftMirrored : .right)
+        var base = CIImage(cvPixelBuffer: pixels)
+        if cutout { base = FrameKit.cutOutPeople(base, pixels: pixels) }        // background removed on the phone
+        var img = base.oriented(front ? .leftMirrored : .right)
         switch effect {
         case .none: break
         case .posterize: img = img.applyingFilter("CIColorPosterize", parameters: ["inputLevels": 5])

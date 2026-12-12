@@ -61,8 +61,11 @@ struct HeadWebView: UIViewRepresentable {
         private var loadedOnce = false
         private let light = UIImpactFeedbackGenerator(style: .light)
         private let notify = UINotificationFeedbackGenerator()
+        private var live: LiveSender?          // games on the page send their frames through the fast UDP path
 
         init(_ parent: HeadWebView) { self.parent = parent }
+
+        deinit { live?.end() }
 
         @objc func pulledToRefresh(_ sender: UIRefreshControl) {
             webView?.reload()
@@ -79,6 +82,12 @@ struct HeadWebView: UIViewRepresentable {
                 default: light.impactOccurred()
                 }
             }
+            if let b64 = body["frame"] as? String, let data = Data(base64Encoded: b64), data.count == FrameKit.byteCount {
+                if live == nil { live = LiveSender(api: HeadAPI(base: parent.base)) }
+                if live?.sending == false { live?.begin() }
+                live?.send([UInt8](data))
+            }
+            if body["frameEnd"] != nil { live?.end() }
             if body["search"] != nil { parent.onSearch() }
             if body["address"] != nil { parent.onChangeAddress() }
         }

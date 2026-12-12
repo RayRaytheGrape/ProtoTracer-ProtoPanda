@@ -4,6 +4,7 @@ import CoreImage
 import ImageIO
 import UIKit
 import UniformTypeIdentifiers
+import Vision
 
 /// How a picture is squeezed into the 64x32 panels.
 enum FitMode: String, CaseIterable, Identifiable {
@@ -26,6 +27,25 @@ enum FrameKit {
         image.applyingFilter("CIColorControls", parameters: [
             kCIInputSaturationKey: 1.4, kCIInputContrastKey: 1.1, kCIInputBrightnessKey: 0.0,
         ])
+    }
+
+    /// On-phone AI: keeps the people in a picture and blacks out everything else (Vision, iOS 15+).
+    static func cutOutPeople(_ image: CIImage, pixels: CVPixelBuffer? = nil, quality: VNGeneratePersonSegmentationRequest.QualityLevel = .balanced) -> CIImage {
+        let req = VNGeneratePersonSegmentationRequest()
+        req.qualityLevel = quality
+        req.outputPixelFormat = kCVPixelFormatType_OneComponent8
+        let handler = pixels.map { VNImageRequestHandler(cvPixelBuffer: $0, options: [:]) } ?? VNImageRequestHandler(ciImage: image, options: [:])
+        guard (try? handler.perform([req])) != nil, let mask = req.results?.first?.pixelBuffer else { return image }
+        var m = CIImage(cvPixelBuffer: mask)
+        m = m.transformed(by: CGAffineTransform(scaleX: image.extent.width / m.extent.width, y: image.extent.height / m.extent.height))
+            .transformed(by: CGAffineTransform(translationX: image.extent.minX, y: image.extent.minY))
+        let black = CIImage(color: CIColor.black).cropped(to: image.extent)
+        return image.applyingFilter("CIBlendWithMask", parameters: [kCIInputBackgroundImageKey: black, kCIInputMaskImageKey: m])
+    }
+
+    static func cutOutPeople(_ cg: CGImage) -> CGImage {
+        let out = cutOutPeople(CIImage(cgImage: cg), quality: .accurate)
+        return ci.createCGImage(out, from: out.extent) ?? cg
     }
 
     /// CIImage (camera frames, filters) -> 64x32. Scales down on the GPU first so it stays cheap at 20+ fps.

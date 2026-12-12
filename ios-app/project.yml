@@ -11,12 +11,23 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1,2"
+schemes:
+  ProtoPanda:
+    build:
+      targets:
+        ProtoPanda: all
+  ProtoPuppet:
+    build:
+      targets:
+        ProtoPuppet: all
 targets:
   ProtoPanda:
     type: application
     platform: iOS
     sources:
       - path: ProtoPanda
+    dependencies:
+      - target: ScreenBroadcast
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.protopanda.remote
@@ -54,3 +65,72 @@ targets:
         NSCameraUsageDescription: The camera mirror shows your face on the visor, made into 64x32 pixels on the phone.
         NSLocationWhenInUseUsageDescription: Centres the planes radar on where you are.
         NSMicrophoneUsageDescription: The music visualizer listens to sound around you and draws it on the head. Nothing is recorded or saved.
+
+  # Screen mirroring: a ReplayKit broadcast extension embedded in the app.
+  ScreenBroadcast:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: ScreenBroadcast
+      - path: ProtoPanda/FrameKit.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.protopanda.remote.broadcast
+        PRODUCT_NAME: ScreenBroadcast
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+    info:
+      path: ScreenBroadcast/Info.plist
+      properties:
+        CFBundleDisplayName: ProtoPanda Screen
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSLocalNetworkUsageDescription: Sends your screen to the head's Raspberry Pi on the local network.
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.broadcast-services-upload
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler
+          RPBroadcastProcessMode: RPBroadcastProcessModeSampleBuffer
+
+  # Side test app: face tracking (TrueDepth) drives a visor face. Not part of the main app.
+  ProtoPuppet:
+    type: application
+    platform: iOS
+    sources:
+      - path: Puppet
+      - path: ProtoPanda/FrameKit.swift
+      - path: ProtoPanda/HeadFinder.swift
+      - path: ProtoPanda/HeadAPI.swift
+      - path: ProtoPanda/LiveSender.swift
+      - path: ProtoPanda/Assets.xcassets
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.protopanda.puppet
+        PRODUCT_NAME: ProtoPuppet
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEVELOPMENT_TEAM: ""
+    info:
+      path: Puppet/Info.plist
+      properties:
+        CFBundleDisplayName: ProtoPuppet
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        UIRequiresFullScreen: true
+        UIUserInterfaceStyle: Dark
+        UIRequiredDeviceCapabilities: [arkit]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        NSLocalNetworkUsageDescription: ProtoPuppet sends your expressions to the head's Raspberry Pi.
+        NSCameraUsageDescription: Follows your face to move the visor's eyes and mouth. Nothing is recorded.

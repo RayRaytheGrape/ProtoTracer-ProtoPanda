@@ -17,15 +17,13 @@ struct MainTabs: View {
     var body: some View {
         TabView(selection: $tab) {
             screen("Face", FaceView()).tabItem { Label("Face", systemImage: "face.smiling") }.tag("face")
+            screen("Remote", RemoteView()).tabItem { Label("Remote", systemImage: "hand.draw") }.tag("remote")
             screen("Live", LiveView()).tabItem { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.tag("live")
-            screen("Convert", ConvertView()).tabItem { Label("Convert", systemImage: "wand.and.stars") }.tag("convert")
-            screen("Remote", RemoteView()).tabItem { Label("Remote", systemImage: "gamecontroller") }.tag("remote")
-            HeadWebView(base: base, path: "/",
-                        onLost: { head.search() },
-                        onSearch: { head.search() },
-                        onChangeAddress: { head.state = .notFound })
+            HeadWebView(base: base, path: "/app/games.html",
+                        onLost: { head.search() }, onSearch: { head.search() }, onChangeAddress: { head.state = .notFound })
                 .background(Color.ppBackground)
-                .tabItem { Label("All", systemImage: "slider.horizontal.3") }.tag("all")
+                .tabItem { Label("Games", systemImage: "gamecontroller") }.tag("games")
+            screen("More", MoreView(base: base)).tabItem { Label("More", systemImage: "ellipsis.circle") }.tag("more")
         }
         .tint(.ppAccent)
         .environmentObject(store)
@@ -62,5 +60,40 @@ struct MainTabs: View {
                 }
         }
         .navigationViewStyle(.stack)
+    }
+}
+
+struct MoreView: View {
+    let base: URL
+    @EnvironmentObject var head: HeadFinder
+    @EnvironmentObject var store: HeadStore
+
+    var body: some View {
+        List {
+            Section {
+                NavigationLink(destination: ConvertView().background(Color.ppBackground.ignoresSafeArea()).navigationTitle("Convert media")) {
+                    Label("Convert media on the phone", systemImage: "wand.and.stars")
+                }
+                NavigationLink(destination: UpdateView().background(Color.ppBackground.ignoresSafeArea()).navigationTitle("Updates")) {
+                    Label("Updates (head and app)", systemImage: "arrow.down.circle")
+                }
+                NavigationLink(destination: HeadWebView(base: base, path: "/", onLost: { head.search() }, onSearch: { head.search() },
+                                                        onChangeAddress: { head.state = .notFound })
+                        .navigationTitle("All controls").navigationBarTitleDisplayMode(.inline)) {
+                    Label("All controls (media library, radio, LEDs…)", systemImage: "slider.horizontal.3")
+                }
+            }
+            Section("Siri & Shortcuts") {
+                Text("Say \"Random face on ProtoPanda\" or \"Change expression on ProtoPanda\". In the Shortcuts app you'll also find Set Expression, Set Head Brightness, Show Text on Head and Back to the Face, for automations like an NFC tag.")
+                    .font(.footnote).foregroundColor(.ppDim)
+            }
+            Section("Head") {
+                HStack { Text("Address"); Spacer(); Text(base.host ?? "").foregroundColor(.ppDim) }
+                HStack { Text("Firmware"); Spacer(); Text(store.firmware).foregroundColor(.ppDim) }
+                Button("Find the head again") { head.search() }
+                Button("Use a different address") { head.state = .notFound }
+            }
+        }
+        .listStyle(.insetGrouped)
     }
 }
