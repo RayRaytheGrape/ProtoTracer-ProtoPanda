@@ -11,8 +11,10 @@
 // BLE callbacks only copy bounded packets/commands. All allocation, decode,
 // flash I/O and mode changes run on the render/main-loop core.
 namespace MediaService {
-constexpr uint32_t MaxFile = 1024 * 1024;
-constexpr unsigned Slots = 8;
+constexpr uint32_t MaxFlashFile = 1024 * 1024;
+constexpr uint32_t MaxCardFile = 8 * 1024 * 1024;
+constexpr unsigned FlashSlots = 8;
+constexpr unsigned CardSlots = 48;
 constexpr size_t PacketCapacity = MediaCodec::MaxFrame + 4;
 enum class Mode : uint8_t { Face, Stream, File, Builtin };
 inline Mode mode = Mode::Face;
@@ -38,7 +40,31 @@ inline uint32_t playOffset = 12, nextFrameMs = 0;
 inline uint16_t frameCount = 0, playFrame = 0;
 inline int selectedSlot = -1;
 using Reply = void (*)(const String&);
+// Commands/packets that came from the Pi serial link answer there, whoever calls Poll().
+inline Reply piReply = nullptr;
+inline bool commandFromPi = false, packetFromPi = false;
+// What is playing, for the OLED and the Pi status line.
+inline char currentName[41] = {};
+// Upload target: a clip slot, or a system file that replaces a flash file (applied on reboot).
+inline const char* uploadTarget = nullptr;
+inline void SetName(const char* n) {
+    size_t i = 0;
+    for (; n && n[i] && i + 1 < sizeof(currentName); ++i) currentName[i] = n[i];
+    currentName[i] = 0;
+}
 
+// Where saved clips (and Pi-pushed face/animation files) live: the SD card when one is
+// mounted (set from main after SdImport), otherwise the internal LittleFS.
+inline fs::FS* card = nullptr;
+inline uint64_t (*cardFree)() = nullptr;
+inline fs::FS& Store() { return card ? *card : static_cast<fs::FS&>(LittleFS); }
+inline uint64_t FreeBytes() {
+    if (card && cardFree) return cardFree();
+    return LittleFS.totalBytes() - LittleFS.usedBytes();
+}
+inline bool OnCard() { return card != nullptr; }
+inline unsigned SlotCount() { return card ? CardSlots : FlashSlots; }
+inline uint32_t MaxFileBytes() { return card ? MaxCardFile : MaxFlashFile; }
 inline bool Active() { return mode != Mode::Face; }
 inline const char* ModeName() {
     switch (mode) { case Mode::Stream: return "stream"; case Mode::File: return "gif";
@@ -63,27 +89,45 @@ inline void ResetPacket() {
     portEXIT_CRITICAL(&mux);
 }
 inline void Stop() {
-    playback.close(); builtin = nullptr; mode = Mode::Face; selectedSlot = -1;
+    playback.close(); builtin = nullptr; mode = Mode::Face; selectedSlot = -1; currentName[0] = 0;
     portENTER_CRITICAL(&mux); acceptedKind = 0; portEXIT_CRITICAL(&mux);
     ResetPacket();
 }
 inline void AbortUpload() {
-    if (upload) { upload.close(); LittleFS.remove("/media/.upload"); }
+    if (upload) { upload.close(); Store().remove("/media/.upload"); }
     uploadSize = uploadOffset = 0;
 }
 inline void Disconnect() {
     portENTER_CRITICAL(&mux); disconnected = true; commandPending = false; portEXIT_CRITICAL(&mux);
 }
-inline bool Submit(JsonDocument& doc) {
+inline bool Submit(JsonDocument& doc, bool fromPi = false) {
     char text[512];
     const size_t n = measureJson(doc);
     if (n >= sizeof(text)) return false;
     serializeJson(doc, text, sizeof(text));
     portENTER_CRITICAL(&mux);
     const bool accepted = !commandPending;
-    if (accepted) { memcpy(command, text, n + 1); commandPending = true; }
+    if (accepted) { memcpy(command, text, n + 1); commandPending = true; commandFromPi = fromPi; }
     portEXIT_CRITICAL(&mux);
     return accepted;
+}
+// Whole packet from the Pi serial link (main loop only).
+// Returns 0 while the previous packet is still being processed (caller keeps it and retries),
+// 1 when taken, 2 when dropped because no stream/upload is open (the caller sends a nack).
+inline int ReceivePacket(uint8_t kind, const uint8_t* data, size_t n) {
+    if (!n || n > PacketCapacity || (kind != 1 && kind != 2)) return 2;
+    int result;
+    portENTER_CRITICAL(&mux);
+    if (!packet || kind != acceptedKind) result = 2;
+    else if (packetReady || packetOffset) result = 0;
+    else {
+        memcpy(packet, data, n);
+        packetId = (packetId + 1) & 0xFFFF; packetKind = kind; packetSize = n; packetOffset = n;
+        packetReady = true; packetFromPi = true; lastRxMs = millis();
+        result = 1;
+    }
+    portEXIT_CRITICAL(&mux);
+    return result;
 }
 // 16-byte envelope: 'PM', version 1, kind (1 frame/2 file block),
 // uint32 transfer id, uint32 fragment offset, uint32 total, then payload.
@@ -95,7 +139,7 @@ inline bool Receive(const uint8_t* data, size_t n) {
     if (!total || total > PacketCapacity || off > total || bytes > total - off) return true;
     portENTER_CRITICAL(&mux);
     if (packet && !packetReady && data[3] == acceptedKind) {
-        if (off == 0) { packetId = id; packetKind = data[3]; packetSize = total; packetOffset = 0; }
+        if (off == 0) { packetId = id; packetKind = data[3]; packetSize = total; packetOffset = 0; packetFromPi = false; }
         if (id == packetId && data[3] == packetKind && total == packetSize && off == packetOffset) {
             memcpy(packet + off, data + 16, bytes);
             packetOffset += bytes; lastRxMs = millis();
@@ -115,7 +159,7 @@ inline size_t ReadAt(uint32_t offset, uint8_t* dest, size_t n) {
 }
 inline bool Validate(File& file) {
     uint8_t header[12];
-    if (file.size() < 12 || file.size() > MaxFile || file.read(header, 12) != 12 || !MediaCodec::Header(header, 12)) return false;
+    if (file.size() < 12 || file.size() > MaxFileBytes() || file.read(header, 12) != 12 || !MediaCodec::Header(header, 12)) return false;
     const uint16_t count = MediaCodec::U16(header + 6);
     for (unsigned i = 0; i < count; ++i) {
         uint8_t fh[4];
@@ -134,9 +178,12 @@ inline bool BeginPlayback(unsigned slot, const char* name) {
         for (const auto& c : BuiltinMedia::Clips) if (strcmp(name, c.name) == 0) clip = &c;
         if (!clip) return false;
     } else {
-        if (slot >= Slots) return false;
-        candidate = LittleFS.open(Path(slot), "r");
-        if (!candidate || !Validate(candidate)) return false;
+        if (slot >= SlotCount()) return false;
+        candidate = Store().open(Path(slot), "r");
+        // Clips were fully checked when uploaded; only check the header here so a big clip
+        // on the card starts instantly. TickPlayback stops on any bad frame.
+        uint8_t hh[12];
+        if (!candidate || candidate.size() > MaxFileBytes() || candidate.read(hh, 12) != 12 || !MediaCodec::Header(hh, 12)) return false;
     }
     uint8_t h[12];
     if (clip) memcpy(h, clip->data, 12);
@@ -168,10 +215,13 @@ inline void Poll(Reply reply) {
     const uint32_t now = millis();
     bool lost;
     char text[512] = {};
+    bool textFromPi = false;
     portENTER_CRITICAL(&mux);
     lost = disconnected; disconnected = false;
-    if (commandPending) { memcpy(text, command, sizeof(text)); commandPending = false; }
+    if (commandPending) { memcpy(text, command, sizeof(text)); commandPending = false; textFromPi = commandFromPi; }
     portEXIT_CRITICAL(&mux);
+    const Reply bleReply = reply;
+    if (textFromPi && piReply) reply = piReply;
     if (lost) { if (mode == Mode::Stream) Stop(); AbortUpload(); ResetPacket(); }
     if (upload && now - uploadTouched > 15000 && now - lastRxMs > 15000) { AbortUpload(); Stop(); }
     if (mode == Mode::Stream && now - lastStreamMs > 2500 && now - lastRxMs > 2500) Stop();
@@ -181,27 +231,39 @@ inline void Poll(Reply reply) {
         const String op = cmd["op"] | "";
         response["op"] = "media.reply"; response["rid"] = cmd["rid"] | 0u;
         bool ok = EnsureBuffers();
-        const unsigned slot = cmd["slot"] | Slots;
+        const unsigned slot = cmd["slot"] | SlotCount();
         const char* error = "invalid_request";
         if (ok && op == "media.stop") { AbortUpload(); Stop(); ok = true; }
         else if (ok && op == "media.stream") {
             AbortUpload(); Stop(); memset(front, 0, MediaCodec::Pixels * sizeof(ProtoRGBColor));
-            mode = Mode::Stream; lastStreamMs = now;
+            mode = Mode::Stream; lastStreamMs = now; SetName(cmd["name"] | "Pi stream");
             portENTER_CRITICAL(&mux); acceptedKind = 1; portEXIT_CRITICAL(&mux);
         } else if (ok && op == "media.play") {
             AbortUpload(); Stop(); ok = BeginPlayback(slot, cmd["builtin"] | ""); error = "clip_invalid";
+            if (ok && builtin) SetName(builtin->name);
+            else if (ok) {
+                File label = Store().open(NamePath(slot), "r");
+                String n = (label && label.size() <= 96) ? label.readString() : String("clip ") + slot;
+                SetName(n.c_str());
+            }
         } else if (ok && op == "media.delete") {
             if (mode == Mode::File && selectedSlot == int(slot)) Stop();
-            ok = slot < Slots && LittleFS.remove(Path(slot));
-            if (ok) LittleFS.remove(NamePath(slot));
+            ok = slot < SlotCount() && Store().remove(Path(slot));
+            if (ok) Store().remove(NamePath(slot));
         } else if (ok && op == "media.upload.begin") {
             const uint32_t size = cmd["size"] | 0u;
             AbortUpload(); Stop();
-            const size_t freeBytes = LittleFS.totalBytes() - LittleFS.usedBytes();
-            ok = slot < Slots && size >= 17 && size <= MaxFile && freeBytes > size + 32768;
+            const uint64_t freeBytes = FreeBytes();
+            const char* target = cmd["target"] | "";
+            // With a card the card copy is the master (SdImport copies it to flash on boot).
+            uploadTarget = !strcmp(target, "animation") ? (card ? "/prototracer/animation.json" : "/example_animation.json")
+                         : !strcmp(target, "face") ? (card ? "/prototracer/face.json" : "/universal_face.json") : nullptr;
+            if (uploadTarget && card) Store().mkdir("/prototracer");
+            ok = uploadTarget ? (size >= 2 && size <= 2 * MaxFlashFile && freeBytes > size + 32768)
+                              : (slot < SlotCount() && size >= 17 && size <= MaxFileBytes() && freeBytes > size + 32768);
             error = "space_or_size";
             if (ok) {
-                LittleFS.mkdir("/media"); upload = LittleFS.open("/media/.upload", "w"); ok = bool(upload);
+                Store().mkdir("/media"); upload = Store().open("/media/.upload", "w"); ok = bool(upload);
                 if (ok) { uploadSlot = slot; uploadSize = size; uploadOffset = 0; uploadHash = 2166136261u;
                     expectedHash = cmd["hash"] | 0u; uploadTouched = now; }
                 if (ok) {
@@ -215,42 +277,48 @@ inline void Poll(Reply reply) {
         } else if (ok && op == "media.upload.end") {
             ok = upload && uploadOffset == uploadSize && uploadHash == expectedHash;
             if (upload) upload.close();
-            File check = LittleFS.open("/media/.upload", "r");
-            if (ok) ok = check && Validate(check);
+            File check = Store().open("/media/.upload", "r");
+            if (ok && uploadTarget) { int c = check ? check.read() : -1; while (c == ' ' || c == '\n' || c == '\r' || c == '\t' || c == 0xEF || c == 0xBB || c == 0xBF) c = check.read(); ok = c == '{'; }
+            else if (ok) ok = check && Validate(check);
             check.close(); error = "upload_invalid";
-            if (ok) {
+            if (ok && uploadTarget) {
+                Store().remove(uploadTarget);
+                ok = Store().rename("/media/.upload", uploadTarget);
+                response["target"] = uploadTarget;
+            } else if (ok) {
                 if (mode == Mode::File && selectedSlot == int(uploadSlot)) Stop();
                 // LittleFS rename replaces an existing file atomically.
-                ok = LittleFS.rename("/media/.upload", Path(uploadSlot));
+                ok = Store().rename("/media/.upload", Path(uploadSlot));
                 if (ok) {
-                    File label = LittleFS.open(NamePath(uploadSlot), "w");
+                    File label = Store().open(NamePath(uploadSlot), "w");
                     if (label) label.write(reinterpret_cast<const uint8_t*>(uploadName), strlen(uploadName));
                 }
             }
-            if (!ok) LittleFS.remove("/media/.upload");
-            uploadSize = uploadOffset = 0; Stop();
+            if (!ok) Store().remove("/media/.upload");
+            uploadSize = uploadOffset = 0; uploadTarget = nullptr; Stop();
         } else if (ok && op == "media.upload.cancel") { AbortUpload(); Stop(); }
         else if (op != "media.list" && op != "media.status") ok = false;
         if (!ok) response["error"] = packet ? error : "psram_unavailable";
         response["ok"] = ok;
         response["mode"] = ModeName(); response["chunk_bytes"] = chunkBytes;
-        response["frames"] = framesShown; response["free_bytes"] = LittleFS.totalBytes() - LittleFS.usedBytes();
-        response["max_file_bytes"] = MaxFile; response["slots"] = Slots;
+        response["frames"] = framesShown; response["free_bytes"] = double(FreeBytes());
+        response["max_file_bytes"] = MaxFileBytes(); response["slots"] = SlotCount(); response["card"] = OnCard();
         if (op == "media.list") {
             JsonArray clips = response.createNestedArray("clips");
-            for (unsigned i = 0; i < Slots; ++i) {
-                File f = LittleFS.open(Path(i), "r");
+            for (unsigned i = 0; i < SlotCount(); ++i) {
+                File f = Store().open(Path(i), "r");
                 if (f) {
                     JsonObject c = clips.createNestedObject(); c["slot"] = i; c["bytes"] = f.size();
-                    File label = LittleFS.open(NamePath(i), "r");
+                    File label = Store().open(NamePath(i), "r");
                     if (label && label.size() <= 96) c["name"] = label.readString();
                 }
             }
             JsonArray defaults = response.createNestedArray("builtins");
             for (const auto& c : BuiltinMedia::Clips) defaults.add(c.name);
         }
-        String result; serializeJson(response, result); reply(result);
+        String result; serializeJson(response, result); if (reply) reply(result);
     }
+    reply = bleReply;
     bool ready;
     portENTER_CRITICAL(&mux); ready = packetReady; portEXIT_CRITICAL(&mux);
     if (ready) {
@@ -266,7 +334,8 @@ inline void Poll(Reply reply) {
             else AbortUpload();
         }
         String result = String("{\"op\":\"media.ack\",\"id\":") + id + ",\"ok\":" + (ok ? "true" : "false") + ",\"offset\":" + uploadOffset + "}";
-        ResetPacket(); reply(result);
+        const Reply ackReply = (packetFromPi && piReply) ? piReply : reply;
+        ResetPacket(); if (ackReply) ackReply(result);
     }
     // Playback never shares packet scratch with an upload/transfer.
     if (!upload) {

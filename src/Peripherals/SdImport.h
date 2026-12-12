@@ -33,6 +33,14 @@ namespace SdImport
     }
 
     inline fs::FS *gCard = nullptr;
+    inline bool gMmc = false;
+    // The card stays mounted after boot: saved media clips live on it (see MediaService).
+    inline fs::FS *Card() { return gCard; }
+    inline uint64_t FreeBytes()
+    {
+        if (!gCard) return 0;
+        return gMmc ? SD_MMC.totalBytes() - SD_MMC.usedBytes() : SD.totalBytes() - SD.usedBytes();
+    }
 
     inline void CopyIfChanged(const char *sdPath, const char *fsPath)
     {
@@ -108,11 +116,10 @@ namespace SdImport
             gCard = &SD;
             Serial.println("[SD] card mounted (SPI)");
         }
+        gMmc = mmc;
         CopyIfChanged("/prototracer/animation.json", "/example_animation.json");
         CopyIfChanged("/prototracer/face.json", "/universal_face.json");
-        if (mmc) SD_MMC.end();
-        else { SD.end(); SPI.end(); }
-        gCard = nullptr;
+        gCard->mkdir("/media");
     }
 }
 
@@ -121,6 +128,8 @@ namespace SdImport
 namespace SdImport
 {
     inline void Run() {}
+    inline fs::FS *Card() { return nullptr; }
+    inline uint64_t FreeBytes() { return 0; }
 }
 
 #endif
