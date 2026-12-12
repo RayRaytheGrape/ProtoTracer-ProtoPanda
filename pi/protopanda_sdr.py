@@ -68,8 +68,12 @@ DEFAULTS = {
     "panels": True,          # push frames to the panels (else page + OLED only)
     "lat": None, "lon": None, "radar_km": 50,
     "radar_turn": True,      # planes radar turns with the head (MPU6050 heading from the ESP)
-    "north": 0.0,            # degrees added to the ESP heading so 0 = north (set with "I'm facing north")
+    "north": 0.0,            # degrees added to the ESP heading so 0 = north (set with "I'm facing north"), gyro only
+    "mag_trim": 0.0,         # degrees added to the compass heading (MPU9250): magnetic declination + mounting,
+                             # also set with "I'm facing north" while the compass is calibrated
 }
+
+COMPASS_STATES = ("ok", "bad")   # imu "cmp" values where the ESP heading is from magnetic north
 
 
 # ───────────────────────── colour and drawing ─────────────────────────
@@ -430,15 +434,33 @@ class SdrService:
                 "level": round(self.level_db, 1), "planes": self.planes_n,
                 "presets": [{"name": n, "freq": f, "audio": a} for n, f, a in PRESETS],
                 "heading": self.heading(),
+                "compass": self.compass_info(),
                 "adsb_ok": Adsb.binary() is not None}
 
-    def heading(self):
-        """True heading in degrees (0 = north, clockwise) from the ESP's MPU6050, or None."""
+    def _imu(self):
         b = self.bridge
         imu = getattr(b, "imu", None) if b else None
         if not imu or time.time() - getattr(b, "imu_at", 0) > 3 or imu.get("hdg") is None:
             return None
-        return (float(imu["hdg"]) + float(self.conf.get("north") or 0)) % 360
+        return imu
+
+    def heading(self):
+        """True heading in degrees (0 = north, clockwise) from the ESP's IMU, or None.
+        With a calibrated compass (MPU9250) the ESP's heading is already from magnetic north, and
+        "mag_trim" adds the declination/mounting; otherwise it is gyro-only and "north" is added."""
+        imu = self._imu()
+        if not imu:
+            return None
+        key = "mag_trim" if imu.get("cmp") in COMPASS_STATES else "north"
+        return (float(imu["hdg"]) + float(self.conf.get(key) or 0)) % 360
+
+    def compass_info(self):
+        imu = self._imu()
+        b = self.bridge
+        cal = getattr(b, "magcal", None) if b else None
+        return {"state": imu.get("cmp", "none") if imu else None,
+                "field": imu.get("fld") if imu else None,
+                "cal": cal}
 
     def update(self, changes):
         allowed = {k: v for k, v in changes.items() if k in DEFAULTS}
@@ -739,10 +761,23 @@ class SdrService:
                 # the wearer is facing north right now
                 imu = getattr(self.bridge, "imu", None) if self.bridge else None
                 if imu and imu.get("hdg") is not None:
-                    self.update({"north": round((-float(imu["hdg"])) % 360, 1)})
+                    key = "mag_trim" if imu.get("cmp") in COMPASS_STATES else "north"
+                    trim = (-float(imu["hdg"])) % 360
+                    if trim > 180:
+                        trim -= 360
+                    self.update({key: round(trim, 1)})
             elif action == "recenter" and self.bridge:
                 self.bridge.send({"cmd": "imu", "recenter": True})
-                self.update({"north": 0.0})
+                imu = getattr(self.bridge, "imu", None)
+                if not (imu and imu.get("cmp") in COMPASS_STATES):
+                    self.update({"north": 0.0})       # the compass keeps its own north
+            elif action in ("magcal_start", "magcal_finish", "magcal_cancel", "magcal_clear") and self.bridge:
+                what = action.split("_", 1)[1]
+                if what == "start":
+                    self.bridge.magcal = {"type": "magcal", "state": "starting"}
+                self.bridge.send({"cmd": "imu", "magcal": what})
+                if what == "clear":
+                    self.update({"mag_trim": 0.0})
             if action == "start":
                 self.start()
             elif action == "stop":

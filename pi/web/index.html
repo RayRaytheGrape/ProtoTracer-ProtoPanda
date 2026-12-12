@@ -179,12 +179,20 @@
   <div class="row"><label>Contrast</label><input id="sdrRange" type="range" min="15" max="70"><span class="val" id="sdrRangeV"></span></div>
   <div class="row"><label>Speed</label><input id="sdrSpeed" type="range" min="1" max="30"><span class="val" id="sdrSpeedV"></span></div>
   <div class="row"><label>On panels</label><div class="seg" style="flex:1"><button data-panels="1">Yes</button><button data-panels="0">Page only</button></div></div>
-  <details><summary>Planes radar position</summary>
+  <details><summary>Planes radar position and compass</summary>
     <div class="small">The radar is centred on you. Tap to use this phone's location.</div>
     <button id="sdrHere" style="width:100%;margin-top:6px">Use my location</button>
     <div class="row"><label>Head turn</label><div class="seg" style="flex:1"><button data-turn="1">Turns with me</button><button data-turn="0">North up</button></div></div>
-    <div class="small" id="sdrHdg">No head sensor (MPU6050) seen yet.</div>
+    <div class="small" id="sdrHdg">No head sensor (MPU6050/MPU9250) seen yet.</div>
     <div class="seg" style="margin-top:6px"><button id="sdrNorth">I'm facing north</button><button id="sdrRecenter">Recenter</button></div>
+    <div id="cmpBox" style="margin-top:10px">
+      <div class="small" id="cmpInfo"></div>
+      <div id="cmpRun" style="display:none;margin-top:6px">
+        <div class="small" id="cmpRunText"></div>
+        <div style="height:8px;background:#0006;border-radius:4px;margin:6px 0"><div id="cmpBar" style="height:8px;width:0;background:#3ad29f;border-radius:4px;transition:width .3s"></div></div>
+      </div>
+      <div class="seg" style="margin-top:6px"><button id="cmpCal">Calibrate compass</button><button id="cmpFinish" style="display:none">Finish now</button><button id="cmpCancel" style="display:none">Cancel</button><button id="cmpClear">Forget</button></div>
+    </div>
   </details>
 </section>
 
@@ -593,7 +601,7 @@ connectEvents();
     $$("[data-zoom]").forEach(b => b.classList.toggle("sel", +b.dataset.zoom === c.zoom));
     $$("[data-panels]").forEach(b => b.classList.toggle("sel", (b.dataset.panels === "1") === !!c.panels));
     $$("[data-turn]").forEach(b => b.classList.toggle("sel", (b.dataset.turn === "1") === (c.radar_turn !== false)));
-    if (sdr.heading != null) $("#sdrHdg").textContent = `Heading ${Math.round(sdr.heading)}° (gyro only: drifts a little, press "I'm facing north" now and then)`;
+    renderCompass();
     $("#sdrRange").value = c.range; $("#sdrRangeV").textContent = c.range + " dB";
     $("#sdrSpeed").value = c.speed; $("#sdrSpeedV").textContent = c.speed + "/s";
     $("#sdrListen").textContent = audio ? "Mute" : "Listen";
@@ -613,6 +621,41 @@ connectEvents();
   $$("[data-panels]").forEach(b => b.onclick = () => set({panels: b.dataset.panels === "1"}));
   $$("[data-turn]").forEach(b => b.onclick = () => set({radar_turn: b.dataset.turn === "1"}));
   $("#sdrNorth").onclick = () => api({action:"north"});
+  // ── compass (MPU9250) ──
+  const CMP_ON = ["ok", "bad"];
+  function renderCompass() {
+    const cp = sdr.compass || {}, st = cp.state, cal = cp.cal || {};
+    const running = cal.state === "run" || cal.state === "starting";
+    let h;
+    if (sdr.heading == null) h = "No head sensor (MPU6050/MPU9250) seen yet.";
+    else if (st === "ok") h = `Heading ${Math.round(sdr.heading)}° from the compass. "I'm facing north" fine-tunes it (local declination and how the sensor sits).`;
+    else if (st === "bad") h = `Heading ${Math.round(sdr.heading)}°, gyro only for now: the magnetic field looks wrong here (steel, speaker or a power wire nearby). The compass takes over again once it looks right.`;
+    else if (st === "uncal") h = `Heading ${Math.round(sdr.heading)}° (gyro only). The compass isn't calibrated yet: press "Calibrate compass".`;
+    else h = `Heading ${Math.round(sdr.heading)}° (gyro only: drifts a little, press "I'm facing north" now and then)`;
+    $("#sdrHdg").textContent = h;
+    $("#cmpBox").style.display = st && st !== "none" ? "" : "none";
+    let info = "";
+    if (cal.state === "done") info = `Calibrated: field ${cal.field} µT, error ${(cal.rms * 100).toFixed(1)} %` +
+      (cal.soft ? ", magnet and soft iron corrected." : ", magnet corrected. For better accuracy, calibrate again and tip your head further (ear to shoulder, chin to chest, look up).");
+    else if (cal.state === "failed") info = `Calibration didn't work: ${cal.why || "try again"}.`;
+    else if (!running) info = st === "uncal" ? "Compass found, not calibrated yet." : st ? "Compass calibrated." + (cp.field ? ` Field now ${Math.round(cp.field)} µT.` : "") : "";
+    $("#cmpInfo").textContent = info;
+    $("#cmpRun").style.display = running ? "" : "none";
+    if (running) {
+      const cov = Math.round((cal.cov || 0) * 100);
+      $("#cmpRunText").textContent = cal.state === "starting" ? "Starting…" :
+        `Slowly turn your head every way: look up and down, tip ear to shoulder both sides, and turn all the way round. ${cov}% of directions seen, ${cal.t || 0} s. It finishes by itself (up to a minute).`;
+      $("#cmpBar").style.width = cov + "%";
+    }
+    $("#cmpCal").style.display = running ? "none" : "";
+    $("#cmpClear").style.display = running || st === "uncal" ? "none" : "";
+    $("#cmpFinish").style.display = running && cal.state === "run" ? "" : "none";
+    $("#cmpCancel").style.display = running ? "" : "none";
+  }
+  $("#cmpCal").onclick = () => api({action:"magcal_start"});
+  $("#cmpFinish").onclick = () => api({action:"magcal_finish"});
+  $("#cmpCancel").onclick = () => api({action:"magcal_cancel"});
+  $("#cmpClear").onclick = () => confirm("Forget the compass calibration?") && api({action:"magcal_clear"});
   $("#sdrRecenter").onclick = () => api({action:"recenter"});
   slider($("#sdrRange"), v => set({range:v}));
   slider($("#sdrSpeed"), v => set({speed:v}));
@@ -658,7 +701,15 @@ connectEvents();
     });
     es.addEventListener("imu", e => {
       const d = JSON.parse(e.data);
-      if (sdr) { sdr.heading = ((d.hdg + (sdr.conf.north || 0)) % 360 + 360) % 360; render(); }
+      if (sdr) {
+        const trim = CMP_ON.includes(d.cmp) ? (sdr.conf.mag_trim || 0) : (sdr.conf.north || 0);
+        sdr.heading = ((d.hdg + trim) % 360 + 360) % 360;
+        sdr.compass = Object.assign(sdr.compass || {}, {state: d.cmp || "none", field: d.fld});
+        render();
+      }
+    });
+    es.addEventListener("magcal", e => {
+      if (sdr) { sdr.compass = Object.assign(sdr.compass || {}, {cal: JSON.parse(e.data)}); render(); }
     });
     es.onerror = () => { es.close(); setTimeout(hook, 3000); };
   }

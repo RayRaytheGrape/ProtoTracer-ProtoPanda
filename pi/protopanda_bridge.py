@@ -180,6 +180,7 @@ class Bridge:
         self.imu = None             # last {"type":"imu"} from the ESP (MPU6050 heading/pitch/roll)
         self.imu_at = 0.0
         self.imu_published = 0.0
+        self.magcal = None          # last {"type":"magcal"} (compass calibration progress/result)
         threading.Thread(target=self._reader, daemon=True).start()
 
     # ── events to the web page ──
@@ -319,6 +320,12 @@ class Bridge:
                     self.imu_published = self.imu_at
                     self.publish("imu", msg)
                 return
+            if kind == "magcal":            # compass calibration: a few per second while it runs
+                self.magcal = msg
+                self.publish("magcal", msg)
+                if msg.get("state") in ("done", "failed"):
+                    self.add_log(line)
+                return
             if kind == "status":
                 self.status = msg
                 self.publish("status", msg)
@@ -335,6 +342,10 @@ class Bridge:
                     self.add_log(f"[bridge] ESP ready {msg['bootMs'] / 1000:.1f} s after power-on")
             if kind == "reply" and self.updating:
                 self.replies.put(msg)
+            if kind == "reply" and msg.get("cmd") == "imu" and not msg.get("ok") \
+                    and (self.magcal or {}).get("state") == "starting":
+                self.magcal = {"type": "magcal", "state": "failed", "why": msg.get("error") or "the ESP said no"}
+                self.publish("magcal", self.magcal)
             if kind == "reply" and msg.get("cmd") == "download" and msg.get("ok"):
                 self.download_ack = True
             self.publish("reply", msg)

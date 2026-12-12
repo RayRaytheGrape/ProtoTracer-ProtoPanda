@@ -42,6 +42,9 @@ struct FaceView: View {
                     Toggle("Shake the phone for a random face", isOn: $shakeRandom)
                         .font(.subheadline).tint(.ppAccent)
                 }
+                if let cmp = store.compassState, cmp != "none" {
+                    compassCard(cmp)
+                }
             }
             .padding(.horizontal, 14)
             .padding(.bottom, 20)
@@ -49,6 +52,43 @@ struct FaceView: View {
         .onAppear { if shakeRandom { startShake() } }
         .onDisappear { if shakeRandom { motion.stop() } }
         .onChange(of: shakeRandom) { on in if on { startShake() } else { motion.stop() } }
+    }
+
+    private func compassCard(_ cmp: String) -> some View {
+        Card(title: "Head compass") {
+            let hdg = (store.imu["hdg"] as? Double).map { "\(Int($0.rounded()))°" } ?? "–"
+            let state: String = {
+                switch cmp {
+                case "ok": return "Heading \(hdg) from the compass"
+                case "bad": return "Heading \(hdg), gyro only: the field looks wrong here"
+                default: return "Not calibrated yet"
+                }
+            }()
+            Text(state).font(.subheadline)
+            let cal = store.magcal
+            let calState = cal["state"] as? String ?? ""
+            if store.calibrating {
+                let cov = cal["cov"] as? Double ?? 0
+                Text("Slowly turn your head every way: look up and down, tip ear to shoulder both sides, and turn all the way round.")
+                    .font(.caption).foregroundColor(.ppDim)
+                ProgressView(value: min(1, max(0, cov))).tint(.ppAccent)
+                Text("\(Int(cov * 100))% of directions · \(cal["t"] as? Int ?? 0) s").font(.caption).foregroundColor(.ppDim)
+                HStack(spacing: 8) {
+                    TapButton(prominent: true, height: 40, action: { await store.compass("magcal_finish") }) { Text("Finish now") }
+                    TapButton(height: 40, action: { await store.compass("magcal_cancel") }) { Text("Cancel") }
+                }
+            } else {
+                if calState == "done", let f = cal["field"] as? Double, let e = cal["rms"] as? Double {
+                    Text("Calibrated: \(Int(f)) µT, error \(String(format: "%.1f", e * 100))%").font(.caption).foregroundColor(.ppDim)
+                } else if calState == "failed" {
+                    Text("Didn't work: \(cal["why"] as? String ?? "try again")").font(.caption).foregroundColor(.red)
+                }
+                HStack(spacing: 8) {
+                    TapButton(prominent: cmp == "uncal", height: 40, action: { await store.compass("magcal_start") }) { Text("Calibrate") }
+                    TapButton(height: 40, action: { await store.compass("north") }) { Text("I'm facing north") }
+                }
+            }
+        }
     }
 
     private func startShake() {

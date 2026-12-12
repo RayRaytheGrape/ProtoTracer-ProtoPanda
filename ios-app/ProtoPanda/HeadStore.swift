@@ -12,6 +12,8 @@ final class HeadStore: ObservableObject {
     @Published var mediaPlaying = ""
     @Published var library: [String] = []
     @Published var toast: String?
+    @Published var imu: [String: Any] = [:]       // heading/pitch/roll + compass state ("cmp") from the head
+    @Published var magcal: [String: Any] = [:]    // compass calibration progress / result
     private var loop: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
@@ -29,6 +31,9 @@ final class HeadStore: ObservableObject {
     var game: String { status["game"] as? String ?? "" }
     var score: Int { status["score"] as? Int ?? 0 }
     var firmware: String { status["fw"] as? String ?? "?" }
+    /// "none" (MPU6050), "uncal", "ok" (compass steering the heading), "bad" (field looks wrong: gyro only), nil = no IMU seen
+    var compassState: String? { imu["cmp"] as? String }
+    var calibrating: Bool { let s = magcal["state"] as? String; return s == "run" || s == "starting" }
 
     func start() {
         guard loop == nil else { return }
@@ -75,6 +80,14 @@ final class HeadStore: ObservableObject {
             if let m = obj as? [String: Any] { applyMedia(m) }
         case "link":
             if let l = obj as? [String: Any] { espConnected = l["connected"] as? Bool ?? false }
+        case "imu":
+            // ~4 a second: only redraw when something visible changed
+            if let d = obj as? [String: Any] {
+                let old = imu["hdg"] as? Double ?? -999, new = d["hdg"] as? Double ?? -999
+                if (d["cmp"] as? String) != (imu["cmp"] as? String) || abs(new - old) >= 1 { imu = d }
+            }
+        case "magcal":
+            if let d = obj as? [String: Any] { magcal = d }
         case "media_error":
             if let e = (obj as? [String: Any])?["error"] as? String { show(e) }
         default:
@@ -114,6 +127,15 @@ final class HeadStore: ObservableObject {
         let r = await api.cmd(["cmd": "fav", "slot": slot, "i": face])
         report(r)
         if r.ok { show("Favourite saved") }
+    }
+
+    /// Compass buttons: magcal_start / magcal_finish / magcal_cancel / magcal_clear / north
+    func compass(_ action: String) async {
+        if action == "magcal_start" { magcal = ["state": "starting"] }
+        let r = await api.post("/api/sdr", ["action": action])
+        report(r)
+        if r.ok, let c = r.json["compass"] as? [String: Any], let cal = c["cal"] as? [String: Any] { magcal = cal }
+        if r.ok && action == "north" { show("North set") }
     }
 
     func send(_ body: [String: Any], key: String? = nil) async {

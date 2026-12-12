@@ -17,8 +17,13 @@
 //   {"cmd":"sdr","off":true}             (silent: no reply, sent a few times a second)
 //   {"cmd":"imu","recenter":true}        level + zero the heading (MPU6050, Peripherals/HeadMotion.h)
 //   {"cmd":"imu","on":false}             head-motion face reactions off/on
-// With an MPU6050 fitted, the ESP sends #PP {"type":"imu","hdg":..,"pitch":..,"roll":..} about 10x a second
-// once the Pi has sent anything (heading is clockwise degrees from the last recenter).
+//   {"cmd":"imu","magcal":"start"}       compass calibration (MPU9250): start / finish / cancel / clear / state;
+//                                        progress comes back as #PP {"type":"magcal","state":"run","cov":0.6,"n":180,"t":12}
+//                                        then state "done" (field, rms, soft, off) or "failed" (why)
+// With an MPU6050/MPU9250 fitted, the ESP sends #PP {"type":"imu","hdg":..,"pitch":..,"roll":..,"cmp":..} about 10x a second
+// once the Pi has sent anything. cmp "none"/"uncal": hdg is clockwise degrees from the last recenter (gyro);
+// cmp "ok": hdg is from magnetic north (compass); "bad": calibrated compass, but the field looks wrong
+// right now, so the gyro carries on alone from the last good heading.
 //   {"op":"media.stream","name":"cat.gif"} and the other media.* ops (see Media/MediaService.h)
 //   {"cmd":"download"}                    reboot into the ROM bootloader so the Pi can run esptool
 // Replies and status are single lines starting with "#PP " followed by JSON, so the Pi can
@@ -312,8 +317,22 @@ namespace PiLink
         if (!strcmp(cmd, "status")) { SendStatus(); return; }
         if (!strcmp(cmd, "imu"))
         {
-            if (!HeadMotion::found) { Reply(false, cmd, "no MPU6050"); return; }
+            if (!HeadMotion::found) { Reply(false, cmd, "no IMU"); return; }
             if (doc["recenter"] | false) HeadMotion::Recenter();
+            if (doc["magcal"].is<const char *>())
+            {
+                const char *m = doc["magcal"];
+                if (!strcmp(m, "start"))
+                {
+                    const char *why = "";
+                    if (!HeadMotion::MagCalStart(&why)) { Reply(false, cmd, why); return; }
+                    OledMenu::ShowMagCal();
+                }
+                else if (!strcmp(m, "finish")) HeadMotion::MagCalFinish();
+                else if (!strcmp(m, "cancel")) HeadMotion::MagCalCancel();
+                else if (!strcmp(m, "clear")) HeadMotion::MagCalClear();
+                else HeadMotion::MagCalReport(true);   // "state"
+            }
             if (!doc["on"].isNull()) { HeadMotion::enabled = doc["on"] | true; if (!HeadMotion::enabled) HeadMotion::EndReaction(); OledMenu::MarkDirty(); }
             Reply(true, cmd);
             return;

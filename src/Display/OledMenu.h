@@ -32,12 +32,12 @@
 #include "../Peripherals/HeadMotion.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-step7a-slots"
+#define OLED_MENU_VERSION "pp-step7b-compass"
 #endif
 
 namespace OledMenu
 {
-    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games, Playing, Quick, ImuSetup };
+    enum class Screen : uint8_t { Home, Main, Faces, Settings, MicCal, Info, Games, Playing, Quick, ImuSetup, MagCal };
     using NameFn = const char *(*)(uint8_t);
 
     inline M5GFX *gfx = nullptr;
@@ -312,7 +312,7 @@ namespace OledMenu
         return i >= 0 && i < MCount ? labels[i] : "";
     }
 
-    enum SetItem : uint8_t { SBright, SLedBright, SLedLink, SLedModeL, SLedColorL, SLedModeR, SLedColorR, SFaceColor, SFavUp, SFavRight, SFavDown, SFavLeft, SMic, SMicCal, SMicGain, SBoop, SFan, SSwap, SImu, SImuNod, SImuShake, SImuTilt, SImuDizzy, SImuSetup, SImuRecenter, SDefaults, SCount };
+    enum SetItem : uint8_t { SBright, SLedBright, SLedLink, SLedModeL, SLedColorL, SLedModeR, SLedColorR, SFaceColor, SFavUp, SFavRight, SFavDown, SFavLeft, SMic, SMicCal, SMicGain, SBoop, SFan, SSwap, SImu, SImuNod, SImuShake, SImuTilt, SImuDizzy, SImuSetup, SImuMagCal, SImuRecenter, SDefaults, SCount };
     inline void HueText(char *buf, size_t cap, uint16_t h)
     {
         static const char *const names[] = {"Red", "Orange", "Yellow", "Lime", "Green", "Green2", "Mint", "Teal", "Cyan",
@@ -365,13 +365,16 @@ namespace OledMenu
             break;
         }
         case SImuSetup: strcpy(label, "Set up motion"); strcpy(value, HeadMotion::learned ? "done >" : ">"); break;
+        case SImuMagCal: strcpy(label, "Calibrate compass");
+            strcpy(value, !HeadMotion::Mag::found ? "none" : HeadMotion::Mag::calib.ok ? "done >" : ">");
+            break;
         case SImuRecenter: strcpy(label, "Recenter IMU"); strcpy(value, "OK"); break;
         case SDefaults: strcpy(label, "Reset defaults"); strcpy(value, "OK"); break;
         default: label[0] = 0; break;
         }
     }
 
-    constexpr int kInfoLines = 12;
+    constexpr int kInfoLines = 13;
     inline int InfoLines(int i, char *buf, size_t cap)
     {
         static const char *const reasons[] = {"unknown", "power on", "external", "software", "crash", "int wdt",
@@ -392,15 +395,20 @@ namespace OledMenu
         case 8: snprintf(buf, cap, "Mic g%.2f gate%.3f", MicrophoneFourierIT::GetGain(), MicrophoneFourierIT::GetGate()); break;
         case 9: snprintf(buf, cap, "Boop: %s", Menu::IsBoopActive() ? "booped" : "idle"); break;
         case 10:
-            if (HeadMotion::found) snprintf(buf, cap, "IMU 0x%02X %.0fC", HeadMotion::addr, HeadMotion::tempC);
+            if (HeadMotion::found) snprintf(buf, cap, "%s 0x%02X %.0fC", HeadMotion::chip, HeadMotion::addr, HeadMotion::tempC);
             else snprintf(buf, cap, "IMU: not found");
             break;
         case 11: snprintf(buf, cap, "H%3.0f P%+3.0f R%+3.0f", HeadMotion::heading, HeadMotion::pitch, HeadMotion::roll); break;
+        case 12:
+            if (!HeadMotion::Mag::found) snprintf(buf, cap, "Compass: none");
+            else if (!HeadMotion::Mag::calib.ok) snprintf(buf, cap, "Cmp uncal %.0fuT", sqrtf(HeadMotion::Dot(HeadMotion::Mag::raw, HeadMotion::Mag::raw)));
+            else snprintf(buf, cap, "Cmp %s %.0f/%.0fuT", HeadMotion::Mag::State(), HeadMotion::Mag::fieldNow, HeadMotion::Mag::calib.fieldUT);
+            break;
         default: return kInfoLines;
         }
         return kInfoLines;
     }
-    constexpr int kInfoCount = 12;
+    constexpr int kInfoCount = 13;
 
     // ── Navigation ──
     inline void Go(Screen s, int selection = 0)
@@ -582,14 +590,22 @@ namespace OledMenu
         case SImuSetup:
             if (ok || dir > 0)
             {
-                if (!HeadMotion::found) Toast("No MPU6050 found");
+                if (!HeadMotion::found) Toast("No IMU found");
                 else { HeadMotion::EndReaction(); HeadMotion::StartSetup(); Go(Screen::ImuSetup); }
+            }
+            break;
+        case SImuMagCal:
+            if (ok || dir > 0)
+            {
+                const char *why = "";
+                if (!HeadMotion::MagCalStart(&why)) Toast(HeadMotion::found && !HeadMotion::Mag::found ? "No compass (MPU9250)" : why);
+                else Go(Screen::MagCal);
             }
             break;
         case SImuRecenter:
             if (ok)
             {
-                if (!HeadMotion::found) Toast("No MPU6050 found");
+                if (!HeadMotion::found) Toast("No IMU found");
                 else { HeadMotion::Recenter(); Toast("IMU recentered"); }
             }
             break;
@@ -730,6 +746,15 @@ namespace OledMenu
         case Screen::ImuSetup:
             if (a == A::Back || HeadMotion::setup == HeadMotion::Setup::None) { HeadMotion::CancelSetup(); Go(Screen::Settings, SImuSetup); }
             else if (a == A::Ok && HeadMotion::setup == HeadMotion::Setup::Failed) HeadMotion::StartSetup();
+            break;
+
+        case Screen::MagCal:
+            if (HeadMotion::Mag::cal_ == HeadMotion::Mag::Cal::Run)
+            {
+                if (a == A::Back) HeadMotion::MagCalCancel();
+                else if (a == A::Ok) HeadMotion::MagCalFinish();   // done early
+            }
+            else if (a == A::Back || a == A::Ok) Go(Screen::Settings, SImuMagCal);
             break;
 
         case Screen::Info:
@@ -1044,6 +1069,46 @@ namespace OledMenu
         Text(0, 56, "photo=cancel");
     }
 
+    inline void DrawMagCal()
+    {
+        using namespace HeadMotion;
+        DrawTitle("Compass");
+        char buf[28];
+        switch (Mag::cal_)
+        {
+        case Mag::Cal::Run:
+        {
+            const unsigned t = unsigned((millis() - Mag::calStartMs) / 1000);
+            Text(0, 16, "Turn head every way");
+            Text(0, 28, "tip, roll, spin");
+            snprintf(buf, sizeof(buf), "%3d%% seen  %us", int(Mag::coverage * 100 + 0.5f), t);
+            Text(0, 40, buf);
+            Bar(0, 49, 102, 5, Mag::coverage);
+            Text(0, 56, "ok=finish photo=stop");
+            break;
+        }
+        case Mag::Cal::Done:
+            Text(0, 16, "Calibrated!");
+            snprintf(buf, sizeof(buf), "Field %.0f uT", Mag::calib.fieldUT);
+            Text(0, 28, buf);
+            snprintf(buf, sizeof(buf), "Error %.1f%% %s", Mag::calib.rms * 100, Mag::calib.full ? "soft" : "hard");
+            Text(0, 40, buf);
+            break;
+        case Mag::Cal::Failed:
+            Text(0, 16, "Didn't work:");
+            Fit(buf, sizeof(buf), Mag::calWhy, 21);
+            Text(0, 28, buf);
+            if (strlen(Mag::calWhy) > 21) { Fit(buf, sizeof(buf), Mag::calWhy + 21, 21); Text(0, 40, buf); }
+            break;
+        default:
+            Go(Screen::Settings, SImuMagCal);
+            break;
+        }
+    }
+
+    // Start screen for a calibration that the Pi started.
+    inline void ShowMagCal() { if (gfx) Go(Screen::MagCal); }
+
     // Menu::Update() calls this through Menu::drawHook (inside startWrite/display/endWrite).
     inline void Draw(int dx, int dy)
     {
@@ -1071,6 +1136,7 @@ namespace OledMenu
         case Screen::Games: DrawList("Games", kGameCount, GameRow); break;
         case Screen::Quick: DrawQuick(); break;
         case Screen::ImuSetup: DrawImuSetup(); break;
+        case Screen::MagCal: DrawMagCal(); break;
         case Screen::Playing:
             if (!Games::Active()) Go(Screen::Games, gameSel);
             else DrawPlaying(now);
