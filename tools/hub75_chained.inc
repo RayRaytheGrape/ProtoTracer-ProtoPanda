@@ -28,6 +28,15 @@ for (uint16_t row = 0; row < 16; ++row)
             const uint8_t* pixel = rgb888 + ((31 - row - half * 16) * 64 + x) * 3;
             uint8_t red = pixel[0], green = pixel[1], blue = pixel[2];
             DO_BRIGHTNESS_COMPENSATION()
+#if defined(LUT_NATIVE_BIT_DEPTH) && LUT_NATIVE_BIT_DEPTH && defined(PIXEL_COLOR_DEPTH_BITS)
+            // The gamma table is built for PIXEL_COLOR_DEPTH_BITS; if the driver had to start
+            // at a lower depth (DMA memory fallback), scale down instead of scrambling colours.
+            if (cdepth < PIXEL_COLOR_DEPTH_BITS) {
+                red_val >>= (PIXEL_COLOR_DEPTH_BITS - cdepth);
+                green_val >>= (PIXEL_COLOR_DEPTH_BITS - cdepth);
+                blue_val >>= (PIXEL_COLOR_DEPTH_BITS - cdepth);
+            }
+#endif
             if (cdepth <= 8) {
                 values.packed[half][x] = spread[red_val & 255] |
                     (spread[green_val & 255] << 1) | (spread[blue_val & 255] << 2);

@@ -1,0 +1,76 @@
+name: iPhone app (.ipa)
+
+# Builds ios-app/ on a GitHub macOS runner into an unsigned ProtoPanda.ipa (no Apple developer
+# account needed). Sideload it with Sideloadly, AltStore or SideStore, which sign it with your own
+# free Apple ID. The newest build is published as the pre-release "ios-app-latest" (a pre-release
+# so the Pi's "Update from GitHub" keeps using the normal releases) and kept as a run artifact.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "ios-app/**"
+      - ".github/workflows/ios-app.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-app-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate the Xcode project
+        working-directory: ios-app
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild -project ios-app/ProtoPanda.xcodeproj -scheme ProtoPanda -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            build > xcodebuild.log 2>&1 || true
+          grep -E "BUILD (SUCCEEDED|FAILED)" xcodebuild.log || true
+          # compile errors as annotations, so they show on the PR's checks
+          grep -E "(error|warning): " xcodebuild.log | grep -v "^ld: warning" | sort -u | head -40 | sed -E 's/^/::warning::/' || true
+          grep -E "error: " xcodebuild.log | sort -u | head -20 | sed -E 's/^/::error::/' || true
+          # the .app folder appears before compiling, so only a real "BUILD SUCCEEDED" counts
+          grep -q "\*\* BUILD SUCCEEDED \*\*" xcodebuild.log
+          test -x build/Build/Products/Release-iphoneos/ProtoPanda.app/ProtoPanda
+
+      - name: Package the .ipa
+        run: |
+          mkdir -p Payload dist
+          cp -R build/Build/Products/Release-iphoneos/ProtoPanda.app Payload/
+          zip -qry dist/ProtoPanda.ipa Payload
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ProtoPanda-ipa
+          path: dist/ProtoPanda.ipa
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: xcodebuild-log
+          path: xcodebuild.log
+
+      - name: Publish as the "ios-app-latest" pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ios-app-latest --yes --cleanup-tag 2>/dev/null || true
+          gh release create ios-app-latest dist/ProtoPanda.ipa --prerelease --target "$GITHUB_SHA" \
+            --title "iPhone app (build ${{ github.run_number }})" \
+            --notes "Unsigned ProtoPanda.ipa built from ${GITHUB_REF_NAME} @ ${GITHUB_SHA::7}. Sideload it with Sideloadly, AltStore or SideStore (see ios-app/README.md)."

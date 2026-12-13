@@ -1,0 +1,88 @@
+name: ProtoPanda update bundle
+
+# Builds the ESP firmware and the Pi app into one .ppu bundle and publishes it as a GitHub release.
+# The Pi page's "Update from GitHub" button installs the latest release (Pi app first, then it
+# flashes the ESP over the wires if the firmware changed).
+#
+# Start it from the Actions tab (Run workflow, pick the branch), push a tag named pp-..., or change
+# RELEASE.txt (its first line is the version, e.g. pp-20261211a) on any branch and push.
+on:
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Short notes shown on the Pi page"
+        required: false
+        default: ""
+  push:
+    tags: ["pp-*"]
+    branches: ["**"]
+    paths: ["RELEASE.txt"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: protopanda-release
+  cancel-in-progress: false
+
+jobs:
+  bundle:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            .pio/libdeps
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Build firmware
+        run: |
+          pip install -q platformio
+          pio run -e protopanda
+
+      - name: Version
+        id: v
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then V="$GITHUB_REF_NAME"
+          elif [[ "$GITHUB_EVENT_NAME" == push && -f RELEASE.txt ]]; then V="$(head -n1 RELEASE.txt | tr -d '[:space:]')"
+          else V="pp-$(date -u +%Y%m%d-%H%M)-$(git rev-parse --short HEAD)"; fi
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+
+      - name: Bundle
+        env:
+          NOTES: ${{ inputs.notes }}
+        run: |
+          python3 tools/make_update_bundle.py --version "${{ steps.v.outputs.version }}" --notes "${NOTES:-}"
+          cp .pio/build/protopanda/firmware.bin "dist/protopanda-${{ steps.v.outputs.version }}-update-0x10000.bin"
+          M=$(ls .pio/build/protopanda/*merged*.bin 2>/dev/null | head -1)
+          [[ -n "$M" ]] && cp "$M" "dist/protopanda-${{ steps.v.outputs.version }}-full.bin"
+          ls -la dist
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          V="${{ steps.v.outputs.version }}"
+          FW=$(grep -oP '#define\s+OLED_MENU_VERSION\s+"\K[^"]+' src/Display/OledMenu.h || true)
+          BODY="ESP firmware: ${FW:-?} · built from ${GITHUB_REF_NAME} @ $(git rev-parse --short HEAD)
+
+          ${NOTES:-}
+
+          On the Pi page: Update -> Update from GitHub. Offline: download the .ppu here and pick it under Update."
+          ARGS=(--title "$V" --notes "$BODY" --target "$GITHUB_SHA")
+          if gh release view "$V" >/dev/null 2>&1; then
+            gh release upload "$V" dist/* --clobber
+          else
+            gh release create "$V" "${ARGS[@]}" dist/*
+          fi

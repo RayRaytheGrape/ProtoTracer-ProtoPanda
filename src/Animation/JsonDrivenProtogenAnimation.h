@@ -128,7 +128,11 @@ private:
     SpectrumAnalyzer sA = SpectrumAnalyzer(Vector2D(200, 100), Vector2D(100, 50), true, true);
 
     // Animation controllers
+#ifdef PROTOPANDA
+    RandomBlinkTrack<2> blink;  // blinks at random intervals
+#else
     BlinkTrack<2> blink;
+#endif
 
     FunctionGenerator fGenMatXMove = FunctionGenerator(FunctionGenerator::Sine, -2.0f, 2.0f, 5.3f);
     FunctionGenerator fGenMatYMove = FunctionGenerator(FunctionGenerator::Sine, -2.0f, 2.0f, 6.7f);
