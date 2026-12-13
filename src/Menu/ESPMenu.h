@@ -124,6 +124,10 @@ static String bleCachedManifestJson;
 static bool bleManifestRequested = false;
 static portMUX_TYPE gBleFlagMux = portMUX_INITIALIZER_UNLOCKED; // guards bleManifestRequested
 
+// Proto Panda: {"cmd":...} lines written to the BLE UART go to PiLink (the Pi's command set), so the
+// phone app can control the head directly when Wi-Fi is out of reach. Set by PiLink::Begin().
+static bool (*gBleCmdHook)(const char *json, size_t len) = nullptr;
+
 // Lightweight spinlock for the legacy command queue shared between BLE ISR and main loop.
 static portMUX_TYPE gCommandQueueMux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -395,7 +399,6 @@ namespace
 
         if (sBleNotifyOffset >= sBleNotifyPayload.length())
         {
-            Serial.printf("BLE notify complete: %u bytes\n", static_cast<unsigned>(sBleNotifyPayload.length()));
             sBleNotifyPayload = String("");
             sBleNotifyOffset = 0;
             return;
@@ -419,6 +422,20 @@ namespace
 
         portENTER_CRITICAL(&gCommandQueueMux);
         blePendingJsonPayload = payload;
+        bleJsonPayloadPending = true;
+        portEXIT_CRITICAL(&gCommandQueueMux);
+    }
+
+    // Like QueueBleJsonPayload, but adds to what is waiting instead of replacing it (for newline-ended
+    // lines, so a phone gets every reply and the face list even when a status follows right behind).
+    void AppendBleJsonLine(const String &line)
+    {
+        if (line.isEmpty()) return;
+        portENTER_CRITICAL(&gCommandQueueMux);
+        if (!bleJsonPayloadPending || blePendingJsonPayload.length() + line.length() > 4096)
+            blePendingJsonPayload = line;
+        else
+            blePendingJsonPayload += line;
         bleJsonPayloadPending = true;
         portEXIT_CRITICAL(&gCommandQueueMux);
     }
@@ -696,6 +713,11 @@ namespace
 
         const String op = doc["op"] | String("");
         if (op.startsWith("media.")) return MediaService::Submit(doc);
+        if (op.isEmpty() && gBleCmdHook && doc["cmd"].is<const char *>())
+        {
+            OledCare::RequestWake();
+            return gBleCmdHook(rxValue.c_str(), rxValue.size());   // queued, runs on the main loop
+        }
         OledCare::RequestWake();
         Serial.printf("BLE JSON op received: %s bytes=%u\n", op.c_str(), static_cast<unsigned>(rxValue.size()));
         if (op == "config.get" || op == "pair.discover" || op == "pair.info")

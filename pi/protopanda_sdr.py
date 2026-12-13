@@ -12,6 +12,14 @@ Turns an RTL-SDR dongle on the Pi's USB hub into something you can wear:
 
 Works without a dongle too: pick the "demo" source to see fake signals.
 
+Receiver controls: tuner gain (auto or any of the dongle's own steps), the RTL2832's digital AGC,
+frequency correction (PPM), the V3's bias tee (powers an LNA or active antenna through the coax), HF
+below 24 MHz by direct sampling (V3; the V4 tunes HF itself), squelch, a scanner over bookmarks or
+presets, and click-to-tune on the page's own high-resolution waterfall ("sdrrow" events).
+
+The dongle is read on its own thread (Reader) into a short queue, so USB keeps streaming while a block is
+being demodulated, drawn and sent to the panels. Reading it in the same loop made the audio stop and start.
+
 USB speed matters. With dwc_otg.speed=1 the whole bus runs at 12 Mbit/s and the dongle can
 only stream about 250 kS/s (250 kHz wide, fine for FM radio and a narrow waterfall). ADS-B needs
 2 MS/s, so it only works when the dongle sits on a 480 Mbit/s bus.
@@ -60,13 +68,19 @@ DEFAULTS = {
     "audio": "wfm",          # wfm / nfm / am / off
     "view": "both",          # waterfall / spectrum / both / radar
     "theme": "turbo",        # turbo / fire / ice / mono
-    "gain": "auto",          # "auto" or dB
+    "gain": "auto",          # "auto" (tuner AGC) or dB, snapped to the dongle's own gain steps
+    "agc": False,            # RTL2832 digital AGC (helps weak AM/NFM; leave off for the waterfall)
+    "ppm": 0,                # frequency correction, parts per million (V3/V4 TCXO: 0..2)
+    "bias_tee": False,       # 4.5 V on the antenna socket (V3/V4) for an LNA or active antenna
+    "hf": True,              # below 24 MHz use direct sampling (V3); ignored on a V4, which tunes HF itself
+    "squelch": 0,            # dB above the noise floor before audio opens; 0 = always open
+    "bookmarks": [],         # [{"name": .., "freq": .., "audio": ..}], shown on the page and scanned
     "range": 40,             # dB from noise floor to full colour
     "zoom": 1,               # 1, 2, 4: narrower slice of the spectrum on the panels
     "speed": 8,              # waterfall rows per second
     "source": "auto",        # auto / rtl / demo
     "panels": True,          # push frames to the panels (else page + OLED only)
-    "lat": None, "lon": None, "radar_km": 50,
+    "lat": None, "lon": None, "loc_src": None, "loc_t": 0, "loc_acc": None, "radar_km": 50,
     "radar_turn": True,      # planes radar turns with the head (MPU6050 heading from the ESP)
     "north": 0.0,            # degrees added to the ESP heading so 0 = north (set with "I'm facing north"), gyro only
     "mag_trim": 0.0,         # degrees added to the compass heading (MPU9250): magnetic declination + mounting,
@@ -246,6 +260,83 @@ def usb_speed():
     return None
 
 
+def dongle_product():
+    """USB product string of the first RTL2832U dongle ("RTL-SDR Blog V4", "RTL2838UHIDIR", ...)."""
+    for dev in glob.glob("/sys/bus/usb/devices/*"):
+        try:
+            vid = open(os.path.join(dev, "idVendor")).read().strip()
+            pid = open(os.path.join(dev, "idProduct")).read().strip()
+        except OSError:
+            continue
+        if vid == "0bda" and pid in ("2832", "2838"):
+            try:
+                return open(os.path.join(dev, "product")).read().strip()
+            except OSError:
+                return ""
+    return None
+
+
+class Reader:
+    """Reads the source on its own thread into a short queue.
+
+    USB has to be drained continuously; if the processing loop is busy (FFT, demodulation, drawing,
+    sending a frame) while nobody reads, the dongle's buffers overflow and samples are lost, which is
+    what made the audio stop and start. When processing falls behind anyway, the oldest block is
+    dropped so the sound never lags further and further behind."""
+
+    def __init__(self, src, block, depth=8):
+        self.src = src
+        self.block = block
+        self.q = queue.Queue(maxsize=depth)
+        self.stop_ev = threading.Event()
+        self.err = None
+        self.dropped = 0
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self):
+        while not self.stop_ev.is_set():
+            try:
+                iq = self.src.read(self.block)
+            except Exception as e:      # dongle unplugged, USB error
+                self.err = e
+                return
+            try:
+                self.q.put_nowait(iq)
+            except queue.Full:
+                try:
+                    self.q.get_nowait()
+                except queue.Empty:
+                    pass
+                self.dropped += 1
+                try:
+                    self.q.put_nowait(iq)
+                except queue.Full:
+                    pass
+
+    def get(self, timeout=1.0):
+        while True:
+            if self.err:
+                raise RuntimeError(f"dongle stopped: {self.err}")
+            try:
+                return self.q.get(timeout=timeout)
+            except queue.Empty:
+                if not self.thread.is_alive():
+                    raise RuntimeError("dongle stopped answering")
+                return None
+
+    def flush(self):
+        while True:
+            try:
+                self.q.get_nowait()
+            except queue.Empty:
+                return
+
+    def close(self):
+        self.stop_ev.set()
+        self.thread.join(2)
+
+
 class DemoSource:
     """Fake signals: a few stations, a drifting carrier, bursts. For trying the views without a dongle."""
 
@@ -263,7 +354,14 @@ class DemoSource:
     def set_freq(self, f):
         self.freq = f
 
+    gains = [0.0, 0.9, 1.4, 2.7, 3.7, 7.7, 8.7, 12.5, 14.4, 15.7, 16.6, 19.7, 20.7, 22.9, 25.4, 28.0, 29.7,
+             32.8, 33.8, 36.4, 37.2, 38.6, 40.2, 42.1, 43.4, 43.9, 44.5, 48.0, 49.6]
+    product = "demo"
+
     def set_gain(self, g):
+        self.gain = None if g == "auto" else float(g)
+
+    def configure(self, conf):
         pass
 
     def read(self, n):
@@ -290,32 +388,104 @@ class DemoSource:
 
 
 class RtlSource:
-    name = "rtl"
+    """An RTL-SDR dongle. Every call goes through one lock, so the reader thread and a retune (scanner,
+    gain change) never talk to librtlsdr at the same time."""
 
-    def __init__(self):
+    name = "rtl"
+    HF_LIMIT = 24_000_000
+
+    def __init__(self, log=print):
         from rtlsdr import RtlSdr   # pyrtlsdr, imported here so the demo works without it
+        self.log = log
+        self.lock = threading.Lock()
         self.dev = RtlSdr()
         self.rate = None
+        self.freq = None
+        self.product = dongle_product() or ""
+        self.v4 = "V4" in self.product
+        try:
+            g = list(self.dev.valid_gains_db)
+        except Exception:
+            try:
+                g = [x / 10 for x in self.dev.get_gains()]
+            except Exception:
+                g = []
+        self.gains = sorted(set(round(float(x), 1) for x in g))
+        self.applied = {}               # last values sent, so nothing is set twice (librtlsdr errors on some repeats)
+        self.direct = 0
+        self.hf_wanted = True
         self.dev.set_manual_gain_enabled(False)
+
+    def _call(self, what, fn):
+        try:
+            with self.lock:
+                fn()
+            return True
+        except Exception as e:          # an option this dongle or this pyrtlsdr doesn't have: carry on
+            self.log(f"[sdr] {what} failed: {e}")
+            return False
 
     def set_rate(self, r):
         if r != self.rate:
-            self.dev.sample_rate = r
+            with self.lock:
+                self.dev.sample_rate = r
             self.rate = r
 
     def set_freq(self, f):
-        self.dev.center_freq = f
+        direct = 2 if (f < self.HF_LIMIT and self.hf_wanted and not self.v4) else 0
+        if direct != self.direct:
+            if self._call("direct sampling", lambda: self.dev.set_direct_sampling(direct)):
+                self.direct = direct
+        with self.lock:
+            self.dev.center_freq = f
+        self.freq = f
 
     def set_gain(self, g):
+        if self.applied.get("gain") == g:
+            return
         if g == "auto":
-            self.dev.gain = "auto"
+            ok = self._call("auto gain", lambda: self.dev.set_manual_gain_enabled(False))
         else:
-            self.dev.gain = float(g)
+            want = float(g)
+            if self.gains:
+                want = min(self.gains, key=lambda x: abs(x - want))
+
+            def manual():
+                self.dev.set_manual_gain_enabled(True)
+                self.dev.gain = want
+            ok = self._call("gain", manual)
+        if ok:
+            self.applied["gain"] = g
+
+    def configure(self, conf):
+        """AGC, PPM, bias tee, HF: applied when they change."""
+        self.hf_wanted = bool(conf.get("hf", True))
+        agc = bool(conf.get("agc"))
+        if self.applied.get("agc") != agc and self._call("digital AGC", lambda: self.dev.set_agc_mode(agc)):
+            self.applied["agc"] = agc
+        ppm = int(conf.get("ppm") or 0)
+        if self.applied.get("ppm", 0) != ppm and self._call("PPM", lambda: setattr(self.dev, "freq_correction", ppm)):
+            self.applied["ppm"] = ppm
+        bias = bool(conf.get("bias_tee"))
+        if self.applied.get("bias", False) != bias:
+            if hasattr(self.dev, "set_bias_tee"):
+                if self._call("bias tee", lambda: self.dev.set_bias_tee(bias)):
+                    self.applied["bias"] = bias
+            else:
+                self.log("[sdr] bias tee needs a newer pyrtlsdr (pip install -U pyrtlsdr)")
+                self.applied["bias"] = bias
 
     def read(self, n):
-        return np.asarray(self.dev.read_samples(n), dtype=np.complex64)
+        with self.lock:
+            data = self.dev.read_samples(n)
+        return np.asarray(data, dtype=np.complex64)
 
     def close(self):
+        try:
+            if self.applied.get("bias"):
+                self.dev.set_bias_tee(False)    # don't leave the antenna socket powered
+        except Exception:
+            pass
         try:
             self.dev.close()
         except Exception:
@@ -380,6 +550,10 @@ class Adsb:
 
 # ───────────────────────── service ─────────────────────────
 
+LIVE_KEYS = {"lat", "lon", "loc_src", "loc_t", "loc_acc", "bookmarks", "squelch", "radar_km",
+             "radar_turn", "north", "mag_trim"}
+
+
 class SdrService:
     def __init__(self, bridge=None, conf_path=CONF_PATH):
         self.bridge = bridge
@@ -405,15 +579,25 @@ class SdrService:
         self.last_oled = 0.0
         self.last_page = 0.0
         self.planes_n = 0
+        self.floor_db = None
+        self.squelched = False
+        self.scan = None                         # {"freqs": [...], "names": [...], "i": .., "hold": .., "settle": ..}
+        self.last_row = 0.0
+        self.dropped = 0
+        self.gains = list(DemoSource.gains)     # the last dongle's gain steps, kept for the page while stopped
+        self.dongle = None
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
 
     # ── settings ──
     def _load(self):
-        try:
-            with open(self.conf_path) as f:
-                self.conf.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
-        except (OSError, ValueError):
-            pass
+        # Older versions kept this in /etc, which the bridge (not root) could never write: read it once.
+        for path in (self.conf_path, CONF_PATH):
+            try:
+                with open(path) as f:
+                    self.conf.update({k: v for k, v in json.load(f).items() if k in DEFAULTS})
+                return
+            except (OSError, ValueError):
+                continue
 
     def _save(self):
         try:
@@ -435,7 +619,17 @@ class SdrService:
                 "presets": [{"name": n, "freq": f, "audio": a} for n, f, a in PRESETS],
                 "heading": self.heading(),
                 "compass": self.compass_info(),
-                "adsb_ok": Adsb.binary() is not None}
+                "adsb_ok": Adsb.binary() is not None,
+                "gains": self.gains,
+                "dongle": self.dongle,
+                "hf_direct": bool(getattr(self.source, "direct", 0)),
+                "squelched": self.squelched,
+                "dropped": self.dropped,
+                "scan": None if not self.scan else {"freq": self.scan["freqs"][self.scan["i"]],
+                                                    "name": self.scan["names"][self.scan["i"]],
+                                                    "mode": self.scan["modes"][self.scan["i"]],
+                                                    "holding": time.monotonic() < self.scan["hold"],
+                                                    "count": len(self.scan["freqs"])}}
 
     def _imu(self):
         b = self.bridge
@@ -465,20 +659,93 @@ class SdrService:
     def update(self, changes):
         allowed = {k: v for k, v in changes.items() if k in DEFAULTS}
         if "freq" in allowed:
-            allowed["freq"] = int(min(1_766_000_000, max(24_000_000, int(allowed["freq"]))))
+            allowed["freq"] = int(min(1_766_000_000, max(500_000, int(allowed["freq"]))))
+            self.scan = None                 # tuning by hand ends a scan
+        if "gain" in allowed and allowed["gain"] != "auto":
+            try:
+                allowed["gain"] = round(min(50.0, max(0.0, float(allowed["gain"]))), 1)
+            except (TypeError, ValueError):
+                allowed["gain"] = "auto"
+        if "ppm" in allowed:
+            allowed["ppm"] = int(min(200, max(-200, int(allowed["ppm"] or 0))))
+        if "squelch" in allowed:
+            allowed["squelch"] = int(min(60, max(0, int(allowed["squelch"] or 0))))
+        for k in ("agc", "bias_tee", "hf", "panels", "radar_turn"):
+            if k in allowed:
+                allowed[k] = bool(allowed[k])
+        if "bookmarks" in allowed:
+            marks = []
+            for b in allowed["bookmarks"] if isinstance(allowed["bookmarks"], list) else []:
+                try:
+                    marks.append({"name": str(b.get("name") or "")[:24] or f"{int(b['freq']) / 1e6:.3f}",
+                                  "freq": int(min(1_766_000_000, max(500_000, int(b["freq"])))),
+                                  "audio": b.get("audio") if b.get("audio") in ("wfm", "nfm", "am") else "nfm"})
+                except (KeyError, TypeError, ValueError, AttributeError):
+                    continue
+            allowed["bookmarks"] = marks[:40]
         if "zoom" in allowed:
             allowed["zoom"] = 4 if int(allowed["zoom"]) >= 4 else (2 if int(allowed["zoom"]) >= 2 else 1)
+        if "lat" in allowed or "lon" in allowed:
+            # Radar centre. From the phone app ("iphone"), typed in ("typed"), or None to guess from the planes.
+            try:
+                lat, lon = allowed.get("lat"), allowed.get("lon")
+                if lat is None or lon is None:
+                    allowed.update(lat=None, lon=None, loc_src=None, loc_acc=None)
+                else:
+                    lat, lon = float(lat), float(lon)
+                    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+                        raise ValueError
+                    allowed.update(lat=round(lat, 5), lon=round(lon, 5),
+                                   loc_src=str(allowed.get("loc_src") or "typed")[:12],
+                                   loc_acc=int(allowed["loc_acc"]) if isinstance(allowed.get("loc_acc"), (int, float)) else None)
+                allowed["loc_t"] = int(time.time())
+            except (TypeError, ValueError):
+                for k in ("lat", "lon", "loc_src", "loc_t", "loc_acc"):
+                    allowed.pop(k, None)
+        else:
+            for k in ("loc_src", "loc_t", "loc_acc"):
+                allowed.pop(k, None)
         with self.lock:
             self.conf.update(allowed)
         self._save()
-        self.changed.set()
+        # Settings read live (position, bookmarks, squelch...) don't restart the radio: restarting
+        # would drop the sound and restart the plane decoder every time the phone sends a position.
+        if set(allowed) - LIVE_KEYS:
+            self.changed.set()
         return self.state()
+
+    # ── scanner ──
+    def start_scan(self, which="bookmarks"):
+        if which == "bookmarks" and self.conf.get("bookmarks"):
+            items = [(b["name"], b["freq"], b.get("audio") or self.conf["audio"]) for b in self.conf["bookmarks"]]
+        else:
+            items = [(n, f, a) for n, f, a in PRESETS if a != "adsb"]
+        if not items:
+            return
+        modes = [a if a in ("wfm", "nfm", "am") else "nfm" for _, _, a in items]
+        self.scan = {"freqs": [f for _, f, _ in items], "names": [n for n, _, _ in items], "modes": modes,
+                     "i": 0, "hold": 0.0, "settle": 0.0, "moved": True}
+        if self.conf.get("view") == "radar":
+            self.conf["view"] = "both"
+        if self.conf.get("audio") not in ("wfm", "nfm", "am"):
+            self.conf["audio"] = modes[0]              # off the planes decoder, back to sound
+        self.changed.set()
+        self.start()
+
+    def stop_scan(self):
+        if self.scan:
+            f, mode = self.scan["freqs"][self.scan["i"]], self.scan["modes"][self.scan["i"]]
+            self.scan = None
+            self.update({"freq": f, "audio": mode})
 
     # ── start / stop ──
     def start(self):
         with self.run_lock:
             if self.running:
                 return
+            old = getattr(self, "thread", None)
+            if old and old.is_alive() and old is not threading.current_thread():
+                old.join(timeout=3)                  # a quick stop+start: never two radio loops at once
             self.running = True
             self.error = None
             self.thread = threading.Thread(target=self._run, daemon=True)
@@ -496,7 +763,7 @@ class SdrService:
         want = self.conf.get("source", "auto")
         if want in ("auto", "rtl"):
             try:
-                src = RtlSource()
+                src = RtlSource(self.log)
                 self.speed = usb_speed()
                 return src
             except Exception as e:  # no dongle, no driver, busy...
@@ -509,7 +776,11 @@ class SdrService:
     def _run(self):
         try:
             self.source = self._open_source()
-            self.log(f"[sdr] source {self.source.name}, USB {self.speed or '?'} Mbit/s")
+            if getattr(self.source, "gains", None):
+                self.gains = list(self.source.gains)
+            self.dongle = getattr(self.source, "product", None)
+            self.log(f"[sdr] source {self.source.name} ({self.dongle or '?'}), USB {self.speed or '?'} Mbit/s, "
+                     f"{len(self.gains)} gain steps")
             while self.running:
                 self.changed.clear()
                 if self.conf["audio"] == "adsb" or self.conf["view"] == "radar":
@@ -534,42 +805,91 @@ class SdrService:
         c = self.conf
         audio = c["audio"] in ("wfm", "nfm", "am") and self.audio_clients
         hs = self.speed is not None and self.speed >= 480
-        self.rate = RATE_AUDIO if (audio or not hs) else RATE_HIGH_SPEED
+        self.rate = RATE_AUDIO if (audio or not hs or self.scan) else RATE_HIGH_SPEED
         if not hs and src.name == "rtl":
             self.rate = RATE_FULL_SPEED
         src.set_rate(self.rate)
-        src.set_freq(c["freq"])
+        src.configure(c)
+        src.set_freq(self.scan["freqs"][self.scan["i"]] if self.scan else c["freq"])
         src.set_gain(c["gain"])
-        demod = Demod(c["audio"]) if audio else None
+        mode = self.scan["modes"][self.scan["i"]] if self.scan else c["audio"]
+        demod = Demod(mode) if audio else None
         block = self.rate // 20                     # 50 ms of samples
         lut = theme_lut(c["theme"])
         row_every = 1.0 / max(1, min(30, int(c["speed"])))
         next_row = time.monotonic()
-        while self.running and not self.changed.is_set():
-            iq = src.read(block)
-            if demod is not None:
-                pcm = demod.process(iq)
-                self._push_audio(pcm)
-                if not self.audio_clients:
-                    self.changed.set()           # nobody listening: back to the wide view
-            db = self.spec.push(iq)
-            if db is None:
-                continue
-            floor = self.spec.floor
-            top = floor + max(10, float(c["range"]))
-            cols = bins(db, W, int(c["zoom"]))
-            floor += 3                              # keep the noise itself black
-            norm = np.clip((cols - floor) / (top - floor), 0, 1)
-            centre = db[len(db) // 2 - 8: len(db) // 2 + 8]
-            self.level_db = float(centre.max() - floor)
-            now = time.monotonic()
-            if now >= next_row:
-                next_row = max(now, next_row + row_every)
-                self.water = np.roll(self.water, 1, axis=0)
-                self.water[0] = norm
-            self.peaks = np.maximum(self.peaks - 0.02, norm)
-            self.frame = self._render(norm, lut)
-            self._output(cols, norm, floor)
+        silence = b"\0" * (2 * (block // 10 + 16))
+        reader = Reader(src, block)
+        try:
+            while self.running and not self.changed.is_set():
+                iq = reader.get()
+                if iq is None:
+                    continue
+                self.dropped = reader.dropped
+                now = time.monotonic()
+                db = self.spec.push(iq)
+                if db is None:
+                    continue
+                floor = self.spec.floor
+                centre = db[len(db) // 2 - 8: len(db) // 2 + 8]
+                self.level_db = float(centre.max() - floor)
+                self.floor_db = float(floor)
+                sq = float(c.get("squelch") or 0)
+                self.squelched = bool(sq) and self.level_db < sq
+                if demod is not None:
+                    pcm = demod.process(iq)
+                    self._push_audio(silence[:len(pcm)] if (self.squelched or (self.scan and now < self.scan["settle"])) else pcm)
+                    if not self.audio_clients:
+                        self.changed.set()           # nobody listening: back to the wide view
+                if self.scan and self._scan_step(src, reader, now, sq):
+                    if demod is not None and demod.mode != self.scan["modes"][self.scan["i"]]:
+                        demod = Demod(self.scan["modes"][self.scan["i"]])    # each channel in its own sound mode
+                    continue
+                top = floor + max(10, float(c["range"]))
+                cols = bins(db, W, int(c["zoom"]))
+                floor += 3                              # keep the noise itself black
+                norm = np.clip((cols - floor) / (top - floor), 0, 1)
+                if now >= next_row:
+                    next_row = max(now, next_row + row_every)
+                    self.water = np.roll(self.water, 1, axis=0)
+                    self.water[0] = norm
+                self.peaks = np.maximum(self.peaks - 0.02, norm)
+                self.frame = self._render(norm, lut)
+                self._output(cols, norm, floor)
+                self._page_row(db, floor - 3, top)
+        finally:
+            reader.close()
+
+    def _scan_step(self, src, reader, now, sq):
+        """One block of scanning. Returns True while settling after a hop (the block is skipped)."""
+        sc = self.scan
+        if now < sc["settle"]:
+            return True
+        thr = sq or 12.0
+        skip = sc.pop("skip", False)                  # "skip" from the page: hop now, even on a signal
+        if self.level_db >= thr and not skip:
+            sc["hold"] = now + 2.5                    # signal: stay, and for 2.5 s after it goes quiet
+        elif skip or now >= sc["hold"]:
+            sc["i"] = (sc["i"] + 1) % len(sc["freqs"])
+            src.set_freq(sc["freqs"][sc["i"]])
+            reader.flush()
+            self.spec.avg = None
+            sc["settle"] = now + 0.12
+            return True
+        return False
+
+    def _page_row(self, db, floor, top):
+        """A wide spectrum row (256 columns, 0..255) for the page's own waterfall, ~12 a second."""
+        now = time.monotonic()
+        if not self.bridge or now - self.last_row < 0.08:
+            return
+        self.last_row = now
+        row = bins(db, 256, int(self.conf["zoom"]))
+        v = np.clip((row - floor) / max(10.0, top - floor), 0, 1)
+        f = self.scan["freqs"][self.scan["i"]] if self.scan else self.conf["freq"]
+        self.bridge.publish("sdrrow", {"r": base64.b64encode((v * 255).astype(np.uint8).tobytes()).decode(),
+                                       "f": f, "span": self.rate // int(self.conf["zoom"]),
+                                       "lv": round(self.level_db, 1), "sq": self.squelched})
 
     def _run_adsb(self):
         c = self.conf
@@ -781,7 +1101,14 @@ class SdrService:
             if action == "start":
                 self.start()
             elif action == "stop":
+                self.scan = None
                 self.stop()
+            elif action == "scan":
+                self.start_scan(obj.get("list", "bookmarks") if isinstance(obj, dict) else "bookmarks")
+            elif action == "scan_stop":
+                self.stop_scan()
+            elif action == "scan_skip" and self.scan:
+                self.scan["skip"] = True
             h._send(200, self.state())
             return True
         if path == "/sdr/audio" and method == "GET":

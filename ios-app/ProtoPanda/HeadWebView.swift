@@ -26,7 +26,7 @@ struct HeadWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        let bg = UIColor(red: 0.043, green: 0.059, blue: 0.090, alpha: 1)
+        let bg = UIColor(red: 0.055, green: 0.043, blue: 0.094, alpha: 1)
         webView.isOpaque = false
         webView.backgroundColor = bg
         webView.scrollView.backgroundColor = bg
@@ -36,7 +36,7 @@ struct HeadWebView: UIViewRepresentable {
         if #available(iOS 16.4, *) { webView.isInspectable = true }
 
         let refresh = UIRefreshControl()
-        refresh.tintColor = UIColor(red: 0.227, green: 0.839, blue: 0.769, alpha: 1)
+        refresh.tintColor = UIColor(red: 0.220, green: 0.776, blue: 1.0, alpha: 1)
         refresh.addTarget(context.coordinator, action: #selector(Coordinator.pulledToRefresh(_:)), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
 
@@ -61,8 +61,34 @@ struct HeadWebView: UIViewRepresentable {
         private var loadedOnce = false
         private let light = UIImpactFeedbackGenerator(style: .light)
         private let notify = UINotificationFeedbackGenerator()
+        private var live: LiveSender?          // games on the page send their frames through the fast UDP path
+        private var location: LocationFeeder?  // the radar's position: the page can't get it over http
 
         init(_ parent: HeadWebView) { self.parent = parent }
+
+        deinit {
+            live?.end()
+            location?.stop()
+        }
+
+        /// Starts/stops location for the page and hands each fix to window.ppNativeLocation({...}).
+        private func locationCommand(_ command: String) {
+            if location == nil {
+                let feeder = LocationFeeder()
+                feeder.onFix = { [weak self] lat, lon, acc in
+                    self?.toPage(String(format: "{\"lat\":%.6f,\"lon\":%.6f,\"acc\":%.0f}", lat, lon, acc))
+                }
+                feeder.onError = { [weak self] why in self?.toPage("{\"error\":\"\(why)\"}") }
+                location = feeder
+            }
+            location?.handle(command)
+        }
+
+        private func toPage(_ json: String) {
+            DispatchQueue.main.async { [weak self] in
+                self?.webView?.evaluateJavaScript("window.ppNativeLocation && window.ppNativeLocation(\(json))")
+            }
+        }
 
         @objc func pulledToRefresh(_ sender: UIRefreshControl) {
             webView?.reload()
@@ -79,6 +105,13 @@ struct HeadWebView: UIViewRepresentable {
                 default: light.impactOccurred()
                 }
             }
+            if let b64 = body["frame"] as? String, let data = Data(base64Encoded: b64), data.count == FrameKit.byteCount {
+                if live == nil { live = LiveSender(api: HeadAPI(base: parent.base)) }
+                if live?.sending == false { live?.begin() }
+                live?.send([UInt8](data))
+            }
+            if body["frameEnd"] != nil { live?.end() }
+            if let cmd = body["location"] as? String { locationCommand(cmd) }
             if body["search"] != nil { parent.onSearch() }
             if body["address"] != nil { parent.onChangeAddress() }
         }

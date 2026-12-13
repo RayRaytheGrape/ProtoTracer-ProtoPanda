@@ -15,7 +15,8 @@ Keeps the Pi reachable whatever the signal does:
 
 The bridge (normal user) talks to it over a unix socket (/run/protopanda/wifi.sock), one JSON
 request per connection: {"op": "status" | "scan" | "add" | "delete" | "connect" | "priority" |
-"hotspot" | "home"}. Passwords are never sent back.
+"hotspot" | "home" | "power"}. Passwords are never sent back. "power" ({"action": "reboot" | "poweroff"})
+reboots or shuts the Pi down for the page's buttons, since the bridge itself runs without root.
 """
 
 import argparse
@@ -475,6 +476,18 @@ class Wifi:
             on = bool(req.get("on", True))
             threading.Thread(target=self._hotspot, args=(on,), daemon=True).start()
             return {"ok": True, "note": "hotspot " + ("starting" if on else "stopping")}
+        if op == "power":
+            action = req.get("action")
+            if action not in ("reboot", "poweroff"):
+                return {"ok": False, "error": "action must be reboot or poweroff"}
+
+            def later():
+                time.sleep(1.5)         # let the answer reach the page first
+                self.log(f"{action} asked for from the page")
+                subprocess.run(["systemctl", action])
+            threading.Thread(target=later, daemon=True).start()
+            return {"ok": True, "note": "rebooting, back in about 30 s" if action == "reboot"
+                    else "shutting down: wait for the green light to stop blinking before you unplug"}
         return {"ok": False, "error": f"unknown op {op}"}
 
     def _find(self, req):

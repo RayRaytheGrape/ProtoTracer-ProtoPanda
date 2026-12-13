@@ -5,7 +5,7 @@ import UIKit
 /// Things the phone makes itself and sends straight to the panels.
 struct LiveView: View {
     enum Mode: String, CaseIterable, Identifiable {
-        case draw = "Draw", camera = "Camera", text = "Text", music = "Music"
+        case draw = "Draw", camera = "Camera", text = "Text", music = "Music", screen = "Screen"
         var id: String { rawValue }
         var icon: String {
             switch self {
@@ -13,6 +13,7 @@ struct LiveView: View {
             case .camera: return "camera"
             case .text: return "textformat"
             case .music: return "waveform"
+            case .screen: return "rectangle.on.rectangle"
             }
         }
     }
@@ -30,6 +31,7 @@ struct LiveView: View {
                 }
                 .pickerStyle(.segmented)
 
+                if mode != .screen {
                 Card {
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
@@ -41,12 +43,14 @@ struct LiveView: View {
                         Toggle("", isOn: $live).labelsHidden().tint(.ppAccent)
                     }
                 }
+                }
 
                 switch mode {
                 case .draw: DrawPad(send: send)
                 case .camera: CameraPanel(send: send)
                 case .text: TextPanel(send: send)
                 case .music: MusicPanel(send: send)
+                case .screen: ScreenPanel()
                 }
             }
             .padding(.horizontal, 14).padding(.bottom, 20)
@@ -223,6 +227,7 @@ struct CameraPanel: View {
     @State private var fit: FitMode = .fill
     @State private var enhance = true
     @State private var effect: CameraFeed.Effect = .none
+    @State private var cutout = false
 
     var body: some View {
         VStack(spacing: 12) {
@@ -246,6 +251,7 @@ struct CameraPanel: View {
                     }
                 }
                 Toggle("Boost colours", isOn: $enhance).font(.subheadline).tint(.ppAccent)
+                Toggle("Cut out people (on-phone AI, hides the background)", isOn: $cutout).font(.subheadline).tint(.ppAccent)
                 Text("Your face, mirrored onto the visor, made into 64×32 on the phone.").font(.caption).foregroundColor(.ppDim)
             }
         }
@@ -259,12 +265,14 @@ struct CameraPanel: View {
         .onChange(of: fit) { _ in apply() }
         .onChange(of: enhance) { _ in apply() }
         .onChange(of: effect) { _ in apply() }
+        .onChange(of: cutout) { _ in apply() }
     }
 
     private func apply() {
         cam.fit = fit
         cam.enhance = enhance
         cam.effect = effect
+        cam.cutout = cutout
         if cam.front != front { cam.front = front }
     }
 }

@@ -113,7 +113,16 @@ final class HeadStore: ObservableObject {
     func setFace(_ i: Int) async {
         status["face"] = i
         if faces.indices.contains(i) { status["faceName"] = faces[i] }
-        report(await api.cmd(["cmd": "face", "i": i]))
+        report(await cmd(["cmd": "face", "i": i]))
+    }
+
+    /// A head command over Wi-Fi (through the Pi); if the Pi can't be reached, straight over Bluetooth.
+    func cmd(_ body: [String: Any], key: String? = nil) async -> HeadAPI.Reply {
+        let r = await api.cmd(body, key: key)
+        if r.status == 0 && HeadBLE.shared.send(body) {
+            return HeadAPI.Reply(ok: true, status: 200, json: ["via": "bluetooth"])
+        }
+        return r
     }
 
     func randomFace() async {
@@ -124,7 +133,7 @@ final class HeadStore: ObservableObject {
     }
 
     func setFavourite(slot: Int, face: Int) async {
-        let r = await api.cmd(["cmd": "fav", "slot": slot, "i": face])
+        let r = await cmd(["cmd": "fav", "slot": slot, "i": face])
         report(r)
         if r.ok { show("Favourite saved") }
     }
@@ -139,7 +148,7 @@ final class HeadStore: ObservableObject {
     }
 
     func send(_ body: [String: Any], key: String? = nil) async {
-        report(await api.cmd(body, key: key))
+        report(await cmd(body, key: key))
     }
 
     func report(_ r: HeadAPI.Reply) {

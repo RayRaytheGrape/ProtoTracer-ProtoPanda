@@ -1,0 +1,770 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0e0b18">
+<link rel="apple-touch-icon" href="/app/icon-180.png">
+<title>ProtoPanda games</title>
+<style>
+  :root { --bg:#0e0b18; --card:#191429; --card2:#241d3b; --well:#110d1e; --line:#2e2648; --text:#f3efff; --dim:#a69dc8;
+          --blue:#38C6FF; --purple:#CA75FF; --ink:#0b0716; --warn:#ff6b8f;
+          --round: ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, -apple-system, sans-serif; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+  html, body { margin:0; background:var(--bg); color:var(--text); font:16px/1.35 var(--round); overscroll-behavior:none; }
+  body { padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 12px); min-height:100vh; display:flex; flex-direction:column; gap:10px;
+         max-width:760px; margin:0 auto;
+         background:radial-gradient(120% 50% at 100% 0%, #2a1748 0%, transparent 60%), radial-gradient(90% 40% at 0% 0%, #0f2f45 0%, transparent 55%), var(--bg); }
+  header { display:flex; align-items:center; gap:8px; }
+  header h1 { font-size:26px; margin:0; flex:1; font-weight:800; }
+  a.back { color:var(--blue); text-decoration:none; font-size:15px; font-weight:700; }
+  .screen { position:relative; border-radius:14px; background:#000; padding:6px; border:1px solid var(--line); }
+  canvas { width:100%; aspect-ratio:2/1; image-rendering:pixelated; image-rendering:crisp-edges; background:#000; border-radius:8px; display:block; }
+  .games { display:grid; grid-template-columns:repeat(2, 1fr); gap:7px; }
+  .games button { text-align:left; display:flex; flex-direction:column; gap:1px; padding:9px 11px; }
+  .games button small { color:var(--dim); font-weight:500; font-size:11.5px; }
+  .games button.sel small { color:#0b2a3a; }
+  .games .tag { font-size:10px; font-weight:800; color:var(--purple); letter-spacing:.04em; }
+  .games button.sel .tag { color:#3d1460; }
+  button { font:inherit; font-weight:700; color:var(--text); background:var(--card2); border:1px solid var(--line); border-radius:14px; padding:11px 8px; min-height:46px; touch-action:manipulation; cursor:pointer; }
+  button:active { transform:scale(.96); }
+  button.sel { background:var(--blue); color:var(--ink); border-color:var(--blue); }
+  .row { display:flex; gap:8px; align-items:center; }
+  .sub { color:var(--dim); font-size:14px; }
+  .pill { font-size:12px; font-weight:700; padding:4px 10px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); }
+  .pill.on { color:var(--ink); background:var(--blue); border-color:var(--blue); }
+  .seg { display:flex; gap:3px; background:var(--well); padding:3px; border-radius:14px; border:1px solid var(--line); flex:1; }
+  .seg button { flex:1; border:0; background:transparent; min-height:36px; padding:6px 4px; font-size:13.5px; border-radius:11px; }
+  .seg button.sel { background:var(--purple); color:var(--ink); }
+  #pad { flex:1; min-height:210px; background:var(--card); border:1px solid var(--line); border-radius:20px; position:relative; touch-action:none; overflow:hidden; }
+  #pad .half { position:absolute; top:0; bottom:0; width:50%; display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:14px; text-align:center; padding:12px; font-weight:600; }
+  #pad .l { left:0; border-right:1px dashed var(--line); } #pad .r { right:0; }
+  #pad.one .half { width:100%; border:0; } #pad.one .r { display:none; }
+  #pad .knob { position:absolute; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; border:2px solid var(--blue); display:none; pointer-events:none;
+               box-shadow:0 0 18px rgba(56,198,255,.35); }
+  #pad .knob.on { display:block; }
+  #pad .base { position:absolute; width:120px; height:120px; margin:-60px 0 0 -60px; border-radius:50%; border:1px dashed #4b4175; display:none; pointer-events:none; }
+  #pad .base.on { display:block; }
+</style>
+</head>
+<body>
+<header><a class="back" href="/app/" id="backLink">‹ Back</a><h1>Games</h1>
+  <button id="muteBtn" style="min-height:34px;padding:4px 10px">🔊</button><span class="pill" id="livePill">preview</span></header>
+<div class="screen"><canvas id="screen" width="64" height="32"></canvas></div>
+<div class="row"><div class="sub" id="info" style="flex:1">Pick a game. It runs on this phone and shows on your visor.</div>
+  <button id="visorBtn" class="sel" style="min-height:36px;padding:6px 12px">On visor</button></div>
+<div class="row"><div class="seg" id="ctl"><button data-ctl="touch" class="sel">👆 Touch</button><button data-ctl="tilt">📱 Tilt</button><button data-ctl="head">🙂 My head</button></div></div>
+<div class="games" id="list"></div>
+<div id="pad" class="one"><div class="half l" id="padL">Tap to start</div><div class="half r" id="padR"></div><div class="base" id="base"></div><div class="knob" id="knob"></div></div>
+
+<script>
+"use strict";
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const W = 64, H = 32;
+const px = new Uint8Array(W * H * 3);
+const cv = $("#screen"), g = cv.getContext("2d"), img = g.createImageData(W, H);
+const isNative = !!window.PROTOPANDA_NATIVE;
+const native = m => { try { window.webkit.messageHandlers.native.postMessage(m); return true; } catch (e) { return false; } };
+const haptic = k => isNative && native({ haptic: k });
+if (isNative) $("#backLink").style.display = "none";
+const BLUE = [56, 198, 255], PURPLE = [202, 117, 255], WHITE = [255, 255, 255], GOLD = [255, 210, 60], RED = [255, 70, 90], DIM = [120, 110, 160];
+
+// ───────── drawing helpers ─────────
+function clear(c = [0, 0, 0]) { for (let i = 0; i < W * H; i++) { px[i * 3] = c[0]; px[i * 3 + 1] = c[1]; px[i * 3 + 2] = c[2]; } }
+function set(x, y, c) { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 3; px[i] = c[0]; px[i + 1] = c[1]; px[i + 2] = c[2]; }
+function add(x, y, c, k = 1) { x |= 0; y |= 0; if (x < 0 || y < 0 || x >= W || y >= H) return; const i = (y * W + x) * 3;
+  px[i] = Math.min(255, px[i] + c[0] * k); px[i + 1] = Math.min(255, px[i + 1] + c[1] * k); px[i + 2] = Math.min(255, px[i + 2] + c[2] * k); }
+function rect(x, y, w, h, c) { x = Math.round(x); y = Math.round(y); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) set(x + i, y + j, c); }
+function line(x0, y0, x1, y1, c) { x0 = Math.round(x0); y0 = Math.round(y0); x1 = Math.round(x1); y1 = Math.round(y1);
+  const dx = Math.abs(x1 - x0), dy = -Math.abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1; let e = dx + dy;
+  for (let n = 0; n < 200; n++) { set(x0, y0, c); if (x0 === x1 && y0 === y1) break; const e2 = 2 * e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } } }
+function ring(cx, cy, r, c) { for (let a = 0; a < 6.283; a += 0.9 / Math.max(1, r)) set(cx + Math.cos(a) * r, cy + Math.sin(a) * r, c); }
+function disc(cx, cy, r, c) { for (let y = -r; y <= r; y++) for (let x = -r; x <= r; x++) if (x * x + y * y <= r * r + r * 0.6) set(cx + x, cy + y, c); }
+function sprite(rows, x, y, pal, flip) { rows.forEach((r, j) => { for (let i = 0; i < r.length; i++) { const ch = r[flip ? r.length - 1 - i : i]; if (ch !== "." && pal[ch]) set(x + i, y + j, pal[ch]); } }); }
+function mix(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
+function scale(c, k) { return [c[0] * k, c[1] * k, c[2] * k]; }
+function hsv(h, s = 1, v = 1) { const f = n => { const k = (n + h / 60) % 6; return Math.round(255 * (v - v * s * Math.max(0, Math.min(k, 4 - k, 1)))); }; return [f(5), f(3), f(1)]; }
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rnd = (a, b) => a + Math.random() * (b - a);
+const FONT = { "0":"111101101101111","1":"010110010010111","2":"111001111100111","3":"111001111001111","4":"101101111001001",
+  "5":"111100111001111","6":"111100111101111","7":"111001010010010","8":"111101111101111","9":"111101111001111",
+  "-":"000000111000000",":":"000010000010000","!":"010010010000010","?":"111001011000010"," ":"000000000000000",".":"000000000000010",
+  "+":"000010111010000","/":"001001010100100","x":"000101010101000","<":"001010100010001",">":"100010001010100","♥":"000101111111010" };
+const LETTERS = { A:"010101111101101",B:"110101110101110",C:"011100100100011",D:"110101101101110",E:"111100110100111",F:"111100110100100",
+  G:"011100101101011",H:"101101111101101",I:"111010010010111",J:"001001001101010",K:"101101110101101",L:"100100100100111",M:"101111111101101",N:"110101101101101",
+  O:"010101101101010",P:"110101110100100",Q:"010101101110011",R:"110101110101101",S:"011100010001110",T:"111010010010010",U:"101101101101111",V:"101101101101010",
+  W:"101101111111101",X:"101101010101101",Y:"101101010010010",Z:"111001010100111" };
+function text(s, x, y, c) {
+  for (const ch of String(s)) {
+    const f = FONT[ch] || LETTERS[ch.toUpperCase()];
+    if (f) for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (f[j * 3 + i] === "1") set(x + i, y + j, c);
+    x += 4;
+  }
+}
+const textW = s => String(s).length * 4 - 1;
+function centered(s, y, c) { text(s, Math.floor((W - textW(s)) / 2), y, c); }
+function panel(lines) {   // game-over box
+  rect(6, 6, 52, 20, [10, 6, 22]); rect(6, 6, 52, 1, PURPLE); rect(6, 25, 52, 1, PURPLE);
+  lines.forEach(([s, c], i) => centered(s, 8 + i * 6, c));
+}
+
+// ───────── sound ─────────
+let actx = null, muted = localStorage.getItem("mute") === "1";
+function unlockAudio() { if (actx || muted) return; try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {} }
+function sfx(f, d = 0.08, type = "square", vol = 0.05, slide = 0) {
+  if (!actx || muted) return;
+  const t = actx.currentTime, o = actx.createOscillator(), gn = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f, t); if (slide) o.frequency.exponentialRampToValueAtTime(Math.max(30, f + slide), t + d);
+  gn.gain.setValueAtTime(vol, t); gn.gain.exponentialRampToValueAtTime(0.0001, t + d);
+  o.connect(gn); gn.connect(actx.destination); o.start(t); o.stop(t + d + 0.02);
+}
+function boom() { sfx(160, 0.25, "sawtooth", 0.06, -120); }
+$("#muteBtn").textContent = muted ? "🔇" : "🔊";
+$("#muteBtn").onclick = () => { muted = !muted; localStorage.setItem("mute", muted ? "1" : "0"); $("#muteBtn").textContent = muted ? "🔇" : "🔊"; if (!muted) unlockAudio(); };
+
+// ───────── input ─────────
+// The pad: one big touch area (or two halves for 2-player games). Games read taps, finger positions and
+// a virtual stick (drag from where you put your finger down). Steering can also come from tilting the
+// phone, or from the head's own motion sensor (the MPU6050/9250 inside the head, via the Pi).
+const input = { taps: [], fingers: new Map(), keys: new Set(), quick: 0 };   // quick: short taps without a drag
+const pad = $("#pad");
+let ctl = localStorage.getItem("ctl") || "touch";
+function padPos(e) { const r = pad.getBoundingClientRect(); return { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }; }
+pad.addEventListener("pointerdown", e => { e.preventDefault(); unlockAudio(); armed = true; pad.setPointerCapture(e.pointerId); const p = padPos(e);
+  input.fingers.set(e.pointerId, Object.assign({ x0: p.x, y0: p.y, t0: performance.now() }, p)); input.taps.push(p); haptic("light"); showKnob(); });
+pad.addEventListener("pointermove", e => { const f = input.fingers.get(e.pointerId); if (f) Object.assign(f, padPos(e)); showKnob(); });
+const lift = e => { const f = input.fingers.get(e.pointerId);
+  if (f && performance.now() - f.t0 < 260 && Math.hypot(f.x - f.x0, f.y - f.y0) < 0.04) input.quick++;
+  input.fingers.delete(e.pointerId); showKnob(); };
+pad.addEventListener("pointerup", lift); pad.addEventListener("pointercancel", lift);
+addEventListener("keydown", e => { unlockAudio(); input.keys.add(e.key); if (e.key === " " || e.key === "Enter") input.taps.push({ x: 0.25, y: 0.5 }); });
+addEventListener("keyup", e => input.keys.delete(e.key));
+function fingerOn(side) {   // side: "l" | "r" | null (anywhere) -> {x,y} or null
+  for (const p of input.fingers.values()) if (!side || (side === "l" ? p.x < 0.5 : p.x >= 0.5)) return p;
+  return null;
+}
+let tapBlockUntil = 0;     // right after a game over, so the tap that killed you doesn't restart it
+function tapped(side) {
+  if (performance.now() < tapBlockUntil) { input.taps.length = 0; return false; }
+  const i = input.taps.findIndex(p => !side || (side === "l" ? p.x < 0.5 : p.x >= 0.5));
+  if (i < 0) return false; input.taps.splice(i, 1); return true;
+}
+function showKnob() {
+  const f = fingerOn(), on = !!(f && game && game.stick && ctl === "touch");
+  $("#knob").classList.toggle("on", on); $("#base").classList.toggle("on", on);
+  if (on) { const r = pad.getBoundingClientRect();
+    $("#base").style.left = f.x0 * r.width + "px"; $("#base").style.top = f.y0 * r.height + "px";
+    const k = stickTouch(f), R = 60; $("#knob").style.left = (f.x0 * r.width + k.x * R) + "px"; $("#knob").style.top = (f.y0 * r.height + k.y * R) + "px"; }
+}
+function stickTouch(f) {
+  const r = pad.getBoundingClientRect();
+  return { x: clamp((f.x - f.x0) * r.width / 60, -1, 1), y: clamp((f.y - f.y0) * r.height / 60, -1, 1) };
+}
+// tilt
+let tilt = { g: 0, b: 0, b0: null };
+addEventListener("deviceorientation", e => { if (e.gamma == null) return; tilt.g = e.gamma; tilt.b = e.beta; if (tilt.b0 == null) tilt.b0 = e.beta; });
+async function askTilt() {
+  try { if (window.DeviceOrientationEvent && DeviceOrientationEvent.requestPermission) { const r = await DeviceOrientationEvent.requestPermission(); if (r !== "granted") throw 0; } }
+  catch (e) { info("Tilt needs motion access: allow it when asked, or pick Touch."); return false; }
+  tilt.b0 = null; return true;
+}
+// head (motion sensor in the head, sent by the ESP about 10x a second)
+let head = { roll: 0, pitch: 0, r0: null, p0: null, at: 0 }, headES = null;
+function headOn(on) {
+  if (!on) { if (headES) { headES.close(); headES = null; } return; }
+  if (headES) return;
+  headES = new EventSource("/events");
+  headES.addEventListener("imu", e => { const d = JSON.parse(e.data); if (d.roll == null) return;
+    head.roll = d.roll; head.pitch = d.pitch; head.at = performance.now(); if (head.r0 == null) { head.r0 = d.roll; head.p0 = d.pitch; } });
+  headES.onerror = () => { headES.close(); headES = null; setTimeout(() => ctl === "head" && headOn(true), 3000); };
+}
+// Unified steering: steer() is -1..1 left/right. stick() is a 2D -1..1 (y down = back).
+function keysX() { return (input.keys.has("ArrowRight") || input.keys.has("d") ? 1 : 0) - (input.keys.has("ArrowLeft") || input.keys.has("a") ? 1 : 0); }
+function keysY() { return (input.keys.has("ArrowDown") || input.keys.has("s") ? 1 : 0) - (input.keys.has("ArrowUp") || input.keys.has("w") ? 1 : 0); }
+function stick() {
+  let x = keysX(), y = keysY();
+  if (ctl === "tilt") { x += clamp(tilt.g / 22, -1, 1); y += clamp((tilt.b - (tilt.b0 ?? tilt.b)) / 18, -1, 1); }
+  else if (ctl === "head" && performance.now() - head.at < 1500) { x += clamp((head.roll - head.r0) / 18, -1, 1); y += clamp(-(head.pitch - head.p0) / 14, -1, 1); }
+  else { const f = fingerOn(); if (f) { const k = stickTouch(f); x += k.x; y += k.y; } }
+  const dz = v => Math.abs(v) < 0.12 ? 0 : clamp(v, -1, 1);
+  return { x: dz(x), y: dz(y) };
+}
+function steer() { return stick().x; }
+// absolute finger x (0..1) in touch mode, else null: "follow my thumb" games use it
+function thumbX() { if (ctl !== "touch") return null; const f = fingerOn(); return f ? f.x : null; }
+function info(t) { $("#info").textContent = t; }
+$("#ctl").onclick = async e => {
+  const b = e.target.closest("[data-ctl]"); if (!b) return;
+  const want = b.dataset.ctl;
+  if (want === "tilt" && !(await askTilt())) return;
+  ctl = want; localStorage.setItem("ctl", ctl);
+  $$("[data-ctl]").forEach(x => x.classList.toggle("sel", x.dataset.ctl === ctl));
+  headOn(ctl === "head");
+  if (ctl === "head") { head.r0 = null; info("Hold your head level for a second: that's centre. Tilt to steer, nod to go."); }
+  if (ctl === "tilt") info("Hold the phone how you like it: that's centre. Tilt to steer.");
+};
+$$("[data-ctl]").forEach(x => x.classList.toggle("sel", x.dataset.ctl === ctl));
+if (ctl === "head") headOn(true);
+
+const best = k => +(localStorage.getItem("best-" + k) || 0);
+const saveBest = (k, v) => { if (v > best(k)) { localStorage.setItem("best-" + k, v); return true; } return false; };
+function finish(k, score) { tapBlockUntil = performance.now() + 700; if (saveBest(k, score)) { haptic("success"); sfx(880, 0.12, "triangle"); setTimeout(() => sfx(1320, 0.2, "triangle"), 120); } else { haptic("error"); boom(); } }
+
+// ───────── games ─────────
+const GAMES = {
+  // ── 3D maze (raycaster) ──
+  maze: {
+    name: "🧭 Den Crawl 3D", tag: "NEW · 3D", desc: "find the treat in the maze", one: true, stick: true,
+    hint: "Drag to walk and turn (or tilt / your head). Find the glowing treat. Quick tap for the map.",
+    init(lv = 1, score = 0) {
+      this.lv = lv; this.score = score; this.t = 0; this.map = false; this.state = "play"; this.flash = 0;
+      const n = Math.min(4 + lv * 2, 12), S = 2 * n + 1;
+      const m = Array.from({ length: S }, () => new Uint8Array(S).fill(1));
+      const stack = [[0, 0]], seen = new Set(["0,0"]); m[1][1] = 0;
+      while (stack.length) {
+        const [cx, cy] = stack[stack.length - 1];
+        const nb = [[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => [cx + dx, cy + dy, dx, dy]).filter(([x, y]) => x >= 0 && y >= 0 && x < n && y < n && !seen.has(x + "," + y));
+        if (!nb.length) { stack.pop(); continue; }
+        const [x, y, dx, dy] = nb[Math.floor(Math.random() * nb.length)];
+        m[2 * cy + 1 + dy][2 * cx + 1 + dx] = 0; m[2 * y + 1][2 * x + 1] = 0; seen.add(x + "," + y); stack.push([x, y]);
+      }
+      for (let k = 0; k < n; k++) { const x = 1 + 2 * Math.floor(Math.random() * n), y = 2 + 2 * Math.floor(Math.random() * (n - 1)); if (x < S - 1 && y < S - 1) m[y][x] = 0; }   // a few loops
+      m[S - 2][S - 1] = 2;    // the treat door, in the far corner
+      this.m = m; this.S = S; this.x = 1.5; this.y = 1.5; this.a = m[1][2] === 0 ? 0 : Math.PI / 2;
+      this.seenCells = new Set();
+    },
+    solid(x, y) { const c = this.m[Math.floor(y)] && this.m[Math.floor(y)][Math.floor(x)]; return c !== 0; },
+    step() {
+      this.t++;
+      if (this.state === "win") { if (--this.flash <= 0) this.init(this.lv + 1, this.score); }
+      else {
+        if (input.quick) { this.map = !this.map; sfx(500, 0.05); }
+        const s = stick();
+        this.a += s.x * 0.075;
+        const sp = -s.y * 0.075, dx = Math.cos(this.a) * sp, dy = Math.sin(this.a) * sp, r = 0.22;
+        if (!this.solid(this.x + dx + Math.sign(dx) * r, this.y)) this.x += dx;
+        if (!this.solid(this.x, this.y + dy + Math.sign(dy) * r)) this.y += dy;
+        this.seenCells.add(Math.floor(this.x) + "," + Math.floor(this.y));
+        if (Math.hypot(this.x - (this.S - 1), this.y - (this.S - 1.5)) < 1.15) {
+          this.state = "win"; this.flash = 45; const bonus = Math.max(10, 300 - Math.floor(this.t / 15)) * this.lv;
+          this.score += bonus; saveBest("maze", this.score); haptic("success"); sfx(660, 0.1, "triangle"); setTimeout(() => sfx(990, 0.18, "triangle"), 100);
+        }
+      }
+      // render
+      const pulse = 0.6 + 0.4 * Math.sin(this.t / 5);
+      for (let y = 0; y < H; y++) {
+        const c = y < H / 2 ? mix([4, 2, 14], [26, 10, 46], y / (H / 2)) : mix([10, 20, 34], [22, 60, 80], (y - H / 2) / (H / 2));
+        for (let x = 0; x < W; x++) set(x, y, c);
+      }
+      const dirX = Math.cos(this.a), dirY = Math.sin(this.a), plX = -dirY * 0.72, plY = dirX * 0.72;
+      for (let x = 0; x < W; x++) {
+        const cx = 2 * x / W - 1, rx = dirX + plX * cx, ry = dirY + plY * cx;
+        let mx = Math.floor(this.x), my = Math.floor(this.y);
+        const ddx = Math.abs(1 / (rx || 1e-9)), ddy = Math.abs(1 / (ry || 1e-9));
+        const sx = rx < 0 ? -1 : 1, sy = ry < 0 ? -1 : 1;
+        let sdx = (rx < 0 ? this.x - mx : mx + 1 - this.x) * ddx, sdy = (ry < 0 ? this.y - my : my + 1 - this.y) * ddy, side = 0, cell = 0;
+        for (let k = 0; k < 64; k++) {
+          if (sdx < sdy) { sdx += ddx; mx += sx; side = 0; } else { sdy += ddy; my += sy; side = 1; }
+          cell = (this.m[my] || [])[mx]; if (cell === undefined) { cell = 1; break; } if (cell) break;
+        }
+        const dist = Math.max(0.05, side ? sdy - ddy : sdx - ddx);
+        const hgt = Math.min(H * 3, Math.floor(H * 1.15 / dist)), top = Math.floor((H - hgt) / 2);
+        let wx = side ? this.x + dist * rx : this.y + dist * ry; wx -= Math.floor(wx);
+        const fog = 1 / (1 + dist * dist * 0.06);
+        let base = cell === 2 ? scale(GOLD, pulse + 0.3) : side ? PURPLE : BLUE;
+        if (cell !== 2) base = scale(base, side ? 0.7 : 0.95);
+        for (let y = Math.max(0, top); y < Math.min(H, top + hgt); y++) {
+          const ty = (y - top) / hgt, brick = (Math.floor(ty * 4) % 2 ? Math.floor(wx * 4 + 0.5) : Math.floor(wx * 4)) , edge = (ty * 4) % 1 < 0.12 || (wx * 4 + (Math.floor(ty * 4) % 2 ? 0.5 : 0)) % 1 < 0.08;
+          const k = fog * (edge && cell !== 2 ? 0.45 : 1) * (brick % 2 ? 0.92 : 1);
+          set(x, y, scale(base, k));
+        }
+      }
+      if (this.map) {
+        const S = this.S, ox = W - S - 1, oy = 1;
+        rect(ox - 1, oy - 1, S + 2, S + 2, [0, 0, 0]);
+        for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
+          const c = this.m[y][x]; if (c === 2) set(ox + x, oy + y, GOLD);
+          else if (c) set(ox + x, oy + y, [50, 40, 90]); else if (this.seenCells.has(x + "," + y)) set(ox + x, oy + y, [20, 50, 70]);
+        }
+        set(ox + this.x, oy + this.y, this.t % 10 < 6 ? WHITE : BLUE);
+      }
+      text("L" + this.lv, 1, 1, WHITE);
+      if (this.state === "win") panel([["TREAT!", GOLD], ["+" + this.score, WHITE]]);
+      return `Level ${this.lv} · score ${this.score} · best ${best("maze")}`;
+    },
+  },
+
+  // ── space shooter ──
+  shooter: {
+    name: "🚀 Star Patrol", tag: "NEW", desc: "waves, power-ups, bosses", one: true,
+    hint: "Slide to fly (or tilt / your head). It fires by itself. Grab the purple S for spread shots!",
+    init() {
+      this.x = 30; this.lives = 3; this.score = 0; this.wave = 0; this.t = 0; this.inv = 60; this.spread = 0;
+      this.bul = []; this.ebul = []; this.en = []; this.fx = []; this.pow = []; this.state = "ready"; this.boss = null; this.next = 30;
+      this.stars = Array.from({ length: 40 }, () => ({ x: rnd(0, W), y: rnd(0, H), v: rnd(0.1, 0.6) }));
+    },
+    spawnWave() {
+      this.wave++;
+      if (this.wave % 5 === 0) { this.boss = { x: 25, y: -8, hp: 30 + this.wave * 4, max: 30 + this.wave * 4, t: 0 }; sfx(110, 0.5, "sawtooth", 0.05, 60); return; }
+      const kind = this.wave % 3, n = 5 + Math.min(6, this.wave);
+      for (let i = 0; i < n; i++) this.en.push({ kind, x: 6 + i * (52 / n), y: -4 - (i % 2) * 5, t: -i * 8, hp: kind === 2 ? 2 : 1, ph: i });
+    },
+    step() {
+      this.t++;
+      for (const s of this.stars) { s.y += s.v * (this.state === "play" ? 1 : 0.3); if (s.y > H) { s.y = 0; s.x = rnd(0, W); } }
+      if (this.state !== "play") { if (tapped()) { if (this.state === "over") this.init(); this.state = "play"; sfx(440, 0.1); } }
+      else {
+        const tx = thumbX();
+        if (tx != null) this.x += (tx * (W - 5) - this.x) * 0.35; else this.x += steer() * 1.6;
+        this.x = clamp(this.x, 0, W - 5);
+        if (this.t % 7 === 0) {
+          this.bul.push({ x: this.x + 2, y: 26, vx: 0 }); sfx(1200, 0.03, "square", 0.02, -400);
+          if (this.spread > 0) { this.bul.push({ x: this.x + 2, y: 26, vx: -0.35 }, { x: this.x + 2, y: 26, vx: 0.35 }); }
+        }
+        if (this.spread > 0) this.spread--;
+        if (this.inv > 0) this.inv--;
+        if (!this.en.length && !this.boss && --this.next <= 0) { this.spawnWave(); this.next = 40; }
+        for (const b of this.bul) { b.y -= 1.6; b.x += b.vx; }
+        for (const e of this.en) {
+          e.t++;
+          if (e.t < 0) continue;
+          if (e.kind === 0) { e.y += 0.25; e.x += Math.sin(e.t / 12 + e.ph) * 0.6; }
+          else if (e.kind === 1) { e.y += e.y < 10 ? 0.4 : 0.55; if (e.y > 10) e.x += Math.sign(this.x - e.x) * 0.35; }
+          else { e.y += 0.15; e.x += Math.sin(e.t / 20 + e.ph) * 0.3; if (e.t % 70 === 35) this.ebul.push({ x: e.x + 1, y: e.y + 3, vx: 0, vy: 0.7 }); }
+          if (e.y > H + 2) { e.dead = true; }
+        }
+        if (this.boss) {
+          const B = this.boss; B.t++;
+          if (B.y < 3) B.y += 0.2; else B.x = 25 + Math.sin(B.t / 40) * 22;
+          if (B.y >= 3 && B.t % 40 === 0) for (let k = -2; k <= 2; k++) this.ebul.push({ x: B.x + 7, y: B.y + 6, vx: k * 0.25, vy: 0.6 });
+          if (B.y >= 3 && B.t % 90 === 45) for (let k = 0; k < 3; k++) this.ebul.push({ x: B.x + 7, y: B.y + 6, vx: (this.x - B.x - 7) / 40, vy: 0.7 + k * 0.15 });
+        }
+        for (const b of this.ebul) { b.x += b.vx; b.y += b.vy; }
+        for (const b of this.bul) {
+          for (const e of this.en) if (!e.dead && e.t >= 0 && b.x >= e.x - 0.5 && b.x <= e.x + 4 && b.y >= e.y - 1 && b.y <= e.y + 3) {
+            b.dead = true; if (--e.hp <= 0) { e.dead = true; this.score += 10 * (e.kind + 1); this.burst(e.x + 2, e.y + 1, e.kind === 2 ? PURPLE : BLUE); sfx(300, 0.12, "sawtooth", 0.04, -200);
+              if (Math.random() < 0.12) this.pow.push({ x: e.x + 1, y: e.y, k: Math.random() < 0.7 ? "S" : "+" }); } }
+          const B = this.boss;
+          if (B && !b.dead && b.x >= B.x && b.x <= B.x + 14 && b.y <= B.y + 6 && b.y >= B.y) {
+            b.dead = true; B.hp--; add(b.x, b.y, WHITE);
+            if (B.hp <= 0) { this.score += 500; for (let k = 0; k < 6; k++) this.burst(B.x + rnd(0, 14), B.y + rnd(0, 6), k % 2 ? GOLD : PURPLE); boom(); this.boss = null; haptic("success"); this.pow.push({ x: B.x + 6, y: B.y + 3, k: "+" }); }
+          }
+        }
+        for (const p of this.pow) { p.y += 0.3; if (p.y > 25 && p.y < 30 && p.x > this.x - 3 && p.x < this.x + 5) { p.dead = true; if (p.k === "S") this.spread = 420; else this.lives = Math.min(5, this.lives + 1); sfx(880, 0.1, "triangle"); sfx(1320, 0.14, "triangle"); haptic("success"); } }
+        const hitMe = (x, y) => x >= this.x - 0.5 && x <= this.x + 5 && y >= 27 && y <= 30;
+        if (this.inv <= 0) {
+          for (const b of this.ebul) if (hitMe(b.x, b.y)) { b.dead = true; this.hurt(); break; }
+          for (const e of this.en) if (!e.dead && e.t >= 0 && e.y > 24 && e.x + 3 >= this.x && e.x <= this.x + 5) { e.dead = true; this.hurt(); break; }
+        }
+        this.bul = this.bul.filter(b => !b.dead && b.y > -2 && b.x > -2 && b.x < W + 2);
+        this.ebul = this.ebul.filter(b => !b.dead && b.y < H + 2);
+        this.en = this.en.filter(e => !e.dead);
+        this.pow = this.pow.filter(p => !p.dead && p.y < H);
+      }
+      for (const f of this.fx) { f.x += f.vx; f.y += f.vy; f.vx *= 0.92; f.vy *= 0.92; f.life--; }
+      this.fx = this.fx.filter(f => f.life > 0);
+      // draw
+      clear([2, 1, 8]);
+      for (const s of this.stars) set(s.x, s.y, scale([150, 160, 255], s.v * 1.4));
+      for (const e of this.en) if (e.t >= 0) sprite(e.kind === 2 ? ["p.p.p", "ppppp", ".w.w."] : e.kind === 1 ? ["b...b", ".bbb.", "..w.."] : [".bbb.", "bwbwb", "b...b"], Math.round(e.x), Math.round(e.y), { b: BLUE, p: PURPLE, w: WHITE }, e.t % 20 < 10);
+      if (this.boss) { const B = this.boss;
+        sprite(["..pppppppppp..", ".pbbpppppppbbp", "pppwwpppppwwpp", "pppppppppppppp", ".p.pp.pp.pp.p.", "p..p......p..p"], Math.round(B.x), Math.round(B.y), { p: PURPLE, b: BLUE, w: B.t % 30 < 15 ? WHITE : GOLD });
+        rect(1, 0, Math.round(62 * B.hp / B.max), 1, RED); }
+      for (const b of this.bul) { set(b.x, b.y, this.spread ? PURPLE : BLUE); set(b.x, b.y + 1, scale(BLUE, 0.4)); }
+      for (const b of this.ebul) set(b.x, b.y, this.t % 6 < 3 ? RED : GOLD);
+      for (const p of this.pow) { rect(p.x - 1, p.y - 1, 5, 7, p.k === "S" ? scale(PURPLE, 0.4) : scale(BLUE, 0.4)); text(p.k, p.x, p.y, p.k === "S" ? PURPLE : BLUE); }
+      for (const f of this.fx) add(f.x, f.y, f.c, f.life / 18);
+      if (this.state === "play" && (this.inv <= 0 || this.t % 6 < 3)) sprite(["..w..", ".bwb.", "bbpbb", "p...p"], Math.round(this.x), 27, { b: BLUE, w: WHITE, p: PURPLE });
+      text(this.score, 1, 1, WHITE);
+      for (let i = 0; i < this.lives; i++) set(W - 2 - i * 2, 1, RED);
+      if (this.state === "ready") centered("TAP TO LAUNCH", 13, WHITE);
+      if (this.state === "over") panel([["GAME OVER", RED], ["SCORE " + this.score, WHITE], ["BEST " + best("shooter"), BLUE]]);
+      return `Wave ${this.wave} · score ${this.score} · ${"♥".repeat(this.lives)} · best ${best("shooter")}`;
+    },
+    burst(x, y, c) { for (let k = 0; k < 10; k++) { const a = rnd(0, 6.28), v = rnd(0.3, 1.2); this.fx.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, c, life: 18 }); } },
+    hurt() { this.lives--; this.inv = 90; this.burst(this.x + 2, 28, RED); boom(); haptic("error");
+      if (this.lives <= 0) { this.state = "over"; finish("shooter", this.score); } },
+  },
+
+  // ── pseudo-3D racer ──
+  racer: {
+    name: "🏁 Night Drive", tag: "NEW · 3D", desc: "beat the clock, dodge traffic", one: true,
+    hint: "Steer with your thumb (left/right of the pad), the phone's tilt, or your head. Hold two fingers to brake.",
+    init() { this.d = 0; this.v = 0; this.x = 0; this.curve = 0; this.sky = 0; this.time = 35; this.cp = 1500; this.state = "ready"; this.t = 0; this.cars = []; this.crash = 0; this.score = 0; },
+    curveAt(d) { return 0.9 * Math.sin(d * 0.0021) * Math.sin(d * 0.0007 + 1) + 0.4 * Math.sin(d * 0.0053); },
+    step() {
+      this.t++;
+      if (this.state !== "play") { if (tapped()) { if (this.state === "over") this.init(); this.state = "play"; sfx(330, 0.1); setTimeout(() => sfx(660, 0.2), 150); } }
+      else {
+        const brake = input.fingers.size >= 2 || input.keys.has("ArrowDown");
+        const tx = thumbX();
+        const st = tx != null ? clamp((tx - 0.5) * 2.4, -1, 1) : steer();
+        const vmax = 2.4;
+        if (this.crash > 0) { this.crash--; this.v *= 0.9; }
+        else this.v += brake ? -0.08 : (this.v < vmax ? 0.025 : 0);
+        this.v = clamp(this.v, 0, vmax);
+        this.curve += (this.curveAt(this.d) - this.curve) * 0.05;
+        this.x += st * 0.045 * (0.4 + this.v / vmax) - this.curve * this.v * 0.012;
+        if (Math.abs(this.x) > 1.0) this.v *= 0.95;            // on the grass
+        this.x = clamp(this.x, -1.6, 1.6);
+        this.d += this.v * 3; this.sky -= this.curve * this.v * 0.4;
+        this.time -= 1 / 30;
+        if (this.d >= this.cp) { this.cp += 1500; this.time += 18; sfx(990, 0.15, "triangle"); haptic("success"); }
+        if (this.t % 40 === 0 && this.cars.length < 5) this.cars.push({ d: this.d + 220, lane: rnd(-0.7, 0.7), v: rnd(1.0, 1.7), c: Math.random() < 0.5 ? RED : GOLD });
+        for (const c of this.cars) { c.d += c.v * 3; const rel = c.d - this.d; if (rel < 6 && rel > -2 && Math.abs(c.lane - this.x) < 0.32 && !this.crash) { this.crash = 25; this.v *= 0.3; boom(); haptic("error"); c.d -= 30; } }
+        this.cars = this.cars.filter(c => c.d - this.d > -10 && c.d - this.d < 400);
+        this.score = Math.floor(this.d / 10);
+        if (this.time <= 0) { this.time = 0; this.state = "over"; finish("racer", this.score); }
+      }
+      // sky, sun, skyline
+      const hor = 13;
+      for (let y = 0; y < hor; y++) { const c = mix([6, 2, 22], [70, 20, 90], y / hor); for (let x = 0; x < W; x++) set(x, y, c); }
+      disc(32 + ((this.sky * 0.3) % 64 + 64) % 64 - 32, 7, 4, [255, 120, 200]);
+      for (let y = 4; y < 11; y += 2) rect(0, y, W, 1, [70, 20, 90]);   // sun stripes
+      for (let x = 0; x < W; x++) { const wx = x - this.sky; const hgt = 2 + Math.floor((Math.sin(wx * 0.37) * 0.5 + 0.5) * 3 + (Math.sin(wx * 0.11) * 0.5 + 0.5) * 3);
+        for (let y = hor - hgt; y < hor; y++) set(x, y, [20, 10, 40]); if ((Math.floor(wx) * 7) % 5 === 0) set(x, hor - hgt + 1, GOLD); }
+      // road, one row at a time
+      const rows = H - hor;
+      for (let r = 0; r < rows; r++) {
+        const p = r / rows, y = hor + r;
+        const mid = 0.5 + this.curve * Math.pow(1 - p, 3) * 0.9 - this.x * p * 0.5;
+        const rw = (0.12 + p * 0.85) * 0.5, kerb = rw * 0.16;
+        const phase = Math.sin(18 * Math.pow(1 - p, 3) + this.d * 0.08);
+        const grass = phase > 0 ? [10, 40, 50] : [14, 30, 60];
+        const kc = phase > 0 ? PURPLE : WHITE, road = mix([18, 14, 36], [34, 28, 60], p);
+        for (let x = 0; x < W; x++) {
+          const u = x / W; let c = grass;
+          if (u > mid - rw - kerb && u < mid + rw + kerb) c = kc;
+          if (u > mid - rw && u < mid + rw) { c = road; if (phase > 0 && Math.abs(u - mid) < 0.012 + p * 0.01) c = BLUE; }
+          set(x, y, c);
+        }
+      }
+      // other cars, far first
+      for (const c of [...this.cars].sort((a, b) => b.d - a.d)) {
+        const rel = c.d - this.d; if (rel <= 0) continue;
+        const p = 1 - Math.cbrt(Math.min(1, rel / 220)); if (p <= 0.02) continue;
+        const y = hor + p * rows, mid = 0.5 + this.curve * Math.pow(1 - p, 3) * 0.9 - this.x * p * 0.5, rw = (0.12 + p * 0.85) * 0.5;
+        const cx = (mid + c.lane * rw) * W, w = Math.max(1, Math.round(7 * p)), h = Math.max(1, Math.round(4 * p));
+        rect(cx - w / 2, y - h, w, h, c.c); if (w > 3) { set(cx - w / 2, y - 1, RED); set(cx + w / 2 - 1, y - 1, RED); }
+      }
+      // my car
+      const shake = this.crash ? (this.t % 2) : 0;
+      sprite(["..bbbbb..", ".bwwwwwb.", "bbbbbbbbb", "r.p...p.r"], 27 + shake, 27, { b: BLUE, w: [200, 240, 255], p: PURPLE, r: RED });
+      text(Math.ceil(this.time), 1, 1, this.time < 6 && this.t % 10 < 5 ? RED : WHITE);
+      text(Math.round(this.v * 50), W - textW(Math.round(this.v * 50)) - 1, 1, BLUE);
+      if (this.state === "ready") centered("TAP TO GO", 18, WHITE);
+      if (this.state === "over") panel([["TIME UP", GOLD], [this.score + " M", WHITE], ["BEST " + best("racer"), BLUE]]);
+      return `${this.score} m · ${Math.ceil(this.time)} s left · best ${best("racer")} m`;
+    },
+  },
+
+  // ── platform runner ──
+  runner: {
+    name: "🐾 Fluff Run", tag: "NEW", desc: "jump, double jump, snack", one: true,
+    hint: "Tap to jump, tap again in the air to double jump. Snacks are worth 5!",
+    init() { this.snackN = 0; this.y = 22; this.v = 0; this.jumps = 0; this.obs = []; this.snacks = []; this.d = 0; this.sp = 0.8; this.score = 0; this.state = "ready"; this.t = 0; this.next = 40; },
+    step() {
+      this.t++;
+      const jump = tapped() || input.keys.has("ArrowUp");
+      if (input.keys.has("ArrowUp")) input.keys.delete("ArrowUp");
+      if (this.state !== "play") { if (jump) { if (this.state === "over") this.init(); this.state = "play"; } }
+      else {
+        if (jump && this.jumps < 2) { this.v = this.jumps ? -1.55 : -1.85; this.jumps++; sfx(this.jumps === 1 ? 520 : 780, 0.08, "triangle", 0.05, 300); }
+        this.v += 0.14; this.y += this.v;
+        if (this.y >= 22) { this.y = 22; this.v = 0; this.jumps = 0; }
+        this.sp = Math.min(2.0, 0.8 + this.d / 4000); this.d += this.sp;
+        if (--this.next <= 0) {
+          const kind = Math.random();
+          if (kind < 0.65) this.obs.push({ x: W, w: 2 + Math.floor(rnd(0, 3)), h: 2 + Math.floor(rnd(0, 4)), fly: false });
+          else this.obs.push({ x: W, w: 4, h: 2, fly: true, y: 14 + Math.floor(rnd(0, 4)) });
+          if (Math.random() < 0.6) this.snacks.push({ x: W + 12, y: 8 + Math.floor(rnd(0, 10)) });
+          this.next = Math.floor(rnd(28, 60) / this.sp * 1.2);
+        }
+        for (const o of this.obs) { o.x -= this.sp;
+          const oy = o.fly ? o.y : 27 - o.h, oh = o.h;
+          if (o.x < 13 && o.x + o.w > 8 && this.y + 5 > oy && this.y < oy + oh) { this.state = "over"; this.score = Math.floor(this.d / 10) + this.bonus(); finish("runner", this.score); } }
+        for (const s of this.snacks) { s.x -= this.sp; if (!s.got && Math.abs(s.x - 10) < 3 && Math.abs(s.y - (this.y + 2)) < 4) { s.got = true; this.snackN = (this.snackN || 0) + 1; sfx(1046, 0.08, "triangle"); sfx(1568, 0.1, "triangle", 0.03); } }
+        this.obs = this.obs.filter(o => o.x > -6); this.snacks = this.snacks.filter(s => s.x > -4 && !s.got);
+      }
+      // parallax: stars, far hills, near city, ground
+      clear([8, 4, 22]);
+      for (let k = 0; k < 18; k++) set((k * 37 - this.d * 0.05) % W + (k * 37 - this.d * 0.05 < 0 ? W : 0), (k * 13) % 12, [90, 80, 150]);
+      for (let x = 0; x < W; x++) { const hh = 6 + Math.sin((x + this.d * 0.15) * 0.08) * 3; for (let y = 27 - hh; y < 27; y++) set(x, y, [36, 18, 64]); }
+      for (let x = 0; x < W; x++) { const bx = Math.floor((x + this.d * 0.4) / 6); const hh = 3 + ((bx * 7919) % 7);
+        for (let y = 27 - hh; y < 27; y++) set(x, y, [18, 26, 52]); if ((x + Math.floor(this.d * 0.4)) % 6 === 2 && hh > 5 && (bx % 3)) set(x, 27 - hh + 2, GOLD); }
+      rect(0, 27, W, 5, [24, 16, 44]); for (let x = 0; x < W; x++) if ((x + Math.floor(this.d)) % 8 < 1) set(x, 27, PURPLE);
+      for (const o of this.obs) { if (o.fly) { sprite(["r..r", "rrrr"], Math.round(o.x), o.y, { r: RED }, this.t % 10 < 5); } else rect(o.x, 27 - o.h, o.w, o.h, [255, 120, 60]); }
+      for (const s of this.snacks) sprite([".g.", "ggg", ".g."], Math.round(s.x) - 1, s.y - 1, { g: GOLD });
+      // the critter: ears, fluffy tail, running legs
+      const run = this.state === "play" && this.y >= 22 ? Math.floor(this.t / 4) % 2 : 2;
+      sprite(["b...b.", "bbbbb.", "bwbwbp", "bbbbbp", run === 0 ? "b...b." : run === 1 ? ".b.b.." : "b.b..."], 8, Math.round(this.y), { b: BLUE, w: [10, 10, 30], p: PURPLE });
+      const sc = Math.floor(this.d / 10) + this.bonus();
+      text(sc, 1, 1, WHITE);
+      if (this.state === "ready") centered("TAP TO RUN", 12, WHITE);
+      if (this.state === "over") panel([["OOF!", RED], ["SCORE " + this.score, WHITE], ["BEST " + best("runner"), BLUE]]);
+      return `Score ${this.state === "over" ? this.score : sc} · snacks ${this.snackN || 0} · best ${best("runner")}`;
+    },
+    bonus() { return (this.snackN || 0) * 5; },
+  },
+
+  // ── rocks ──
+  rocks: {
+    name: "☄️ Rocks", tag: "NEW", desc: "turn, thrust, blast", one: true, stick: true,
+    hint: "Drag to turn (left/right) and thrust (up). It fires by itself. Quick tap to warp out of trouble.",
+    init() { this.x = 32; this.y = 16; this.vx = 0; this.vy = 0; this.a = -Math.PI / 2; this.b = []; this.r = []; this.fx = []; this.score = 0; this.lives = 3; this.lv = 0; this.inv = 60; this.state = "ready"; this.t = 0; this.wave(); },
+    wave() { this.lv++; for (let i = 0; i < 2 + this.lv; i++) { const a = rnd(0, 6.28); this.r.push({ x: 32 + Math.cos(a) * 30, y: 16 + Math.sin(a) * 16, vx: rnd(-0.3, 0.3), vy: rnd(-0.25, 0.25), s: 3 }); } },
+    wrap(o) { o.x = (o.x + W) % W; o.y = (o.y + H) % H; },
+    step() {
+      this.t++;
+      if (this.state !== "play") { if (tapped()) { if (this.state === "over") this.init(); this.state = "play"; } }
+      else {
+        const s = stick();
+        this.a += s.x * 0.12;
+        if (s.y < -0.2) { this.vx += Math.cos(this.a) * 0.04 * -s.y; this.vy += Math.sin(this.a) * 0.04 * -s.y; if (this.t % 3 === 0) this.fx.push({ x: this.x - Math.cos(this.a) * 2, y: this.y - Math.sin(this.a) * 2, vx: -Math.cos(this.a) * 0.5, vy: -Math.sin(this.a) * 0.5, c: PURPLE, life: 8 }); }
+        this.vx *= 0.985; this.vy *= 0.985; this.x += this.vx; this.y += this.vy; this.wrap(this);
+        if (input.quick) { this.x = rnd(4, 60); this.y = rnd(4, 28); this.vx = this.vy = 0; this.inv = 40; sfx(200, 0.2, "sine", 0.05, 800); }
+        if (this.t % 9 === 0) { this.b.push({ x: this.x, y: this.y, vx: Math.cos(this.a) * 1.4 + this.vx, vy: Math.sin(this.a) * 1.4 + this.vy, life: 34 }); sfx(1500, 0.025, "square", 0.015, -700); }
+        if (this.inv > 0) this.inv--;
+        for (const b of this.b) { b.x += b.vx; b.y += b.vy; b.life--; this.wrap(b); }
+        for (const r of this.r) { r.x += r.vx; r.y += r.vy; this.wrap(r); }
+        const R = s => s === 3 ? 4.5 : s === 2 ? 2.6 : 1.3, dist = (a, b) => { const dx = Math.min(Math.abs(a.x - b.x), W - Math.abs(a.x - b.x)), dy = Math.min(Math.abs(a.y - b.y), H - Math.abs(a.y - b.y)); return Math.hypot(dx, dy); };
+        const born = [];
+        for (const b of this.b) for (const r of this.r) if (!r.dead && b.life > 0 && dist(b, r) < R(r.s) + 0.5) {
+          b.life = 0; r.dead = true; this.score += [0, 100, 50, 20][r.s];
+          for (let k = 0; k < 8; k++) { const a = rnd(0, 6.28); this.fx.push({ x: r.x, y: r.y, vx: Math.cos(a) * rnd(0.2, 0.9), vy: Math.sin(a) * rnd(0.2, 0.9), c: [200, 180, 255], life: 16 }); }
+          sfx(220 - r.s * 40, 0.12, "sawtooth", 0.04, -100);
+          if (r.s > 1) for (let k = 0; k < 2; k++) born.push({ x: r.x, y: r.y, vx: r.vx + rnd(-0.5, 0.5), vy: r.vy + rnd(-0.4, 0.4), s: r.s - 1 });
+        }
+        this.r = this.r.filter(r => !r.dead).concat(born); this.b = this.b.filter(b => b.life > 0);
+        if (this.inv <= 0) for (const r of this.r) if (dist(this, r) < R(r.s) + 1) { this.lives--; this.inv = 90; boom(); haptic("error"); this.vx = this.vy = 0;
+          if (this.lives <= 0) { this.state = "over"; finish("rocks", this.score); } break; }
+        if (!this.r.length) { this.wave(); sfx(660, 0.12, "triangle"); }
+      }
+      for (const f of this.fx) { f.x += f.vx; f.y += f.vy; f.life--; } this.fx = this.fx.filter(f => f.life > 0);
+      clear([3, 2, 10]);
+      for (let k = 0; k < 20; k++) set((k * 29) % W, (k * 17) % H, [40, 36, 80]);
+      for (const r of this.r) { const rr = r.s === 3 ? 4.5 : r.s === 2 ? 2.6 : 1.3; ring(r.x, r.y, rr, r.s === 3 ? PURPLE : r.s === 2 ? [170, 140, 255] : BLUE); }
+      for (const b of this.b) set(b.x, b.y, WHITE);
+      for (const f of this.fx) add(f.x, f.y, f.c, f.life / 16);
+      if (this.state === "play" && (this.inv <= 0 || this.t % 6 < 3)) {
+        const c = Math.cos(this.a), s = Math.sin(this.a);
+        line(this.x + c * 3, this.y + s * 3, this.x - c * 2 - s * 2, this.y - s * 2 + c * 2, BLUE);
+        line(this.x + c * 3, this.y + s * 3, this.x - c * 2 + s * 2, this.y - s * 2 - c * 2, BLUE);
+        line(this.x - c * 2 - s * 2, this.y - s * 2 + c * 2, this.x - c * 2 + s * 2, this.y - s * 2 - c * 2, BLUE);
+      }
+      text(this.score, 1, 1, WHITE); for (let i = 0; i < this.lives; i++) set(W - 2 - i * 2, 1, RED);
+      if (this.state === "ready") centered("TAP TO START", 13, WHITE);
+      if (this.state === "over") panel([["GAME OVER", RED], ["SCORE " + this.score, WHITE], ["BEST " + best("rocks"), BLUE]]);
+      return `Wave ${this.lv} · score ${this.score} · best ${best("rocks")}`;
+    },
+  },
+
+  // ── the originals ──
+  flappy: {
+    name: "🐦 Flappy", desc: "tap to flap", one: true, hint: "Tap to flap",
+    init() { this.y = 14; this.v = 0; this.pipes = []; this.t = 0; this.score = 0; this.state = "ready"; },
+    step() {
+      const flap = tapped() || input.keys.has("ArrowUp");
+      if (this.state !== "play") { if (flap) { if (this.state === "over") this.init(); this.state = "play"; this.v = -1.25; } }
+      else {
+        if (flap) { this.v = -1.25; sfx(700, 0.05, "triangle", 0.03, 200); }
+        this.v = Math.min(1.6, this.v + 0.13); this.y += this.v; this.t++;
+        const speed = 0.6 + Math.min(0.6, this.score * 0.03);
+        if (this.t % Math.round(30 / speed) === 0) this.pipes.push({ x: W, gap: 5 + Math.floor(Math.random() * 15), passed: false });
+        for (const p of this.pipes) {
+          p.x -= speed;
+          if (!p.passed && p.x + 3 < 12) { p.passed = true; this.score++; sfx(1200, 0.05, "square", 0.02); }
+          if (p.x < 14 && p.x + 4 > 11 && (this.y < p.gap || this.y + 2 > p.gap + 11)) this.over();
+        }
+        this.pipes = this.pipes.filter(p => p.x > -5);
+        if (this.y > H - 2 || this.y < -2) this.over();
+      }
+      clear([6, 4, 22]);
+      for (const p of this.pipes) { rect(p.x, 0, 4, p.gap, PURPLE); rect(p.x, p.gap + 11, 4, H, PURPLE); rect(p.x, p.gap - 1, 4, 1, BLUE); rect(p.x, p.gap + 11, 4, 1, BLUE); }
+      rect(12, this.y, 2, 2, GOLD); set(13, this.y, WHITE);
+      text(this.score, 2, 1, WHITE);
+      if (this.state === "ready") centered("TAP!", 13, WHITE);
+      if (this.state === "over") panel([["SCORE " + this.score, WHITE], ["BEST " + best("flappy"), BLUE]]);
+      return `Score ${this.score} · best ${best("flappy")}`;
+    },
+    over() { this.state = "over"; finish("flappy", this.score); },
+  },
+
+  pong: {
+    name: "🏓 Pong", desc: "1 or 2 players", hint: "Drag up and down. Left side: you. Right side: a friend (or the computer if nobody's there).",
+    init() { this.l = 12; this.r = 12; this.sl = 0; this.sr = 0; this.serve(1); this.cpu = true; this.win = ""; this.idle = 0; },
+    serve(dir) { this.bx = 32; this.by = 16; this.vx = 0.7 * dir; this.vy = (Math.random() - 0.5) * 0.9; this.wait = 25; },
+    step() {
+      const fl = fingerOn("l"), fr = fingerOn("r");
+      if (fr) { this.cpu = false; this.idle = 0; } else if (++this.idle > 150) this.cpu = true;
+      if (this.win) { if (tapped()) this.init(); }
+      else {
+        if (fl) this.l = fl.y * (H - 7); if (input.keys.has("w")) this.l -= 1; if (input.keys.has("s")) this.l += 1;
+        if (ctl !== "touch") this.l += stick().y * 1.2;
+        if (fr) this.r = fr.y * (H - 7); if (input.keys.has("ArrowUp")) this.r -= 1; if (input.keys.has("ArrowDown")) this.r += 1;
+        if (this.cpu) this.r += Math.max(-0.55, Math.min(0.55, this.by - 3.5 - this.r));
+        this.l = Math.max(0, Math.min(H - 7, this.l)); this.r = Math.max(0, Math.min(H - 7, this.r));
+        if (this.wait > 0) this.wait--;
+        else {
+          this.bx += this.vx; this.by += this.vy;
+          if (this.by < 0 || this.by > H - 1) { this.vy = -this.vy; this.by = Math.max(0, Math.min(H - 1, this.by)); }
+          if (this.bx < 3 && this.bx > 1 && this.by > this.l - 1 && this.by < this.l + 8) { this.vx = Math.abs(this.vx) * 1.06; this.vy += (this.by - this.l - 3.5) * 0.12; sfx(440, 0.04); }
+          if (this.bx > 60 && this.bx < 62 && this.by > this.r - 1 && this.by < this.r + 8) { this.vx = -Math.abs(this.vx) * 1.06; this.vy += (this.by - this.r - 3.5) * 0.12; sfx(520, 0.04); }
+          this.vx = Math.max(-2, Math.min(2, this.vx));
+          if (this.bx < 0) { this.sr++; this.serve(-1); haptic("error"); sfx(150, 0.15); }
+          if (this.bx > W) { this.sl++; this.serve(1); haptic("success"); sfx(880, 0.1, "triangle"); }
+          if (this.sl >= 7 || this.sr >= 7) this.win = this.sl >= 7 ? "LEFT WINS" : (this.cpu ? "CPU WINS" : "RIGHT WINS");
+        }
+      }
+      clear();
+      for (let y = 0; y < H; y += 3) set(32, y, [50, 40, 80]);
+      rect(1, this.l, 1, 7, BLUE); rect(62, this.r, 1, 7, this.cpu ? [255, 120, 80] : PURPLE);
+      if (!this.win) set(this.bx, this.by, WHITE);
+      text(this.sl, 24, 1, BLUE); text(this.sr, 37, 1, PURPLE);
+      if (this.win) { centered(this.win, 13, WHITE); centered("TAP", 20, DIM); }
+      return this.cpu ? `You ${this.sl} : ${this.sr} CPU · a 2nd player takes over by touching the right side` : `Left ${this.sl} : ${this.sr} Right`;
+    },
+  },
+
+  dodge: {
+    name: "🌧 Dodge", desc: "slide out of the way", one: true, hint: "Slide your finger left and right to dodge (or tilt / your head)",
+    init() { this.x = 30; this.rocks = []; this.t = 0; this.score = 0; this.state = "ready"; },
+    step() {
+      if (this.state !== "play") { if (tapped()) { if (this.state === "over") this.init(); this.state = "play"; } }
+      else {
+        const tx = thumbX();
+        if (tx != null) this.x += (tx * (W - 3) - this.x) * 0.5; else this.x += steer() * 1.4;
+        this.x = Math.max(0, Math.min(W - 3, this.x));
+        this.t++;
+        const rate = Math.max(3, 12 - Math.floor(this.t / 150));
+        if (this.t % rate === 0) this.rocks.push({ x: Math.random() * (W - 2), y: -2, v: 0.4 + Math.random() * 0.4 + this.t / 3000, s: Math.random() < 0.2 ? 3 : 2, h: 180 + Math.random() * 120 });
+        for (const r of this.rocks) {
+          r.y += r.v;
+          if (r.y + r.s > H - 3 && r.y < H - 1 && r.x + r.s > this.x && r.x < this.x + 3) { this.state = "over"; finish("dodge", this.score); }
+        }
+        this.rocks = this.rocks.filter(r => r.y < H);
+        if (this.t % 10 === 0) this.score++;
+      }
+      clear([6, 2, 16]);
+      for (const r of this.rocks) rect(r.x, r.y, r.s, r.s, hsv(r.h, 0.7, 1));
+      rect(this.x, H - 3, 3, 2, BLUE); set(this.x + 1, H - 4, WHITE);
+      text(this.score, 2, 1, WHITE);
+      if (this.state === "ready") centered("TAP!", 13, WHITE);
+      if (this.state === "over") panel([["SCORE " + this.score, WHITE], ["BEST " + best("dodge"), BLUE]]);
+      return `Score ${this.score} · best ${best("dodge")}`;
+    },
+  },
+
+  duel: {
+    name: "⚡ Reaction duel", desc: "2 players, fastest tap", hint: "Two players, one side each. Wait for GREEN, then tap your side first. Tap too early and you lose the round!",
+    init() { this.a = 0; this.b = 0; this.next(); this.msg = ""; },
+    next() { this.state = "wait"; this.go = 40 + Math.floor(Math.random() * 110); this.t = 0; },
+    step() {
+      this.t++;
+      const la = tapped("l"), lb = tapped("r");
+      if (this.state === "wait") {
+        if (la || lb) { this.round(la ? "b" : "a", "TOO EARLY"); }
+        else if (this.t >= this.go) { this.state = "go"; this.t = 0; haptic("light"); sfx(880, 0.15, "square", 0.04); }
+      } else if (this.state === "go") {
+        if (la || lb) this.round(la ? "a" : "b", "");
+      } else if (this.state === "result") {
+        if (this.t > 60) { if (this.a >= 3 || this.b >= 3) { this.state = "done"; } else this.next(); }
+      } else if (this.state === "done") {
+        if (la || lb) this.init();
+      }
+      if (this.state === "wait") clear([70, 0, 30]);
+      else if (this.state === "go") clear([0, 160, 90]);
+      else clear();
+      if (this.state === "result" || this.state === "done") {
+        const left = this.winner === "a";
+        rect(left ? 0 : 32, 0, 32, H, left ? [10, 50, 70] : [50, 20, 70]);
+        if (this.state === "done") centered((this.a > this.b ? "LEFT" : "RIGHT") + " WINS!", 13, WHITE);
+        else { centered(this.msg || (left ? "< LEFT" : "RIGHT >"), 10, WHITE); }
+      }
+      if (this.state === "wait") centered("WAIT...", 13, [255, 200, 220]);
+      if (this.state === "go") centered("GO!", 13, WHITE);
+      text(this.a, 2, 26, BLUE); text(this.b, 59, 26, PURPLE);
+      return `Left ${this.a} : ${this.b} Right · first to 3`;
+    },
+    round(w, msg) { this.winner = w; if (w === "a") this.a++; else this.b++; this.msg = msg; this.state = "result"; this.t = 0; haptic("success"); sfx(msg ? 200 : 660, 0.15, msg ? "sawtooth" : "triangle"); },
+  },
+
+  simon: {
+    name: "🎵 Simon", desc: "copy the colours", one: true, hint: "Watch the colours, then tap the same corners in order",
+    init() { this.seq = [rnd4()]; this.i = 0; this.state = "show"; this.t = 0; this.lit = -1; },
+    step() {
+      this.t++;
+      const NOTES = [330, 392, 494, 587];
+      if (this.state === "show") {
+        const k = Math.floor(this.t / 18), on = this.t % 18 < 12;
+        if (k >= this.seq.length) { this.state = "input"; this.i = 0; this.lit = -1; }
+        else { const was = this.lit; this.lit = on ? this.seq[k] : -1; if (this.lit >= 0 && was !== this.lit) sfx(NOTES[this.lit], 0.3, "triangle", 0.05); }
+      } else if (this.state === "input") {
+        const tp = input.taps.shift();
+        if (tp) {
+          const q = (tp.x < 0.5 ? 0 : 1) + (tp.y < 0.5 ? 0 : 2);
+          this.lit = q; this.litT = this.t; sfx(NOTES[q], 0.25, "triangle", 0.05);
+          if (q !== this.seq[this.i]) { this.state = "over"; finish("simon", this.seq.length - 1); }
+          else if (++this.i >= this.seq.length) { this.seq.push(rnd4()); this.state = "pause"; this.t = 0; haptic("success"); }
+        }
+        if (this.t - (this.litT || 0) > 8) this.lit = -1;
+      } else if (this.state === "pause") { if (this.t > 25) { this.state = "show"; this.t = 0; } }
+      else if (this.state === "over") { if (tapped()) this.init(); }
+      const C = [[230, 40, 90], [60, 220, 150], BLUE, PURPLE];
+      clear();
+      for (let q = 0; q < 4; q++) { const c = C[q].map(v => q === this.lit ? v : v / 6); rect((q % 2) * 32, Math.floor(q / 2) * 16, 31, 15, c); }
+      if (this.state === "over") panel([["SCORE " + (this.seq.length - 1), WHITE], ["BEST " + best("simon"), BLUE]]);
+      return this.state === "input" ? `Your turn: ${this.i}/${this.seq.length}` : this.state === "over" ? `Score ${this.seq.length - 1} · best ${best("simon")}` : "Watch…";
+    },
+  },
+};
+function rnd4() { return Math.floor(Math.random() * 4); }
+
+// ───────── loop and sending ─────────
+let armed = false, game = null, gameId = "", onVisor = true, sending = false, nextFrame = null, lastSend = 0;
+function sendFrame() {
+  if (!onVisor || !armed) return;      // nothing goes to the visor until you touch a game
+  const now = performance.now(); if (now - lastSend < 45) return;     // ~22 fps is plenty for the panels
+  lastSend = now;
+  if (isNative) { let s = ""; for (let i = 0; i < px.length; i++) s += String.fromCharCode(px[i]); native({ frame: btoa(s) }); return; }
+  const data = px.slice();
+  if (sending) { nextFrame = data; return; }
+  const go = d => { sending = true;
+    fetch("/api/live", { method: "POST", body: d }).catch(() => {}).finally(() => { sending = false; if (nextFrame) { const n = nextFrame; nextFrame = null; go(n); } }); };
+  go(data);
+}
+function stopVisor() {
+  if (isNative) native({ frameEnd: true });
+  fetch("/api/media/stop", { method: "POST", body: "{}" }).catch(() => {});
+}
+function pick(id) {
+  game = GAMES[id]; gameId = id; game.init(); input.taps = [];
+  $$("[data-game]").forEach(b => b.classList.toggle("sel", b.dataset.game === id));
+  pad.classList.toggle("one", !!game.one);
+  $("#padL").textContent = game.one ? game.hint : (id === "duel" ? "LEFT player" : "You");
+  $("#padR").textContent = id === "duel" ? "RIGHT player" : "Friend";
+  localStorage.setItem("lastGame", id);
+  info(game.hint);
+}
+$("#list").innerHTML = Object.entries(GAMES).map(([k, v]) =>
+  `<button data-game="${k}">${v.tag ? `<span class="tag">${v.tag}</span>` : ""}<span>${v.name}</span><small>${v.desc || ""}${best(k) ? ` · best ${best(k)}` : ""}</small></button>`).join("");
+$("#list").onclick = e => { const b = e.target.closest("[data-game]"); if (b) { unlockAudio(); armed = true; pick(b.dataset.game); } };
+$("#visorBtn").onclick = () => { onVisor = !onVisor; $("#visorBtn").classList.toggle("sel", onVisor); if (!onVisor) stopVisor(); };
+document.addEventListener("visibilitychange", () => { if (document.hidden) stopVisor(); });
+addEventListener("pagehide", stopVisor);
+
+let lastInfo = 0;
+setInterval(() => {
+  if (!game) { clear([8, 4, 22]); centered("GAMES", 8, BLUE); centered("PICK ONE", 17, PURPLE); }
+  else { let msg = ""; try { msg = game.step(); } catch (e) { console.error(e); msg = "Oops: " + e.message; }
+    input.taps.length = 0; input.quick = 0;      // a tap counts for one frame only
+    if (performance.now() - lastInfo > 250) { lastInfo = performance.now(); info(msg); } }
+  for (let i = 0, j = 0; i < px.length; i += 3, j += 4) { img.data[j] = px[i]; img.data[j + 1] = px[i + 1]; img.data[j + 2] = px[i + 2]; img.data[j + 3] = 255; }
+  g.putImageData(img, 0, 0);
+  if (game && !document.hidden) { sendFrame(); $("#livePill").textContent = onVisor ? "on visor" : "preview"; $("#livePill").className = "pill" + (onVisor ? " on" : ""); }
+}, 1000 / 30);
+if (GAMES[localStorage.getItem("lastGame")]) pick(localStorage.getItem("lastGame"));
+</script>
+</body>
+</html>

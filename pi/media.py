@@ -31,6 +31,10 @@ try:
     from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps, ImageSequence
 except ImportError:  # the page still works for live frames; conversions report the error
     Image = None
+try:
+    import numpy as np  # optional (install.sh adds it): light-correct scaling, vibrance, video steadying
+except ImportError:
+    np = None
 
 W, H = 64, 32
 FRAME_BYTES = W * H * 3
@@ -110,13 +114,46 @@ def orient_frame(rgb, orient, fit="fit"):
 
 
 # ── making 64x32 look good on LEDs ──
-# Shrinking a picture to 64x32 averages neighbouring colours together, which makes it look
-# washed out and soft on the panels. "Enhance" (on by default) puts some of that back:
-# a little more saturation and contrast, a light sharpen, near-black pushed to real black
-# (dim noise glows on LEDs), and an ordered dither so gradients don't band when the frame is
-# cut down to RGB565 for the ESP. Pixel art (small sources) is scaled with hard edges instead.
+# Shrinking a picture to 64x32 throws away almost everything, so how it is shrunk matters:
+# - Scaling is done in linear light (with numpy): averaging the brightness the LEDs actually emit
+#   instead of the sRGB numbers keeps small bright details (eyes, stars, text, edges) bright, where
+#   plain scaling greys them out into mush.
+# - "Enhance" (on by default) then puts back what the shrink costs: vibrance (dull colours get more
+#   saturation than already-strong ones, so skin doesn't go orange), a little contrast, a light
+#   sharpen, near-black pushed to real black (dim noise glows on LEDs), and an ordered dither so
+#   gradients don't band when the frame is cut down to RGB565 for the ESP.
+# - Video is steadied: pixels that barely change between frames are blended with the last frame,
+#   which stops the shimmer that 64x32 scaling and the dither cause on still parts of a scene.
+# Pixel art (small sources) is scaled with hard edges and no sharpening.
 _BAYER4 = ((0, 8, 2, 10), (12, 4, 14, 6), (3, 11, 1, 9), (15, 7, 13, 5))
 _DITHER = None
+SS = 4                          # supersampling: scale to 4x the target, then average in linear light
+
+if np is not None:
+    _LIN = ((np.arange(256) / 255.0 + 0.055) / 1.055) ** 2.4
+    _LIN = np.where(np.arange(256) <= 10, np.arange(256) / 255.0 / 12.92, _LIN).astype(np.float32)
+    _t = np.linspace(0, 1, 4096)
+    _SRGB = np.clip(np.where(_t <= 0.0031308, _t * 12.92, 1.055 * _t ** (1 / 2.4) - 0.055) * 255 + 0.5, 0, 255).astype(np.uint8)
+    del _t
+
+
+def _box_linear(arr, w, h):
+    """uint8 (h*k, w*k, 3) -> uint8 (h, w, 3), averaged in linear light."""
+    kh, kw = arr.shape[0] // h, arr.shape[1] // w
+    lin = _LIN[arr[:kh * h, :kw * w]]
+    lin = lin.reshape(h, kh, w, kw, 3).mean(axis=(1, 3))
+    return _SRGB[(lin * 4095 + 0.5).astype(np.int32)]
+
+
+def _resize(im, size, pixel_art=False):
+    """Pillow image -> exactly `size`, the best way available."""
+    w, h = size
+    if pixel_art:
+        return im.resize(size, Image.NEAREST)
+    if np is None:
+        return im.resize(size, Image.LANCZOS)
+    big = im.resize((w * SS, h * SS), Image.LANCZOS, reducing_gap=3.0)
+    return Image.fromarray(_box_linear(np.asarray(big, dtype=np.uint8), w, h), "RGB")
 
 
 def _dither_pattern():
@@ -132,11 +169,24 @@ def _dither_pattern():
 _BLACK_LUT = [0 if v < 8 else v for v in range(256)] * 3
 
 
+def _vibrance(im):
+    """Saturation boost that favours dull colours (1.55x for greyish ones, 1.15x for strong ones)."""
+    if np is None:
+        return ImageEnhance.Color(im).enhance(1.3)
+    a = np.asarray(im, dtype=np.float32)
+    mx, mn = a.max(axis=2, keepdims=True), a.min(axis=2, keepdims=True)
+    sat = (mx - mn) / np.maximum(mx, 1.0)
+    luma = a @ np.array([0.299, 0.587, 0.114], np.float32)
+    f = 1.15 + 0.4 * (1.0 - sat)
+    out = luma[..., None] + (a - luma[..., None]) * f
+    return Image.fromarray(np.clip(out + 0.5, 0, 255).astype(np.uint8), "RGB")
+
+
 def finish_frame(im, enhance=True, pixel_art=False):
     """Final touch for a 64x32 RGB frame (PIL image)."""
     if not enhance:
         return im
-    im = ImageEnhance.Color(im).enhance(1.3)
+    im = _vibrance(im)
     im = ImageEnhance.Contrast(im).enhance(1.08)
     if not pixel_art:
         im = im.filter(ImageFilter.UnsharpMask(radius=1, percent=60, threshold=2))
@@ -160,17 +210,22 @@ def _fit_image(im, fit, orient=None):
     im = Image.alpha_composite(bg, im).convert("RGB")
     if orient:
         im = _orient_img(im, orient)
-    # Small sources (sprites, pixel art, emoji) keep hard pixel edges; photos get Lanczos.
+    # Small sources (sprites, pixel art, emoji) keep hard pixel edges; photos are scaled smoothly.
     pixel_art = im.width <= 2 * W and im.height <= 2 * H
-    rs = Image.NEAREST if pixel_art else Image.LANCZOS
     if fit == "stretch":
-        out = im.resize((W, H), rs)
+        out = _resize(im, (W, H), pixel_art)
     elif fit == "fill":
-        out = ImageOps.fit(im, (W, H), rs)
+        # crop the middle to the panel's 2:1 shape, then scale
+        scale = max(W / im.width, H / im.height)
+        cw, ch = min(im.width, round(W / scale)), min(im.height, round(H / scale))
+        left, top = (im.width - cw) // 2, (im.height - ch) // 2
+        out = _resize(im.crop((left, top, left + cw, top + ch)), (W, H), pixel_art)
     else:
-        im = ImageOps.contain(im, (W, H), rs)
+        scale = min(W / im.width, H / im.height)
+        size = (max(1, min(W, round(im.width * scale))), max(1, min(H, round(im.height * scale))))
+        small = _resize(im, size, pixel_art)
         out = Image.new("RGB", (W, H))
-        out.paste(im, ((W - im.width) // 2, (H - im.height) // 2))
+        out.paste(small, ((W - small.width) // 2, (H - small.height) // 2))
     return finish_frame(out, _enhance_of(orient), pixel_art)
 
 
@@ -188,37 +243,64 @@ def image_frames(path, fit="fit", orient=None):
     return frames
 
 
-def _ffmpeg_filter(fit, fps, orient=None):
+def _ffmpeg_filter(fit, fps, orient=None, k=1):
+    """ffmpeg filter chain to a (k*W)x(k*H) frame; k > 1 when numpy averages it down afterwards."""
     rot, mirror = (orient or (0, False))[:2]
     pre = ["hflip"] if mirror else []
     pre += {90: ["transpose=1"], 180: ["hflip", "vflip"], 270: ["transpose=2"]}.get(rot, [])
+    w, h = W * k, H * k
+    flags = "lanczos" if k > 1 else "area"
     if fit == "stretch":
-        scale = f"scale={W}:{H}:flags=area"
+        scale = f"scale={w}:{h}:flags={flags}"
     elif fit == "fill":
-        scale = f"scale={W}:{H}:force_original_aspect_ratio=increase:flags=area,crop={W}:{H}"
+        scale = f"scale={w}:{h}:force_original_aspect_ratio=increase:flags={flags},crop={w}:{h}"
     else:
-        scale = f"scale={W}:{H}:force_original_aspect_ratio=decrease:flags=area,pad={W}:{H}:(ow-iw)/2:(oh-ih)/2"
-    return ",".join([f"fps={fps}"] + pre + [scale])
+        # keep the letterbox a whole number of supersampled pixels so it lands on panel pixels
+        scale = (f"scale={w}:{h}:force_original_aspect_ratio=decrease:flags={flags},"
+                 f"scale=trunc(iw/{k})*{k}:trunc(ih/{k})*{k},pad={w}:{h}:trunc((ow-iw)/{2 * k})*{k}:trunc((oh-ih)/{2 * k})*{k}")
+    return ",".join([f"fps={fps}"] + pre + [scale, "format=rgb24"])
+
+
+class _Steady:
+    """Blends pixels that barely changed with the previous frame: no shimmer on still parts, motion stays sharp."""
+
+    def __init__(self, threshold=10.0):
+        self.prev = None
+        self.th = threshold
+
+    def __call__(self, frame):
+        cur = frame.astype(np.float32)
+        if self.prev is not None:
+            still = np.abs(cur - self.prev).max(axis=2, keepdims=True) < self.th
+            cur = np.where(still, (cur + self.prev) * 0.5, cur)
+        self.prev = cur
+        return np.clip(cur + 0.5, 0, 255).astype(np.uint8)
 
 
 def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False, orient=None):
     """Yields 64x32 RGB24 frames decoded by ffmpeg."""
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg is not installed (re-run install.sh)")
+    k = 3 if np is not None else 1          # 3x (not 4x) for video: the Pi Zero does this 20 times a second
+    fb = FRAME_BYTES * k * k
     # Low priority: decoding must not starve the bridge (serial link, page) on the Zero 2 W's 4 cores.
     cmd = (["nice", "-n", "10"] if shutil.which("nice") else []) + ["ffmpeg", "-loglevel", "error", "-nostdin"]
     if realtime:
         cmd += ["-re"]
-    cmd += ["-i", path, "-an", "-sn", "-vf", _ffmpeg_filter(fit, fps, orient), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
+    cmd += ["-i", path, "-an", "-sn", "-vf", _ffmpeg_filter(fit, fps, orient, k), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     count = 0
     enhance = _enhance_of(orient)
+    steady = _Steady() if np is not None else None
     try:
         while limit is None or count < limit:
-            data = proc.stdout.read(FRAME_BYTES)
-            if len(data) < FRAME_BYTES:
+            data = proc.stdout.read(fb)
+            if len(data) < fb:
                 break
             count += 1
+            if k > 1:
+                small = _box_linear(np.frombuffer(data, np.uint8).reshape(H * k, W * k, 3), W, H)
+                data = steady(small).tobytes()
             yield finish_bytes(data, enhance)
     finally:
         proc.kill()

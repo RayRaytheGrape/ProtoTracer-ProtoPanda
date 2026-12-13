@@ -27,7 +27,9 @@ apt-get install -y -q dump1090-mutability || echo "   no dump1090 package; the p
 systemctl disable --now dump1090-mutability 2>/dev/null || true   # the bridge starts it only when you pick Planes
 
 echo "== 3. Python packages"
-"$APP/venv/bin/pip" install -q --disable-pip-version-check numpy "pyrtlsdr<0.3" || echo "!! pip install failed"
+# pyrtlsdr imports pkg_resources, which setuptools 81 removed: without it the radio silently fell back
+# to demo signals (beeping on every frequency).
+"$APP/venv/bin/pip" install -q --disable-pip-version-check numpy "pyrtlsdr<0.3" "setuptools<81" || echo "!! pip install failed"
 
 echo "== 4. App files"
 cp "$SRC/protopanda_sdr.py" "$APP/"

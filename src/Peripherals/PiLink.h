@@ -26,6 +26,10 @@
 // right now, so the gyro carries on alone from the last good heading.
 //   {"op":"media.stream","name":"cat.gif"} and the other media.* ops (see Media/MediaService.h)
 //   {"cmd":"download"}                    reboot into the ROM bootloader so the Pi can run esptool
+//   {"cmd":"oled","on":true,"ms":200}     mirror the OLED to the Pi for the next 15 s, a frame at most every
+//                                        "ms" (100..1000): #PP {"type":"oled","w":128,"h":64,"scr":"home","d":"<base64>"}
+//                                        d = 1 bit per pixel, rows top to bottom, MSB = leftmost pixel. Silent
+//                                        (one reply, no status line), the page repeats it every few seconds.
 // Replies and status are single lines starting with "#PP " followed by JSON, so the Pi can
 // pick them out of the normal log. A status line is also sent when something changes.
 //
@@ -42,6 +46,7 @@
 
 #include <Arduino.h>
 #include <ArduinoJson.h>
+#include <algorithm>
 #include <esp_heap_caps.h>
 #include <soc/rtc_cntl_reg.h>
 #include <Update.h>
@@ -169,10 +174,138 @@ namespace PiRx
     }
 }
 
+extern bool gColoredPreview;                // main.cpp: true on a colour UnitLCD
+
 namespace PiLink
 {
     inline char *out = nullptr;               // PSRAM line buffer
     constexpr size_t kOutSize = 1024;
+
+    // OLED mirror (see {"cmd":"oled"} above). Reads the panel's own frame buffer back after each drawn frame.
+    // Not on a UnitLCD: reading it back goes over its I2C relay and would stall the frame.
+    namespace Mirror
+    {
+        constexpr int kMaxW = 128, kMaxH = 128;
+        constexpr size_t kBits = kMaxW * kMaxH / 8;
+        constexpr size_t kLine = 96 + (kBits + 2) / 3 * 4;
+        inline uint32_t untilMs = 0, lastMs = 0, gapMs = 200;
+        inline uint8_t *bits = nullptr;          // PSRAM, allocated the first time a page asks
+        inline char *line = nullptr;
+
+        inline size_t Base64(char *dst, const uint8_t *src, size_t n)
+        {
+            static const char k[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+            size_t o = 0;
+            for (size_t i = 0; i < n; i += 3)
+            {
+                const uint32_t v = uint32_t(src[i]) << 16 | (i + 1 < n ? uint32_t(src[i + 1]) << 8 : 0) | (i + 2 < n ? src[i + 2] : 0);
+                dst[o++] = k[v >> 18 & 63];
+                dst[o++] = k[v >> 12 & 63];
+                dst[o++] = i + 1 < n ? k[v >> 6 & 63] : '=';
+                dst[o++] = i + 2 < n ? k[v & 63] : '=';
+            }
+            return o;
+        }
+
+        inline void Frame()
+        {
+            if (!untilMs) return;
+            const uint32_t now = millis();
+            if (int32_t(now - untilMs) > 0) { untilMs = 0; return; }
+            if (now - lastMs < gapMs) return;
+            auto *g = OledMenu::gfx;
+            if (!g || gColoredPreview) return;
+            if (!bits) bits = static_cast<uint8_t *>(heap_caps_malloc(kBits, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (!line) line = static_cast<char *>(heap_caps_malloc(kLine, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+            if (!bits || !line) return;
+            lastMs = now;
+            const int w = std::min<int>(g->width(), kMaxW), h = std::min<int>(g->height(), kMaxH);
+            if (w <= 0 || h <= 0) return;
+            const int stride = (w + 7) / 8;
+            uint8_t row[kMaxW];
+            memset(bits, 0, size_t(stride) * h);
+            for (int y = 0; y < h; ++y)
+            {
+                g->readRect(0, y, w, 1, row);        // RGB332: 0 = off
+                uint8_t *dst = bits + y * stride;
+                for (int x = 0; x < w; ++x)
+                    if (row[x]) dst[x >> 3] |= uint8_t(0x80 >> (x & 7));
+            }
+            size_t n = snprintf(line, kLine, "#PP {\"type\":\"oled\",\"w\":%d,\"h\":%d,\"scr\":\"%s\",\"d\":\"",
+                                w, h, OledMenu::ScreenName());
+            n += Base64(line + n, bits, size_t(stride) * h);
+            line[n++] = '"';
+            line[n++] = '}';
+            line[n++] = '\n';
+            Serial.write(reinterpret_cast<const uint8_t *>(line), n);   // one write so log lines don't split it
+        }
+    }
+    // Bluetooth: the iPhone app can send these same commands over the head's BLE UART (ESPMenu's
+    // service 73cf57c7-...) when Wi-Fi or the Pi is out of reach. They arrive on the BLE task, wait
+    // here, and run on the main loop in Tick(). While that phone stays connected, replies, status
+    // and the face list also go back to it as notifications. Only harmless commands: no restarts,
+    // no bootloader, no firmware writes, no colour-order changes (anyone in range can connect).
+    namespace BleCmd
+    {
+        constexpr int kSlots = 4;
+        constexpr size_t kLen = 320;
+        inline char *slots = nullptr;            // PSRAM, kSlots * kLen
+        inline volatile uint8_t head = 0, tail = 0;
+        inline portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+        inline bool active = false;              // the connected phone speaks this protocol
+
+        inline bool Allowed(const char *cmd)
+        {
+            static const char *const ok[] = {"face", "faces", "status", "bright", "led", "fan", "mic", "boop",
+                                             "fav", "button", "game", "imu"};
+            for (const char *c : ok)
+                if (!strcmp(cmd, c)) return true;
+            return false;
+        }
+
+        // BLE task
+        inline bool Queue(const char *json, size_t n)
+        {
+            if (!slots || n == 0 || n >= kLen) return false;
+            bool queued = false;
+            portENTER_CRITICAL(&mux);
+            const uint8_t next = uint8_t((head + 1) % kSlots);
+            if (next != tail)
+            {
+                memcpy(slots + head * kLen, json, n);
+                slots[head * kLen + n] = 0;
+                head = next;
+                queued = true;
+            }
+            portEXIT_CRITICAL(&mux);
+            return queued;
+        }
+
+        // main loop: copies the oldest line out, or returns false
+        inline bool Take(char *dst)
+        {
+            bool got = false;
+            portENTER_CRITICAL(&mux);
+            if (tail != head)
+            {
+                memcpy(dst, slots + tail * kLen, kLen);
+                tail = uint8_t((tail + 1) % kSlots);
+                got = true;
+            }
+            portEXIT_CRITICAL(&mux);
+            return got;
+        }
+
+        inline bool PhoneConnected()
+        {
+            bool c;
+            portENTER_CRITICAL(&gBleFlagMux);
+            c = bleDeviceConnected;
+            portEXIT_CRITICAL(&gBleFlagMux);
+            return c;
+        }
+    }
+
     inline uint32_t lastStatusMs = 0;
     inline uint32_t lastSignature = 0;
     inline uint32_t lastCommandMs = 0;
@@ -185,6 +318,12 @@ namespace PiLink
         if (len >= kOutSize - 2) len = kOutSize - 2;
         out[len++] = '\n';
         Serial.write(reinterpret_cast<const uint8_t *>(out), len);  // one write so log lines don't split it
+        // The same line to a phone on Bluetooth (without "#PP "; it ends in \n so the phone can split lines).
+        // Only what the phone screen uses (not the IMU / OLED mirror streams).
+        if (BleCmd::active && len > 20 && !strncmp(out, "#PP {\"type\":\"", 13) &&
+            (!strncmp(out + 13, "status\"", 7) || !strncmp(out + 13, "faces\"", 6) || !strncmp(out + 13, "reply\"", 6)) &&
+            BleCmd::PhoneConnected())
+            AppendBleJsonLine(String(out + 4, len - 4));
     }
 
     inline size_t JsonEscape(char *dst, size_t cap, const char *src)
@@ -315,6 +454,17 @@ namespace PiLink
 
         if (!strcmp(cmd, "sdr")) { OledMenu::SdrUpdate(doc["off"] | false, doc["l1"] | "", doc["l2"] | "", doc["s"] | "", doc["lv"] | 0); return; }
         if (!strcmp(cmd, "status")) { SendStatus(); return; }
+        if (!strcmp(cmd, "oled"))
+        {
+            if (!OledMenu::gfx) { Reply(false, cmd, "no OLED"); return; }
+            if (gColoredPreview) { Reply(false, cmd, "LCD can't be mirrored"); return; }
+            const bool on = doc["on"] | true;
+            Mirror::gapMs = uint32_t(constrain(int(doc["ms"] | 200), 100, 1000));
+            Mirror::untilMs = on ? millis() + 15000 : 0;
+            if (on) Mirror::lastMs = 0;                 // first frame straight away
+            Reply(true, cmd);
+            return;
+        }
         if (!strcmp(cmd, "imu"))
         {
             if (!HeadMotion::found) { Reply(false, cmd, "no IMU"); return; }
@@ -491,10 +641,13 @@ namespace PiLink
         PiRx::Begin();
         MediaService::piReply = MediaReply;
         PiRx::otaPacket = OtaPacket;
+        OledMenu::afterDraw = Mirror::Frame;
         HeadMotion::sendLine = [](const char *l) {
             if (!lastCommandMs) return;   // nobody listening yet (no Pi): keep the console quiet
             Serial.write(reinterpret_cast<const uint8_t *>(l), strlen(l));  // one write, ends in \n
         };
+        if (!BleCmd::slots) BleCmd::slots = static_cast<char *>(heap_caps_malloc(BleCmd::kSlots * BleCmd::kLen, MALLOC_CAP_SPIRAM));
+        gBleCmdHook = BleCmd::Queue;
         PiRx::nack = [] { MediaReply(String("{\"op\":\"media.ack\",\"ok\":false,\"error\":\"not_open\",\"mode\":\"") + MediaService::ModeName() + "\"}"); };
 #if SERIAL_DEBUG_ENABLED
         SerialDebug::lineHook = OnLine;
@@ -510,6 +663,30 @@ namespace PiLink
         MediaService::Poll(MediaReply);
         PiRx::Pump();   // a packet that waited on the previous one can go in now
         if (!out) return;
+        if (BleCmd::active && !BleCmd::PhoneConnected()) BleCmd::active = false;
+        if (BleCmd::slots)
+        {
+            char line[BleCmd::kLen];
+            if (BleCmd::Take(line))       // one per loop: a phone can't starve the face
+            {
+                StaticJsonDocument<64> filter;
+                filter["cmd"] = true;
+                StaticJsonDocument<96> peek;
+                const char *c = "";
+                if (!deserializeJson(peek, line, DeserializationOption::Filter(filter))) c = peek["cmd"] | "";
+                BleCmd::active = true;
+                if (BleCmd::Allowed(c))
+                {
+                    const uint32_t before = lastCommandMs;
+                    OnLine(line);
+                    if (!before) lastCommandMs = 0;   // a phone on Bluetooth is not a Pi: keep the console quiet
+                }
+                else
+                {
+                    Reply(false, c[0] ? c : "?", "not over Bluetooth");
+                }
+            }
+        }
         const uint32_t now = millis();
         const uint32_t sig = (uint32_t(Menu::GetFaceState()) << 24) ^ (uint32_t(Menu::GetBrightness()) << 16) ^
                              (uint32_t(static_cast<uint8_t>(Games::Current())) << 12) ^ (Games::Score() << 2) ^

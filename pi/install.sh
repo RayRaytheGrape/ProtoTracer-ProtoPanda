@@ -124,6 +124,18 @@ if [[ $ok == 0 ]]; then
   "$APP/venv/bin/python" -c "import serial, esptool" 2>/dev/null || die "pip install of pyserial/esptool failed (is the Pi online?)"
   warn "pip could not install/upgrade esptool 5 and Pillow (offline?): GIFs/pictures and flashing over the wires need them, re-run this online"
 fi
+# Radio installed but pkg_resources gone (setuptools 81+): pyrtlsdr can't load and the radio shows demo signals.
+if "$APP/venv/bin/python" -c "import importlib.util as u, sys; sys.exit(0 if u.find_spec('rtlsdr') else 1)" 2>/dev/null \
+   && ! "$APP/venv/bin/python" -c "import pkg_resources" 2>/dev/null; then
+  "$APP/venv/bin/pip" install -q --disable-pip-version-check "setuptools<81" && echo "   radio: put pkg_resources back (setuptools<81)" \
+    || warn "radio: pip install 'setuptools<81' failed; the radio will show demo signals until it works"
+fi
+# numpy: sharper media on the panels (light-correct scaling, see media.py). Optional: without it media
+# still works with the older scaling.
+if ! "$APP/venv/bin/python" -c "import numpy" 2>/dev/null && [[ $ONLINE == 1 ]]; then
+  "$APP/venv/bin/pip" install -q --disable-pip-version-check numpy && echo "   media: numpy installed (better scaling)" \
+    || warn "media: pip install numpy failed; media uses the simpler scaling until it works"
+fi
 DATA=/var/lib/protopanda
 mkdir -p "$DATA/media"
 

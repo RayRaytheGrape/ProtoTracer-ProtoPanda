@@ -5,45 +5,53 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#0b0f17">
+<meta name="theme-color" content="#0e0b18">
 <title>ProtoPanda</title>
 <style>
-  :root { --bg:#0b0f17; --card:#151b27; --line:#263044; --text:#e8edf6; --dim:#8b97ad; --acc:#3ad6c4; --warn:#ff6b6b; }
+  :root { --bg:#0e0b18; --card:#191429; --line:#2e2648; --text:#f3efff; --dim:#a69dc8; --acc:#38C6FF; --pur:#CA75FF; --warn:#ff6b8f; }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.4 -apple-system, system-ui, sans-serif;
+  body { margin:0 auto; max-width:980px; background:var(--bg); color:var(--text);
+         font:15px/1.4 ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, -apple-system, sans-serif;
          padding:env(safe-area-inset-top) 12px calc(env(safe-area-inset-bottom) + 24px); }
-  header { position:sticky; top:0; z-index:5; background:var(--bg); padding:10px 0 8px; display:flex; align-items:center; gap:10px; }
-  header h1 { font-size:18px; margin:0; flex:1; }
+  html { background:radial-gradient(120% 40% at 100% 0%, #2a1748 0%, transparent 60%), radial-gradient(90% 30% at 0% 0%, #0f2f45 0%, transparent 55%), #0e0b18; min-height:100%; }
+  header { position:sticky; top:0; z-index:5; background:rgba(14,11,24,.92); -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); padding:10px 0 8px; display:flex; align-items:center; gap:10px; }
+  header h1 { font-size:20px; margin:0; flex:1; font-weight:800; display:flex; align-items:center; gap:8px; }
   .pill { font-size:12px; padding:3px 8px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); }
-  .pill.on { color:#062; background:var(--acc); border-color:var(--acc); }
+  .pill.on { color:#0b0716; background:var(--acc); border-color:var(--acc); font-weight:700; }
   .pill.bad { color:#fff; background:var(--warn); border-color:var(--warn); }
-  section { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:12px; margin:10px 0; }
-  section h2 { font-size:13px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:18px; padding:12px; margin:10px 0; }
+  section h2 { font-size:15px; font-weight:800; color:var(--text); margin:0 0 10px; }
+  section h2::before { content:"🐾 "; font-size:12px; filter:hue-rotate(250deg) saturate(1.6); }
   .now { font-size:24px; font-weight:600; }
   .sub { color:var(--dim); font-size:13px; }
-  button { font:inherit; color:var(--text); background:#1d2535; border:1px solid var(--line); border-radius:10px; padding:10px 6px; }
-  button:active { background:#2a3550; }
-  button.sel { background:var(--acc); color:#04201c; border-color:var(--acc); font-weight:600; }
+  button { font:inherit; font-weight:600; color:var(--text); background:#241d3b; border:1px solid var(--line); border-radius:12px; padding:10px 6px; cursor:pointer; }
+  button:active { background:#30285a; }
+  button.sel { background:var(--acc); color:#0b0716; border-color:var(--acc); font-weight:700; }
+  button.pur { background:var(--pur); color:#0b0716; border-color:var(--pur); }
+  .oled { background:#05040a; border-radius:12px; padding:8px; position:relative; }
+  .oled canvas { display:block; width:100%; max-width:640px; margin:0 auto; aspect-ratio:2/1; image-rendering:pixelated;
+                 filter:drop-shadow(0 0 2px rgba(120,220,255,.55)) drop-shadow(0 0 7px rgba(56,198,255,.25)); }
+  .oled .msg { position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; text-align:center; color:var(--dim); font-size:13px; }
   .grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
   .grid4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:6px; }
   .cross { display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 52px); gap:6px; }
   .cross button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .row { display:flex; align-items:center; gap:10px; margin:8px 0; }
   .row label { flex:0 0 92px; color:var(--dim); font-size:13px; }
-  input[type=range] { flex:1; accent-color:var(--acc); height:28px; }
+  input[type=range] { flex:1; accent-color:var(--pur); height:28px; }
   .val { width:44px; text-align:right; font-variant-numeric:tabular-nums; color:var(--dim); font-size:13px; }
   .swatches { display:grid; grid-template-columns:repeat(10, 1fr); gap:5px; }
   .sw { aspect-ratio:1; border-radius:8px; border:2px solid transparent; padding:0; }
   .sw.sel { border-color:#fff; }
   .seg { display:flex; gap:6px; } .seg button { flex:1; }
-  .meter { flex:1; height:10px; background:#0e131d; border-radius:99px; overflow:hidden; }
-  .meter i { display:block; height:100%; width:0; background:var(--acc); transition:width .1s; }
-  pre { background:#06090f; border-radius:10px; padding:8px; height:260px; overflow:auto; font:11px/1.35 ui-monospace, Menlo, monospace; margin:0; white-space:pre-wrap; word-break:break-all; }
+  .meter { flex:1; height:10px; background:#110d1e; border-radius:99px; overflow:hidden; }
+  .meter i { display:block; height:100%; width:0; background:linear-gradient(90deg, var(--acc), var(--pur)); transition:width .1s; }
+  pre { background:#07050d; border-radius:10px; padding:8px; height:260px; overflow:auto; font:11px/1.35 ui-monospace, Menlo, monospace; margin:0; white-space:pre-wrap; word-break:break-all; }
   .small { font-size:12px; color:var(--dim); }
   details summary { cursor:pointer; color:var(--dim); font-size:13px; margin:4px 0; }
   .hidden { display:none; }
   .lib { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
-  .item { background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:4px; display:flex; flex-direction:column; gap:4px; min-width:0; }
+  .item { background:#110d1e; border:1px solid var(--line); border-radius:10px; padding:4px; display:flex; flex-direction:column; gap:4px; min-width:0; }
   .item.sel { border-color:var(--acc); }
   .item { position:relative; }
   .item.loading::after { content:""; position:absolute; left:50%; top:22%; width:22px; height:22px; margin-left:-11px;
@@ -55,18 +63,18 @@
   .thumb { width:100%; aspect-ratio:2/1; object-fit:contain; background:#000; border-radius:6px; image-rendering:pixelated; }
   .item .nm { font-size:11px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .item .acts { display:flex; gap:4px; } .item .acts button { flex:1; padding:6px 2px; font-size:12px; }
-  input[type=text] { font:inherit; color:var(--text); background:#0e131d; border:1px solid var(--line); border-radius:10px; padding:9px; flex:1; min-width:0; }
+  input[type=text] { font:inherit; color:var(--text); background:#110d1e; border:1px solid var(--line); border-radius:10px; padding:9px; flex:1; min-width:0; }
   button.busy { opacity:.6; position:relative; color:transparent !important; }
   button.busy::after { content:""; position:absolute; left:50%; top:50%; width:14px; height:14px; margin:-7px 0 0 -7px;
     border:2px solid rgba(255,255,255,.3); border-top-color:var(--acc); border-radius:50%; animation:spin .8s linear infinite; }
   button.sel.busy::after { border-color:rgba(0,0,0,.25); border-top-color:#04201c; }
-  .bar { height:6px; background:#0e131d; border-radius:99px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--acc); width:0; }
+  .bar { height:6px; background:#110d1e; border-radius:99px; overflow:hidden; margin-top:6px; } .bar i { display:block; height:100%; background:var(--acc); width:0; }
 </style>
 </head>
 <body>
 <header>
-  <h1>ProtoPanda</h1>
-  <a href="/app/" class="pill" style="text-decoration:none;color:var(--acc)">iPhone app</a>
+  <h1><svg viewBox="0 0 48 48" width="30" height="30"><path d="M9 21c0-8 7-14 16-14 4 0 7 1 9 3l6-6 1 12c2 3 3 6 3 9 0 10-9 15-19 15S9 34 9 25z" fill="#CA75FF"/><path d="M13 22c0-5 5-9 12-9s12 4 12 9-4 8-12 8-12-3-12-8z" fill="#120d22"/><path d="M17 20l3 2-3 2M33 20l-3 2 3 2" stroke="#38C6FF" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>ProtoPanda</h1>
+  <a href="/app/" class="pill" style="text-decoration:none;color:var(--acc)">Phone app</a>
   <span id="remote" class="pill">remote</span>
   <span id="link" class="pill bad">offline</span>
 </header>
@@ -74,6 +82,14 @@
 <section>
   <div class="now" id="faceName">–</div>
   <div class="sub" id="nowSub">waiting for the ESP…</div>
+</section>
+
+<section id="oledSec">
+  <h2>OLED <span class="small" id="oledInfo"></span></h2>
+  <div class="oled"><canvas id="oled" width="128" height="64"></canvas><div class="msg" id="oledMsg">Waking up the screen…</div></div>
+  <div class="seg" style="margin-top:8px"><button data-btn="back">Back</button><button data-btn="left">◀</button><button data-btn="up">▲</button>
+    <button data-btn="down">▼</button><button data-btn="right">▶</button><button data-btn="ok" class="pur">OK</button></div>
+  <div class="small" style="margin-top:6px">A live copy of the head's screen. The buttons work like the Bluetooth remote. Needs head firmware pp-20261212e or newer.</div>
 </section>
 
 <section>
@@ -160,6 +176,7 @@
     <button data-btn="left">◀</button><button data-btn="ok">OK</button><button data-btn="right">▶</button>
     <span></span><button data-btn="down">▼</button><button id="stopGame">Stop</button>
   </div>
+  <a href="/app/games.html" style="display:block;margin-top:8px;color:var(--acc)">🎮 More games played on your phone and shown on the visor (Flappy, Pong, Dodge, Reaction duel, Simon) ›</a>
   <div class="small" style="margin-top:6px">These buttons act exactly like the Bluetooth remote, so they drive the OLED menu too.</div>
 </section>
 
@@ -170,7 +187,7 @@
   <div class="sub" id="sdrSub">Plug an RTL-SDR into the hub, or try it with demo signals.</div>
   <div class="seg" style="margin-top:8px"><button id="sdrStart">Start</button><button id="sdrStop">Stop</button><button id="sdrListen" data-nobusy>Listen</button></div>
   <div class="grid" style="margin-top:8px" id="sdrPresets"></div>
-  <div class="row"><label>Tune (MHz)</label><input id="sdrMhz" type="number" step="0.025" inputmode="decimal" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:#0e131d;color:var(--text)"></div>
+  <div class="row"><label>Tune (MHz)</label><input id="sdrMhz" type="number" step="0.025" inputmode="decimal" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:#110d1e;color:var(--text)"></div>
   <div class="seg"><button data-step="-0.2">−200k</button><button data-step="-0.025">−25k</button><button data-step="0.025">+25k</button><button data-step="0.2">+200k</button></div>
   <div class="row"><label>View</label><div class="seg" style="flex:1"><button data-view="both">Both</button><button data-view="waterfall">Waterfall</button><button data-view="spectrum">Bars</button><button data-view="radar">Planes</button></div></div>
   <div class="row"><label>Sound</label><div class="seg" style="flex:1"><button data-audio="wfm">FM</button><button data-audio="nfm">NFM</button><button data-audio="am">AM</button></div></div>
@@ -179,9 +196,19 @@
   <div class="row"><label>Contrast</label><input id="sdrRange" type="range" min="15" max="70"><span class="val" id="sdrRangeV"></span></div>
   <div class="row"><label>Speed</label><input id="sdrSpeed" type="range" min="1" max="30"><span class="val" id="sdrSpeedV"></span></div>
   <div class="row"><label>On panels</label><div class="seg" style="flex:1"><button data-panels="1">Yes</button><button data-panels="0">Page only</button></div></div>
+  <div class="row"><label>Gain</label><div class="seg" style="flex:1"><button id="gainAuto">Auto</button><button id="gainMan">Manual</button></div></div>
+  <div class="row" id="gainRow"><label></label><input id="sdrGain" type="range" min="0" max="28"><span class="val" id="sdrGainV"></span></div>
+  <div class="row"><label>Squelch</label><input id="sdrSq" type="range" min="0" max="40"><span class="val" id="sdrSqV"></span></div>
+  <div class="row"><label>PPM</label><input id="sdrPpm" type="number" step="1" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:#110d1e;color:var(--text)"></div>
+  <div class="row"><label>Receiver</label><div class="seg" style="flex:1"><button data-stog="agc">Digital AGC</button><button data-stog="bias_tee">Bias tee</button><button data-stog="hf">HF &lt;24 MHz</button></div></div>
+  <div class="small">Bias tee puts 4.5 V on the antenna socket: only with an LNA or active antenna. HF uses direct sampling on a V3; a V4 does HF by itself.</div>
+  <div class="row"><label>Bookmarks</label><div class="grid" style="flex:1" id="sdrMarks"></div></div>
+  <div class="seg"><button id="sdrMark">★ Bookmark this</button><button id="sdrScan">Scan</button></div>
   <details><summary>Planes radar position and compass</summary>
-    <div class="small">The radar is centred on you. Tap to use this phone's location.</div>
-    <button id="sdrHere" style="width:100%;margin-top:6px">Use my location</button>
+    <div class="small" id="sdrLocInfo">The radar is centred on you.</div>
+    <div class="seg" style="margin-top:6px"><button id="sdrHere">Use my location</button><button id="sdrLocClear">Guess from planes</button></div>
+    <div class="row"><input id="sdrLocText" placeholder="40.7128, -74.0060 or a maps link" style="flex:1;font:inherit;padding:8px;border-radius:10px;border:1px solid var(--line);background:#110d1e;color:var(--text)"><button id="sdrLocSet">Set</button></div>
+    <div class="small">Browsers only share your location with https pages, so on http://proto.local the button may not work: the iPhone app can do it (and follow you), or type/paste the position.</div>
     <div class="row"><label>Head turn</label><div class="seg" style="flex:1"><button data-turn="1">Turns with me</button><button data-turn="0">North up</button></div></div>
     <div class="small" id="sdrHdg">No head sensor (MPU6050/MPU9250) seen yet.</div>
     <div class="seg" style="margin-top:6px"><button id="sdrNorth">I'm facing north</button><button id="sdrRecenter">Recenter</button></div>
@@ -492,8 +519,13 @@ fetch("/api/state").then(r => r.json()).then(s => {
   setLink(s.connected); status = s.status || {}; faces = s.faces || [];
   (s.log || []).forEach(e => addLog(e.line)); renderFaces();
 });
+// One /events stream for the whole page: browsers allow only ~6 connections to the Pi at once,
+// and the radio's sound needs one of them. Each section adds its listeners with onEvent().
+const evHandlers = []; let evSource = null;
+function onEvent(name, fn) { evHandlers.push([name, fn]); if (evSource) evSource.addEventListener(name, fn); }
 function connectEvents() {
-  const es = new EventSource("/events");
+  const es = evSource = new EventSource("/events");
+  evHandlers.forEach(([n, f]) => es.addEventListener(n, f));
   es.addEventListener("status", e => { status = JSON.parse(e.data); setLink(true); renderStatus(); renderMedia(); });
   es.addEventListener("media", e => { media = JSON.parse(e.data); renderMedia(); });
   es.addEventListener("media_error", e => toast(JSON.parse(e.data).error));
@@ -564,13 +596,11 @@ connectEvents();
     if (!r || !r.ok) show(j.error || "upload failed");
   };
   const hook = () => {
-    // the main EventSource is recreated on errors; listen on our own for update events
-    const es = new EventSource("/events");
+    const es = {addEventListener: onEvent};    // the page's shared stream
     es.addEventListener("update", e => { upd = JSON.parse(e.data); render();
       if (upd.state.phase === "installing") waitForRestart();
       if (["done","error"].includes(upd.state.phase)) loadLog(); });
     es.addEventListener("status", e => { const s = JSON.parse(e.data); if (upd && s.fw !== upd.fw) { upd.fw = s.fw; render(); } });
-    es.onerror = () => { es.close(); setTimeout(hook, 3000); };
   };
   load().then(() => { loadLog(); if (upd && upd.applying) waitForRestart(); });
   hook();
@@ -588,6 +618,9 @@ connectEvents();
   function render() {
     if (!sdr) return;
     const c = sdr.conf;
+    $("#sdrLocInfo").textContent = c.lat != null
+      ? `Radar centre ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} (${({iphone: "from the iPhone app", browser: "from a browser", typed: "typed in"})[c.loc_src] || "set"}${c.loc_acc ? `, ±${c.loc_acc} m` : ""}).`
+      : "No position yet: the radar guesses from the planes it hears.";
     $("#sdrFreq").textContent = c.view === "radar" ? `${sdr.planes} planes` : `${(c.freq/1e6).toFixed(3)} MHz`;
     $("#sdrState").textContent = sdr.running ? (sdr.source || "on") : "off";
     $("#sdrState").className = "pill" + (sdr.running ? " on" : "") + (sdr.error ? " bad" : "");
@@ -605,6 +638,24 @@ connectEvents();
     $("#sdrRange").value = c.range; $("#sdrRangeV").textContent = c.range + " dB";
     $("#sdrSpeed").value = c.speed; $("#sdrSpeedV").textContent = c.speed + "/s";
     $("#sdrListen").textContent = audio ? "Mute" : "Listen";
+    const auto = c.gain === "auto", gains = sdr.gains || [], gi = $("#sdrGain");
+    $("#gainAuto").classList.toggle("sel", auto); $("#gainMan").classList.toggle("sel", !auto);
+    gi.max = Math.max(0, gains.length - 1); gi.disabled = auto;
+    if (!auto && Date.now() - (gi._drag || 0) > 1500) { let b = 0; gains.forEach((g, i) => { if (Math.abs(g - c.gain) < Math.abs(gains[b] - c.gain)) b = i; }); gi.value = b; }
+    $("#sdrGainV").textContent = auto ? "auto" : (gains[+gi.value] ?? c.gain) + " dB";
+    const sq = $("#sdrSq"); if (Date.now() - (sq._drag || 0) > 1500) sq.value = c.squelch || 0;
+    $("#sdrSqV").textContent = +sq.value ? sq.value + " dB" : "open";
+    if (document.activeElement !== $("#sdrPpm")) $("#sdrPpm").value = c.ppm || 0;
+    $$("[data-stog]").forEach(b => b.classList.toggle("sel", !!c[b.dataset.stog]));
+    const marks = c.bookmarks || [];
+    $("#sdrMarks").innerHTML = "";
+    marks.forEach((m, i) => { const b = document.createElement("button"); b.textContent = "★ " + m.name; b.title = "Long-press or right-click to remove";
+      b.onclick = () => set({freq:m.freq, audio:m.audio, view: c.view === "radar" ? "both" : c.view});
+      b.oncontextmenu = e => { e.preventDefault(); if (confirm(`Remove ${m.name}?`)) set({bookmarks: marks.filter((_, k) => k !== i)}); };
+      $("#sdrMarks").appendChild(b); });
+    if (!marks.length) $("#sdrMarks").innerHTML = '<span class="small">none yet</span>';
+    $("#sdrScan").textContent = sdr.scan ? `Stop scan (${sdr.scan.name})` : "Scan " + (marks.length ? "bookmarks" : "presets");
+    $("#sdrScan").classList.toggle("sel", !!sdr.scan);
     const p = $("#sdrPresets");
     if (!p.children.length) sdr.presets.forEach(x => { const b = document.createElement("button"); b.textContent = x.name;
       b.onclick = () => set(x.audio === "adsb" ? {view:"radar", freq:x.freq} : {freq:x.freq, audio:x.audio, view: c.view === "radar" ? "both" : c.view});
@@ -621,6 +672,19 @@ connectEvents();
   $$("[data-panels]").forEach(b => b.onclick = () => set({panels: b.dataset.panels === "1"}));
   $$("[data-turn]").forEach(b => b.onclick = () => set({radar_turn: b.dataset.turn === "1"}));
   $("#sdrNorth").onclick = () => api({action:"north"});
+  $("#gainAuto").onclick = () => set({gain:"auto"});
+  $("#gainMan").onclick = () => { const gs = (sdr && sdr.gains) || []; set({gain: gs.length ? gs.reduce((a, b) => Math.abs(b - 30) < Math.abs(a - 30) ? b : a) : 30}); };
+  $("#sdrGain").oninput = () => { const gs = (sdr && sdr.gains) || []; $("#sdrGain")._drag = Date.now(); $("#sdrGainV").textContent = gs[+$("#sdrGain").value] + " dB"; };
+  $("#sdrGain").onchange = () => { const gs = (sdr && sdr.gains) || []; if (gs.length) set({gain: gs[+$("#sdrGain").value]}); };
+  $("#sdrSq").oninput = () => { $("#sdrSq")._drag = Date.now(); $("#sdrSqV").textContent = +$("#sdrSq").value ? $("#sdrSq").value + " dB" : "open"; };
+  $("#sdrSq").onchange = () => set({squelch: +$("#sdrSq").value});
+  $("#sdrPpm").onchange = e => set({ppm: parseInt(e.target.value, 10) || 0});
+  $$("[data-stog]").forEach(b => b.onclick = () => { const k = b.dataset.stog, v = !(sdr && sdr.conf[k]);
+    if (k === "bias_tee" && v && !confirm("Turn on the bias tee? Only with an LNA or active antenna: it puts 4.5 V on the antenna socket.")) return;
+    return set({[k]: v}); });
+  $("#sdrMark").onclick = () => { if (!sdr) return; const f = sdr.conf.freq, n = prompt("Name this frequency", (f / 1e6).toFixed(3)); if (!n) return;
+    return set({bookmarks: (sdr.conf.bookmarks || []).filter(b => b.freq !== f).concat([{name: n.trim().slice(0, 24), freq: f, audio: sdr.conf.audio}])}); };
+  $("#sdrScan").onclick = () => sdr && api(sdr.scan ? {action:"scan_stop"} : {action:"scan", list: (sdr.conf.bookmarks || []).length ? "bookmarks" : "presets"});
   // ── compass (MPU9250) ──
   const CMP_ON = ["ok", "bad"];
   function renderCompass() {
@@ -659,8 +723,19 @@ connectEvents();
   $("#sdrRecenter").onclick = () => api({action:"recenter"});
   slider($("#sdrRange"), v => set({range:v}));
   slider($("#sdrSpeed"), v => set({speed:v}));
-  $("#sdrHere").onclick = () => navigator.geolocation && navigator.geolocation.getCurrentPosition(
-    p => set({lat: +p.coords.latitude.toFixed(4), lon: +p.coords.longitude.toFixed(4)}), () => toast("No location access"));
+  $("#sdrHere").onclick = () => {
+    if (!window.isSecureContext || !navigator.geolocation) return toast("This browser won't share location over http: use the iPhone app, or type it in");
+    navigator.geolocation.getCurrentPosition(
+      p => set({lat: p.coords.latitude, lon: p.coords.longitude, loc_acc: Math.round(p.coords.accuracy), loc_src: "browser"}),
+      () => toast("No location access"), {timeout: 15000});
+  };
+  $("#sdrLocClear").onclick = () => set({lat: null, lon: null});
+  $("#sdrLocSet").onclick = () => {
+    const t = $("#sdrLocText").value;
+    const m = t.match(/[@=:](-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) || t.match(/(-?\d{1,2}(?:\.\d+)?)\s*[,;\s]\s*(-?\d{1,3}(?:\.\d+)?)/);
+    if (!m || Math.abs(+m[1]) > 90 || Math.abs(+m[2]) > 180) return toast("Type it like 40.7128, -74.0060 (or paste a maps link)");
+    $("#sdrLocText").value = ""; set({lat: +m[1], lon: +m[2], loc_src: "typed"});
+  };
 
   // audio: raw 16-bit 25 kHz PCM, scheduled with Web Audio
   async function startAudio() {
@@ -690,7 +765,7 @@ connectEvents();
   // live preview of the panels
   const cv = $("#sdrView"), g = cv.getContext("2d"), img = g.createImageData(64, 32);
   function hook() {
-    const es = new EventSource("/events");
+    const es = {addEventListener: onEvent};    // the page's shared stream
     es.addEventListener("sdr", e => {
       const d = JSON.parse(e.data), raw = atob(d.frame);
       for (let i = 0, j = 0; i < raw.length; i += 3, j += 4) {
@@ -711,10 +786,43 @@ connectEvents();
     es.addEventListener("magcal", e => {
       if (sdr) { sdr.compass = Object.assign(sdr.compass || {}, {cal: JSON.parse(e.data)}); render(); }
     });
-    es.onerror = () => { es.close(); setTimeout(hook, 3000); };
   }
   hook();
   api(); setInterval(() => api(), 4000);
+})();
+</script>
+<script>
+// ── OLED mirror ──
+(() => {
+  const cv = $("#oled"), g = cv.getContext("2d");
+  let im = g.createImageData(128, 64), last = 0, supported = null, asked = 0;
+  function draw(d) {
+    const w = d.w | 0, h = d.h | 0; if (!w || !h || !d.d) return;
+    if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; cv.style.aspectRatio = `${w}/${h}`; im = g.createImageData(w, h); }
+    const raw = atob(d.d), st = (w + 7) >> 3;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const on = raw.charCodeAt(y * st + (x >> 3)) & (0x80 >> (x & 7)), j = (y * w + x) * 4;
+      im.data[j] = on ? 196 : 6; im.data[j + 1] = on ? 238 : 5; im.data[j + 2] = on ? 255 : 12; im.data[j + 3] = 255; }
+    g.putImageData(im, 0, 0); last = Date.now(); supported = true; paint();
+  }
+  function paint() {
+    const fresh = Date.now() - last < 3000;
+    const msg = supported === false ? "This head's firmware can't share its screen yet: update it to pp-20261212e or newer."
+      : fresh ? "" : last ? "The screen went quiet (is the head on?)" : "Waking up the screen…";
+    $("#oledMsg").textContent = msg; $("#oledMsg").style.display = msg ? "" : "none"; cv.style.opacity = msg ? .25 : 1;
+    $("#oledInfo").textContent = fresh ? "· live" : "";
+  }
+  async function ping() {
+    if (document.hidden || Date.now() - asked < 5000) return;
+    asked = Date.now();
+    try { const r = await fetch("/api/oled", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({on:true, ms:200})});
+      const j = await r.json(); if (j.supported === false) supported = false; } catch (e) {}
+    paint();
+  }
+  const hook = () => {
+    const es = {addEventListener: onEvent};    // the page's shared stream
+    es.addEventListener("oled", e => draw(JSON.parse(e.data)));
+  };
+  hook(); ping(); setInterval(() => { ping(); paint(); }, 1000);
 })();
 </script>
 <script src="/app/wifi.js"></script>

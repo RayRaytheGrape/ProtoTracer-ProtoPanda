@@ -15,7 +15,8 @@ One-click updates are in PR #2 and later. Before that, the Pi page could already
 |---|---|---|
 | `protopanda-update-<version>.ppu` | One bundle: Pi app + ESP firmware + `manifest.json` with a sha256 for every file | Pi page, **Update** |
 | `protopanda-<version>-update-0x10000.bin` | ESP firmware only. Keeps settings and saved clips | **0x10000** |
-| `protopanda-<version>-full.bin` | Merged image: bootloader, partitions, firmware and the face files. **Erases saved settings** | **0x0** |
+| `protopanda-<version>-full.bin` | Merged image: bootloader, partitions, firmware **and the face files**. **Erases saved settings** | **0x0** |
+| `protopanda-<version>-faces-littlefs-0xC90000.bin` | The face files only (LittleFS image) | **0xC90000** |
 | `protopanda-pi.tar.gz` | Pi app for the first manual install | (see [pi.md](pi.md#install)) |
 
 ## Update from GitHub
@@ -59,6 +60,10 @@ This always works, even when the Pi or the firmware is broken.
 
 If the board acts strangely after a full image, click **Erase Flash** once, then program the full image again at 0x0.
 
+**Faces gone after flashing a full image?** Releases before pp-20261212e had a `-full.bin` without the face files, and
+flashing it at 0x0 wiped them. Flash `protopanda-<version>-faces-littlefs-0xC90000.bin` at **0xC90000** to put them
+back. The firmware and your settings are not touched.
+
 ### esptool (command line)
 ```bash
 pipx install esptool
@@ -66,6 +71,8 @@ pipx install esptool
 esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write-flash 0x10000 protopanda-<version>-update-0x10000.bin
 # full image, erases settings
 esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write-flash 0x0 protopanda-<version>-full.bin
+# face files only
+esptool --chip esp32s3 -p /dev/ttyACM0 -b 460800 write-flash 0xc90000 protopanda-<version>-faces-littlefs-0xC90000.bin
 # check the connection
 esptool --chip esp32s3 -p /dev/ttyACM0 chip-id
 ```

@@ -14,8 +14,9 @@ struct ProtoPandaApp: App {
 }
 
 extension Color {
-    static let ppBackground = Color(red: 0.043, green: 0.059, blue: 0.090)
-    static let ppCard = Color(red: 0.082, green: 0.106, blue: 0.153)
-    static let ppAccent = Color(red: 0.227, green: 0.839, blue: 0.769)
-    static let ppDim = Color(red: 0.545, green: 0.592, blue: 0.678)
+    static let ppBackground = Color(red: 0.055, green: 0.043, blue: 0.094)   // #0E0B18
+    static let ppCard = Color(red: 0.098, green: 0.078, blue: 0.161)         // #191429
+    static let ppAccent = Color(red: 0.220, green: 0.776, blue: 1.0)          // #38C6FF
+    static let ppPurple = Color(red: 0.792, green: 0.459, blue: 1.0)          // #CA75FF
+    static let ppDim = Color(red: 0.651, green: 0.616, blue: 0.784)
 }

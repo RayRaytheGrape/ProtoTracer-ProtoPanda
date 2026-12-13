@@ -32,7 +32,7 @@
 #include "../Peripherals/HeadMotion.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-20261212d-all"
+#define OLED_MENU_VERSION "pp-20261212e-all"
 #endif
 
 namespace OledMenu
@@ -1109,6 +1109,28 @@ namespace OledMenu
     // Start screen for a calibration that the Pi started.
     inline void ShowMagCal() { if (gfx) Go(Screen::MagCal); }
 
+    // Called after every drawn frame, before display() sends it (PiLink.h uses it to mirror the OLED to the Pi).
+    inline void (*afterDraw)() = nullptr;
+
+    inline const char *ScreenName()
+    {
+        switch (screen)
+        {
+        case Screen::Home: return "home";
+        case Screen::Main: return "menu";
+        case Screen::Faces: return "faces";
+        case Screen::Settings: return "settings";
+        case Screen::MicCal: return "miccal";
+        case Screen::Info: return "info";
+        case Screen::Games: return "games";
+        case Screen::Playing: return "playing";
+        case Screen::Quick: return "quick";
+        case Screen::ImuSetup: return "imusetup";
+        case Screen::MagCal: return "magcal";
+        }
+        return "?";
+    }
+
     // Menu::Update() calls this through Menu::drawHook (inside startWrite/display/endWrite).
     inline void Draw(int dx, int dy)
     {
@@ -1142,6 +1164,7 @@ namespace OledMenu
             else DrawPlaying(now);
             break;
         }
+        if (afterDraw) afterDraw();
     }
 
     // Call once per main loop iteration.

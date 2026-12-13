@@ -10,12 +10,16 @@
   reboot into its ROM bootloader, runs esptool over the same wires, and reopens the port.
 - Plays GIFs, images, video and scrolling text on the panels, saves clips onto the head,
   and takes live frames from other programs (see media.py).
+- Mirrors the head's OLED on the page (firmware pp-20261212e and later: {"cmd":"oled"}).
+- Looks (saved face + brightness + LEDs + fan), face shuffle, Pi health and safe reboot/shut down.
 
 Needs Python 3, pyserial, esptool and Pillow, plus ffmpeg for video (install.sh sets it up).
 """
 
 import argparse
+import base64
 import glob
+import random
 import hashlib
 import io
 import json
@@ -181,6 +185,12 @@ class Bridge:
         self.imu_at = 0.0
         self.imu_published = 0.0
         self.magcal = None          # last {"type":"magcal"} (compass calibration progress/result)
+        self.oled = None            # last {"type":"oled"} frame (1-bit, base64), see /api/oled
+        self.oled_at = 0.0
+        self.oled_supported = None  # False once the firmware answers "unknown cmd"
+        self.data_dir = os.path.dirname(os.path.abspath(data_dir))
+        self.looks = Looks(self, os.path.join(self.data_dir, "looks.json"))
+        self.shuffle = Shuffle(self, os.path.join(self.data_dir, "shuffle.json"))
         threading.Thread(target=self._reader, daemon=True).start()
 
     # ── events to the web page ──
@@ -293,7 +303,7 @@ class Bridge:
                 raw, buf = buf.split(b"\n", 1)
                 line = raw.decode("utf-8", "replace").rstrip("\r")
                 self._handle_line(line)
-            if len(buf) > 4096:
+            if len(buf) > 16384:
                 buf = b""
 
     def _handle_line(self, line):
@@ -313,10 +323,16 @@ class Bridge:
                     self.add_log(line)
                 return
             kind = msg.get("type")
+            if kind == "oled":              # OLED mirror frame, a few per second while a page watches
+                self.oled = msg
+                self.oled_at = time.time()
+                self.oled_supported = True
+                self.publish("oled", msg)
+                return
             if kind == "imu":               # ~10 per second while an MPU6050 is fitted; keep it out of the log
                 self.imu = msg
                 self.imu_at = time.time()
-                if self.imu_at - self.imu_published > 0.25:
+                if self.imu_at - self.imu_published > 0.09:     # games steer with it, so pass most of them on
                     self.imu_published = self.imu_at
                     self.publish("imu", msg)
                 return
@@ -348,6 +364,11 @@ class Bridge:
                 self.publish("magcal", self.magcal)
             if kind == "reply" and msg.get("cmd") == "download" and msg.get("ok"):
                 self.download_ack = True
+            if kind == "reply" and msg.get("cmd") == "oled":
+                if not msg.get("ok"):
+                    self.oled_supported = False
+                self.publish("reply", msg)
+                return                      # sent every few seconds while a page watches: keep it out of the log
             self.publish("reply", msg)
         self.add_log(line)
 
@@ -577,6 +598,174 @@ class Bridge:
                 self.updater.on_flash_done(ok)
 
 
+def _read(path, default=""):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def pi_info(data_dir):
+    """Temperature, load, memory, disk, uptime and throttling of the Pi, for the page."""
+    info = {"host": socket.gethostname(), "version": _read(os.path.join(HERE, "VERSION"), "dev")}
+    t = _read("/sys/class/thermal/thermal_zone0/temp")
+    info["temp"] = round(int(t) / 1000, 1) if t.isdigit() else None
+    try:
+        info["load"] = [round(x, 2) for x in os.getloadavg()]
+    except (OSError, AttributeError):
+        info["load"] = None
+    mem = {}
+    for line in _read("/proc/meminfo").splitlines():
+        k, _, v = line.partition(":")
+        if v.strip().split()[:1] and v.strip().split()[0].isdigit():
+            mem[k] = int(v.split()[0]) * 1024
+    info["mem_total"] = mem.get("MemTotal")
+    info["mem_free"] = mem.get("MemAvailable")
+    up = _read("/proc/uptime").split()
+    info["uptime"] = int(float(up[0])) if up else None
+    try:
+        du = shutil.disk_usage(data_dir if os.path.isdir(data_dir) else "/")
+        info["disk_free"], info["disk_total"] = du.free, du.total
+    except OSError:
+        info["disk_free"] = info["disk_total"] = None
+    f = _read("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq")
+    info["mhz"] = int(f) // 1000 if f.isdigit() else None
+    # Under-voltage / throttling bits (vcgencmd get_throttled), when the tool is there and allowed
+    info["throttled"] = None
+    if shutil.which("vcgencmd"):
+        try:
+            r = subprocess.run(["vcgencmd", "get_throttled"], capture_output=True, text=True, timeout=2)
+            if "=" in r.stdout:
+                bits = int(r.stdout.strip().split("=")[1], 16)
+                info["throttled"] = {"now_low_volt": bool(bits & 1), "now_throttled": bool(bits & 4),
+                                     "was_low_volt": bool(bits & 0x10000), "was_throttled": bool(bits & 0x40000)}
+        except (OSError, ValueError, subprocess.TimeoutExpired):
+            pass
+    return info
+
+
+class Looks:
+    """Saved looks: face, panel brightness, LED strips and fan in one tap. Kept on the Pi so every phone sees them."""
+
+    def __init__(self, bridge, path):
+        self.bridge = bridge
+        self.path = path
+        self.lock = threading.Lock()
+        try:
+            with open(path) as f:
+                self.items = [x for x in json.load(f) if isinstance(x, dict) and x.get("name")]
+        except (OSError, ValueError, TypeError):
+            self.items = []
+
+    def _save(self):
+        try:
+            tmp = self.path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.items, f)
+            os.replace(tmp, self.path)
+        except OSError:
+            pass
+
+    def capture(self, name, emoji=""):
+        s = self.bridge.status or {}
+        if "face" not in s:
+            return False, "the head hasn't reported its state yet"
+        look = {"name": str(name)[:24], "emoji": str(emoji)[:4], "face": s.get("face"), "faceName": s.get("faceName"),
+                "bright": s.get("bright"), "led": s.get("led"), "ledBright": s.get("ledBright"), "fan": s.get("fan"),
+                "mic": s.get("mic"), "boop": s.get("boop")}
+        with self.lock:
+            self.items = [x for x in self.items if x["name"] != look["name"]] + [look]
+            self.items = self.items[-24:]
+            self._save()
+        return True, None
+
+    def delete(self, name):
+        with self.lock:
+            self.items = [x for x in self.items if x["name"] != name]
+            self._save()
+        return True, None
+
+    def apply(self, name):
+        look = next((x for x in self.items if x["name"] == name), None)
+        if not look:
+            return False, "no such look"
+        b = self.bridge
+        face = look.get("face")
+        if look.get("faceName") and look["faceName"] in b.faces:
+            face = b.faces.index(look["faceName"])         # faces can move around between firmware builds
+        cmds = []
+        if isinstance(face, int):
+            cmds.append({"cmd": "face", "i": face})
+        if isinstance(look.get("bright"), int):
+            cmds.append({"cmd": "bright", "v": look["bright"]})
+        for side, led in zip(("left", "right"), look.get("led") or []):
+            if isinstance(led, dict) and led.get("mode"):
+                c = {"cmd": "led", "side": side, "mode": led["mode"]}
+                if isinstance(led.get("hue"), int):
+                    c["hue"] = "white" if led["hue"] >= 360 else led["hue"]
+                cmds.append(c)
+        if isinstance(look.get("ledBright"), int):
+            cmds.append({"cmd": "led", "side": "both", "bright": look["ledBright"]})
+        if isinstance(look.get("fan"), int):
+            cmds.append({"cmd": "fan", "level": look["fan"]})
+        for k in ("mic", "boop"):
+            if isinstance(look.get(k), bool):
+                cmds.append({"cmd": k, "on": look[k]})
+        for c in cmds:
+            ok, err = b.send(c)
+            if not ok:
+                return False, err
+            time.sleep(0.04)                # the ESP answers each with a status line; don't flood it
+        return True, None
+
+
+class Shuffle:
+    """Face shuffle: a random expression every so often (from all of them or a picked few),
+    paused while media, a game or the radio has the panels."""
+
+    def __init__(self, bridge, path):
+        self.bridge = bridge
+        self.path = path
+        self.conf = {"every": 0, "faces": []}
+        try:
+            with open(path) as f:
+                c = json.load(f)
+            self.conf.update({k: c[k] for k in self.conf if k in c})
+        except (OSError, ValueError, TypeError):
+            pass
+        self.next_at = 0.0
+        threading.Thread(target=self._run, daemon=True).start()
+
+    def set(self, every=None, faces=None):
+        if every is not None:
+            self.conf["every"] = int(min(3600, max(0, int(every))))
+        if faces is not None and isinstance(faces, list):
+            self.conf["faces"] = sorted({int(x) for x in faces if isinstance(x, int) and 0 <= x < 256})
+        self.next_at = time.time() + self.conf["every"]
+        try:
+            with open(self.path, "w") as f:
+                json.dump(self.conf, f)
+        except OSError:
+            pass
+        return dict(self.conf)
+
+    def _run(self):
+        while True:
+            time.sleep(1)
+            every = self.conf["every"]
+            b = self.bridge
+            if not every or time.time() < self.next_at or not b.faces:
+                continue
+            self.next_at = time.time() + every
+            s = b.status or {}
+            if s.get("game") or (s.get("media") not in (None, "", "face")) or (b.sdr and b.sdr.running and b.sdr.conf.get("panels")):
+                continue
+            pool = [i for i in (self.conf["faces"] or range(len(b.faces))) if i < len(b.faces) and i != s.get("face")]
+            if pool:
+                b.send({"cmd": "face", "i": random.choice(pool)})
+
+
 def make_handler(bridge):
     gate = RequestGate()
 
@@ -612,6 +801,16 @@ def make_handler(bridge):
                                         "log": list(bridge.log)[-200:]})
             if url.path == "/events":
                 return self._events()
+            if url.path == "/api/oled":
+                age = time.time() - bridge.oled_at if bridge.oled_at else None
+                return self._send(200, {"frame": bridge.oled if age is not None and age < 10 else None,
+                                        "age": age, "supported": bridge.oled_supported})
+            if url.path == "/api/pi":
+                return self._send(200, pi_info(bridge.data_dir))
+            if url.path == "/api/looks":
+                return self._send(200, {"looks": bridge.looks.items})
+            if url.path == "/api/shuffle":
+                return self._send(200, bridge.shuffle.conf)
             if url.path == "/api/wifi":
                 return self._send(200, wifi_request({"op": "status"}))
             if url.path == "/api/update":
@@ -771,7 +970,7 @@ def make_handler(bridge):
                     if q in bridge.clients:
                         bridge.clients.remove(q)
 
-        GATED = ("/api/cmd", "/api/sdr", "/api/update/online", "/api/wifi")
+        GATED = ("/api/cmd", "/api/sdr", "/api/update/online", "/api/wifi", "/api/looks", "/api/shuffle", "/api/pi")
         UNGATED_MEDIA = ("/api/media/upload", "/api/media/sync")
 
         def do_POST(self):
@@ -825,6 +1024,45 @@ def make_handler(bridge):
                     return self._send(400, {"error": "missing cmd"})
                 ok, err = bridge.send(obj)
                 return self._send(200 if ok else 503, {"ok": ok, "error": err})
+            if url.path == "/api/oled":
+                # A page that shows the OLED asks every few seconds; the firmware keeps sending for 15 s
+                obj = self._json(length) or {}
+                on = bool(obj.get("on", True))
+                ok, err = bridge.send({"cmd": "oled", "on": on, "ms": int(min(1000, max(100, int(obj.get("ms", 200)))))})
+                return self._send(200 if ok else 503, {"ok": ok, "error": err, "supported": bridge.oled_supported})
+            if url.path == "/api/looks":
+                obj = self._json(length) or {}
+                op, name = obj.get("op"), str(obj.get("name") or "").strip()
+                if op == "save" and name:
+                    ok, err = bridge.looks.capture(name, obj.get("emoji") or "")
+                elif op == "delete" and name:
+                    ok, err = bridge.looks.delete(name)
+                elif op == "apply" and name:
+                    ok, err = bridge.looks.apply(name)
+                else:
+                    return self._send(400, {"ok": False, "error": "bad request"})
+                return self._send(200 if ok else 409, {"ok": ok, "error": err, "looks": bridge.looks.items})
+            if url.path == "/api/shuffle":
+                obj = self._json(length) or {}
+                try:
+                    conf = bridge.shuffle.set(obj.get("every"), obj.get("faces"))
+                except (TypeError, ValueError):
+                    return self._send(400, {"ok": False, "error": "bad request"})
+                return self._send(200, dict(conf, ok=True))
+            if url.path == "/api/pi":
+                obj = self._json(length) or {}
+                action = obj.get("action")
+                if action == "restart_app":
+                    self._send(200, {"ok": True, "note": "restarting the Pi app, back in a few seconds"})
+                    threading.Timer(0.5, lambda: os._exit(0)).start()      # systemd starts it again
+                    return
+                if action in ("reboot", "poweroff"):
+                    res = wifi_request({"op": "power", "action": action}, timeout=10)
+                    return self._send(200 if res.get("ok") else 409, res)
+                if action == "esp_reboot":
+                    ok, err = bridge.send({"cmd": "reboot"})
+                    return self._send(200 if ok else 503, {"ok": ok, "error": err})
+                return self._send(400, {"ok": False, "error": "bad request"})
             if url.path == "/api/wifi":
                 obj = self._json(length) or {}
                 if not isinstance(obj, dict) or obj.get("op") not in ("scan", "add", "delete", "connect", "priority", "hotspot", "home"):
@@ -900,7 +1138,7 @@ def load_sdr(bridge):
     except ImportError:
         return                                  # radio not installed (install-sdr.sh): no radio page
     try:
-        bridge.sdr = SdrService(bridge)
+        bridge.sdr = SdrService(bridge, conf_path=os.path.join(bridge.data_dir, "sdr.json"))
     except Exception as e:                      # never take the bridge down for the optional radio
         print(f"radio module failed to start: {e}", flush=True)
 

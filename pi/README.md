@@ -100,7 +100,19 @@ To put it on the home screen:
 1. Open that address in **Safari** (not Chrome; only Safari can add apps on iPhone).
 2. Tap the **Share** button, then **Add to Home Screen**, then **Add**.
 3. Open **ProtoPanda** from the home screen: it runs full screen with its own icon, tabs for Face, Media,
-   Games, Radio and More, and reconnects by itself when you come back to it.
+   Play, Radio and More, and reconnects by itself when you come back to it.
+
+What's in it:
+- **Face**: a live copy of the head's OLED screen with the menu buttons under it (needs head firmware
+  pp-20261212e or newer), favourites, expressions with search, **Looks** (face + brightness + LEDs + fan saved
+  under a name, kept on the Pi so every phone sees them), **Shuffle** (a random face every 15 s to 15 min, from
+  faces you pick; it pauses while a game, clip or the radio is on the panels), mic, boop and head motion.
+- **Play**: phone games drawn at 64x32 and shown on the visor: Den Crawl 3D (raycast maze), Night Drive (3D
+  racer), Star Patrol (waves and bosses), Fluff Run, Rocks, Flappy, Pong, Dodge, Duel and Simon. Steer by touch,
+  by tilting the phone, or with your own head (the head's motion sensor). Plus the on-head games and remote.
+- **Radio**: see [Radio](#radio-sdr).
+- **More**: LED strips, fan, Pi health (temperature, load, RAM, SD space, uptime, under-voltage warnings),
+  restart the app, reboot or shut down the Pi, restart the head, Wi-Fi, updates, colour test and the log.
 
 No App Store, Mac or paid developer account needed, and it never expires. It updates itself whenever the Pi
 is updated (the Pi serves the newest version). It needs the phone on the Pi's network to do anything, like
@@ -129,6 +141,11 @@ Check it with `python3 pi/tests/test_spam_taps.py` (needs pyserial and Pillow).
 - **Enhance** (on by default, next to the rotate buttons): a bit more saturation and contrast, a light sharpen,
   near-black pushed to black, and an ordered dither so gradients don't band. Small sources (pixel art,
   sprites up to 128x64) are scaled with hard edges. Turn it off for already-tuned 64x32 art.
+- **Scaling for LEDs:** with numpy installed (`install.sh` adds it), pictures and video are shrunk in linear light
+  (the way LEDs mix light) from a 4x (pictures) or 3x (video) larger size. Thin bright lines, stars and text stay
+  visible instead of turning to mush, and colour boost goes to dull colours more than already-bright ones, so skin
+  doesn't go orange. Video also gets a light shimmer filter: pixels that barely change are held steady, so
+  flat areas don't crawl. Without numpy it falls back to the old scaling.
 - **Copy whole library to the head** saves everything that isn't on the head yet, so it all plays with the Pi off.
 - The head's SD card must be **FAT32** (exFAT isn't supported by the firmware). Cards up to 32 GB format as FAT32
   normally; for bigger ones use a FAT32 formatter. Clips go in `/media`, faces in `/prototracer/`.
@@ -187,12 +204,32 @@ Open **Radio** on the page:
 - **Views on the panels:** spectrum and waterfall together, waterfall only, bars, or a planes radar.
   Colours: rainbow, fire, ice, cyan. You can also set zoom, contrast and scroll speed, or choose *Page only* to keep the face on.
 - **OLED:** while the radio runs, the Home screen shows the frequency, mode, signal strength and a mini spectrum.
-- **Listen:** FM, NFM or AM audio plays in the phone's browser.
+- **Listen:** FM, NFM or AM audio plays in the phone's browser, with a volume slider.
+- **Waterfall on the page:** a sharp 256-column waterfall with an S-meter. Tap a signal to tune to it.
+- **Gain:** *Auto* or *Manual*. Manual uses the dongle's real gain steps (0 to ~50 dB). Start around 30 dB, go up
+  for weak signals and down if strong stations smear across the waterfall.
+- **Squelch:** mutes the sound until a signal is that many dB above the noise.
+- **PPM:** corrects the dongle's crystal if stations sit slightly off frequency. **Digital AGC** helps weak AM/NFM.
+  **Bias tee** puts 4.5 V on the antenna socket for an LNA or active antenna only. **HF below 24 MHz** uses direct
+  sampling on a V3; a V4 does HF by itself.
+- **Bookmarks and scan:** ★ saves the frequency and sound mode. *Scan* steps through your bookmarks (or the presets),
+  stops on anything above the squelch (or 12 dB), stays 2.5 s after it goes quiet, then moves on. Each channel
+  plays in its own sound mode. *Skip* moves on straight away.
 - **Presets:** FM radio, airband, NOAA weather, 2 m ham, 433 MHz, PMR446 and ADS-B planes.
+- Radio settings and bookmarks are kept in `/var/lib/protopanda/sdr.json`.
 - With no dongle plugged in, it shows demo signals so you can try the views.
 
 With the ESP on the GPIO UART the USB bus runs at 480 Mbit/s and everything works, planes included. If `dwc_otg.speed=1` is still set (ESP on USB), the dongle is held to 250 kHz and planes are off.
 Panel frames use the media player's path (UDP 127.0.0.1:5005, 64x32 RGB24). The face comes back about 2.5 s after you stop the radio.
+
+### Radar position (from the phone)
+The radar needs to know where the head is. On the phone page (Radio → Planes radar) or the full page (Radar):
+- **Use this phone** (full page: **Use my location**) sends the position once; **Follow me** keeps sending it while the page is open,
+  but only after you've moved about 80 m.
+- Or paste coordinates or a maps link ("42.67, -83.21" or a Google/Apple Maps link) and press Set.
+- The native iPhone app gives the location itself. A browser only shares location over https, so on
+  `http://proto.local` use the app or paste coordinates.
+- Changing the position doesn't restart the radio or the plane decoder. It is saved in `sdr.json`.
 
 ### Radar and the head sensor (MPU6050)
 With an MPU6050 in the head (wiring in PROTOPANDA.md), the ESP sends its heading and the planes radar turns with your

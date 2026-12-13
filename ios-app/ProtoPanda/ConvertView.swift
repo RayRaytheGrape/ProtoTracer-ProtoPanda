@@ -47,6 +47,7 @@ struct ConvertView: View {
                     Card(title: "Look") {
                         Picker("Fit", selection: $job.fit) { ForEach(FitMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
                         Toggle("Boost colours", isOn: $job.enhance).font(.subheadline).tint(.ppAccent)
+                        Toggle("Cut out people (on-phone AI)", isOn: $job.cutout).font(.subheadline).tint(.ppAccent)
                         if job.isVideo {
                             HStack {
                                 Text("Frames/s").font(.subheadline).foregroundColor(.ppDim)
@@ -193,6 +194,7 @@ final class ConvertJob: ObservableObject {
     @Published var error: String?
     @Published var fit: FitMode = .fit
     @Published var enhance = true
+    @Published var cutout = false
     @Published var fps = 12.0
     @Published var seconds = 6.0
     @Published var start = 0.0
@@ -231,13 +233,13 @@ final class ConvertJob: ObservableObject {
         error = nil
         progress = 0
         stage = "Converting on the phone…"
-        let fit = self.fit, enhance = self.enhance, fps = self.fps, seconds = self.seconds, start = self.start
+        let fit = self.fit, enhance = self.enhance, cut = self.cutout, fps = self.fps, seconds = self.seconds, start = self.start
         let result: ([[UInt8]], [Double])
         switch src {
         case .image(let data):
-            result = await Task.detached(priority: .userInitiated) { Self.convertImage(data, fit: fit, enhance: enhance) }.value
+            result = await Task.detached(priority: .userInitiated) { Self.convertImage(data, fit: fit, enhance: enhance, cutout: cut) }.value
         case .video(let url):
-            result = await Self.convertVideo(url, fit: fit, enhance: enhance, fps: fps, seconds: seconds, start: start) { p in
+            result = await Self.convertVideo(url, fit: fit, enhance: enhance, cutout: cut, fps: fps, seconds: seconds, start: start) { p in
                 Task { @MainActor in self.progress = p }
             }
         }
@@ -251,7 +253,7 @@ final class ConvertJob: ObservableObject {
         working = false
     }
 
-    nonisolated static func convertImage(_ data: Data, fit: FitMode, enhance: Bool) -> ([[UInt8]], [Double]) {
+    nonisolated static func convertImage(_ data: Data, fit: FitMode, enhance: Bool, cutout: Bool) -> ([[UInt8]], [Double]) {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return ([], []) }
         let count = CGImageSourceGetCount(src)
         let maxFrames = 150
@@ -262,7 +264,7 @@ final class ConvertJob: ObservableObject {
             let opts = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 512,
                         kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary
             if let cg = CGImageSourceCreateThumbnailAtIndex(src, i, opts) {
-                frames.append(FrameKit.render(cg, fit: fit, enhance: enhance))
+                frames.append(FrameKit.render(cutout ? FrameKit.cutOutPeople(cg) : cg, fit: fit, enhance: enhance))
                 var d = 0.0
                 for k in i..<min(count, i + step) { d += delay(src, k) }
                 delays.append(count == 1 ? 1.0 : max(0.02, d))
@@ -285,7 +287,7 @@ final class ConvertJob: ObservableObject {
         return 0.1
     }
 
-    nonisolated static func convertVideo(_ url: URL, fit: FitMode, enhance: Bool, fps: Double, seconds: Double, start: Double,
+    nonisolated static func convertVideo(_ url: URL, fit: FitMode, enhance: Bool, cutout: Bool, fps: Double, seconds: Double, start: Double,
                                          progress: @escaping (Double) -> Void) async -> ([[UInt8]], [Double]) {
         await Task.detached(priority: .userInitiated) { () -> ([[UInt8]], [Double]) in
             let asset = AVURLAsset(url: url)
@@ -305,7 +307,7 @@ final class ConvertJob: ObservableObject {
                 if Task.isCancelled { break }
                 let t = CMTime(seconds: begin + Double(k) / fps, preferredTimescale: 600)
                 if let cg = try? gen.copyCGImage(at: t, actualTime: nil) {
-                    frames.append(FrameKit.render(cg, fit: fit, enhance: enhance))
+                    frames.append(FrameKit.render(cutout ? FrameKit.cutOutPeople(cg) : cg, fit: fit, enhance: enhance))
                 }
                 progress(Double(k + 1) / Double(n))
             }

@@ -17,6 +17,7 @@
 // #define LANG_CN
 
 #include <Arduino.h>
+#include <new>
 #include "BoardPins.h" // all board GPIOs (-D PROTOPANDA selects the Proto Panda map)
 #ifndef STATUS_NEOPIXEL_COUNT
 #define STATUS_NEOPIXEL_COUNT 1
@@ -348,7 +349,26 @@ TasESP32P4KitV0 controller = TasESP32P4KitV0(maxBrightness);
 Adafruit_NeoPixel nowpixels(STATUS_NEOPIXEL_COUNT, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #endif
 
+// [RAM] The face/animation object (~17 KB: animators, materials, face tables) is built in PSRAM instead of
+// internal RAM, which leaves that internal RAM for the panel DMA buffer (8-bit colour) and Bluetooth.
+// Only tasks use it (never an interrupt or DMA), so PSRAM is safe for it. The panel frame buffer itself
+// stays in internal RAM (moving that is what blanked the panels before).
+// -D ANIMATION_IN_PSRAM=0 puts it back in internal RAM.
+#ifndef ANIMATION_IN_PSRAM
+#define ANIMATION_IN_PSRAM 1
+#endif
+#if ANIMATION_IN_PSRAM
+static JsonDrivenProtogenAnimation &MakeAnimation()
+{
+  constexpr size_t kAlign = alignof(JsonDrivenProtogenAnimation) < 8 ? 8 : alignof(JsonDrivenProtogenAnimation);
+  void *mem = heap_caps_aligned_alloc(kAlign, sizeof(JsonDrivenProtogenAnimation), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+  if (!mem) mem = heap_caps_aligned_alloc(kAlign, sizeof(JsonDrivenProtogenAnimation), MALLOC_CAP_8BIT);  // no PSRAM: as before
+  return *new (mem) JsonDrivenProtogenAnimation();
+}
+JsonDrivenProtogenAnimation &animation = MakeAnimation();
+#else
 JsonDrivenProtogenAnimation animation = JsonDrivenProtogenAnimation();
+#endif
 #ifdef PRINTINFO
 #include "Debug/MaterialProfileCheck.h"
 Material* gProfileMaterial = nullptr;
@@ -680,6 +700,9 @@ void setup()
 #ifdef PROTOPANDA
   // Pi companion link: faster console so the Pi can stream media frames (PiLink.h).
   Serial.setRxBufferSize(2048);
+  // A TX buffer so an OLED mirror frame (~1.4 KB, PiLink::Mirror) drains in the background
+  // instead of holding up the face render for ~15 ms.
+  Serial.setTxBufferSize(4096);
   Serial.begin(PI_LINK_BAUD);
 #else
   Serial.begin(115200);

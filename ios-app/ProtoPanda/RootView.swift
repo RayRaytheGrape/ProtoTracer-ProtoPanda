@@ -2,6 +2,9 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject var head: HeadFinder
+    @ObservedObject private var ble = HeadBLE.shared
+    /// While only Bluetooth works, look for the Pi again now and then (Wi-Fi may come back).
+    private let retry = Timer.publish(every: 20, on: .main, in: .common).autoconnect()
 
     var body: some View {
         ZStack {
@@ -10,12 +13,34 @@ struct RootView: View {
             case .found(let url):
                 MainTabs(base: url).id(url)
             case .searching:
-                SearchingView()
+                if ble.connected {
+                    bluetoothOnly("Looking for the Pi on Wi-Fi… Meanwhile the head is controlled over Bluetooth.")
+                } else {
+                    SearchingView()
+                }
             case .notFound:
-                NotFoundView()
+                if ble.connected {
+                    bluetoothOnly("Can't reach the Pi on Wi-Fi, so this talks to the head over Bluetooth. Faces, brightness and lights work; media and the radio come back with Wi-Fi.")
+                } else {
+                    NotFoundView()
+                }
             }
         }
-        .task { head.search() }
+        .task {
+            head.search()
+            ble.start()
+        }
+        .onReceive(retry) { _ in
+            if head.state == .notFound && ble.connected { head.search() }
+        }
+    }
+
+    private func bluetoothOnly(_ text: String) -> some View {
+        NavigationView {
+            BluetoothRemoteView(banner: text, onRetryWifi: { head.search() })
+                .navigationTitle("Bluetooth")
+        }
+        .navigationViewStyle(.stack)
     }
 }
 
@@ -38,6 +63,7 @@ struct SearchingView: View {
 struct NotFoundView: View {
     @EnvironmentObject var head: HeadFinder
     @State private var address = ""
+    @State private var showBluetooth = false
 
     var body: some View {
         ScrollView {
@@ -89,10 +115,27 @@ struct NotFoundView: View {
                 Text("Tried: " + head.candidates.joined(separator: ", "))
                     .font(.caption)
                     .foregroundColor(.ppDim)
+
+                Button(action: { showBluetooth = true }) {
+                    Label("Control the head over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
+                        .frame(maxWidth: .infinity, minHeight: 46)
+                }
+                .buttonStyle(.bordered)
+                .tint(.ppPurple)
+                .padding(.top, 8)
+                Text("No Wi-Fi needed: the phone talks to the head directly when it's within about 10 m.")
+                    .font(.caption)
+                    .foregroundColor(.ppDim)
             }
             .padding(20)
         }
         .onAppear { address = head.customHost }
+        .sheet(isPresented: $showBluetooth) {
+            NavigationView {
+                BluetoothRemoteView().navigationTitle("Bluetooth")
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showBluetooth = false } } }
+            }
+        }
     }
 
     private func connect() {

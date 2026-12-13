@@ -31,6 +31,8 @@ That's the hardware: GPIO40 floats in the bootloader. Add 10 kΩ from GPIO40 to 
 | Panels dark, the board reboots | Out of internal RAM. Check the `[RAM] ... largestBlock=` lines, and turn off features you don't use |
 | Colours swapped (red shows as blue and so on) | Pi page → **Panels → Colours look wrong?** and pick the order the test card shows |
 | Dark gradients look banded | 8-bit colour may have fallen back to 6-bit (not enough RAM at boot). The boot log then shows `[HUB75] DMA allocation failed at 8-bit depth, retrying at 6-bit depth` |
+| Face FPS dropped after pp-20261212e | The animation object now lives in PSRAM to free ~17 KB of internal RAM (more room for 8-bit colour and Bluetooth). If the face got slower, build with `-D ANIMATION_IN_PSRAM=0` to put it back |
+| Phone app's Bluetooth remote says "Waiting for the head" | The head needs firmware pp-20261212e or newer. Check Settings → ProtoPanda → Bluetooth is allowed. Only one phone can be connected over Bluetooth at a time |
 | Only one panel lights | Check the chain: board → panel 1 IN, panel 1 OUT → panel 2 IN |
 | Panels flicker or the head browns out at full white | Lower the brightness (50 to 60 % on a 5 A buck) and use short, thick power wires |
 | OLED upside down | Change `STATUS_DISPLAY_ROTATION` (1 or 3) in `BoardPins.h` |
@@ -83,12 +85,19 @@ That's the hardware: GPIO40 floats in the bootloader. Add 10 kΩ from GPIO40 to 
 | The ESP wasn't flashed | It only flashes when the firmware version differs. Older firmware than pp-step6c can't be flashed over the wires: flash once from a laptop |
 | ESP flash over the wires failed | The old firmware keeps running when an update image is refused. Try again, or use the IO0 wire or a laptop |
 | Result says reboot | Boot settings changed. `sudo reboot` once |
+| Faces gone after flashing `full.bin` at 0x0 | Flash the release's `-faces-littlefs-0xC90000.bin` at **0xC90000** (see [updating.md](updating.md#flash-from-a-laptop)). From pp-20261212e the `full.bin` includes them |
+| OLED box on the page says the firmware can't share its screen | The head runs firmware older than pp-20261212e. Update it (More → Update, or USB) |
 
 ## Radio
 
 | Symptom | Fix |
 |---|---|
 | Only demo signals | The dongle isn't detected. Check `lsusb`, re-run `sudo bash install-sdr.sh` (the V4 needs the rtl-sdr-blog driver) |
+| Only demo signals, log says `No module named 'pkg_resources'` | pyrtlsdr needs setuptools older than 81. Re-run `sudo bash install-sdr.sh` (or `install.sh`), which now installs `setuptools<81` |
+| Sound stutters | Fixed in pp-20261212e: the dongle is read on its own thread. The **dropped** count on the page should stay near 0. If it climbs, the Pi is overloaded: close other pages or lower the waterfall speed |
+| Everything is a smear of signal | Gain too high. Switch Gain to **Manual** and lower it until the noise floor is dark |
+| Stations are a little off frequency | Set **PPM** (try ±1 at a time until a known station is centred) |
+| Gain, bookmarks or other radio settings reset after a restart | Fixed in pp-20261212e: they are now saved in `/var/lib/protopanda/sdr.json` (older versions tried `/etc`, which the bridge can't write) |
 | Planes are greyed out, sample rate stuck at 250 kS/s | USB is at full speed. Remove `dwc_otg.speed=1` from `cmdline.txt` (re-running `install.sh` does it) and reboot |
 | Head browns out with the SDR | Budget: Pi about 0.5 A plus SDR about 0.3 A on top of the panels. Lower the brightness or give the Pi its own supply |
 
