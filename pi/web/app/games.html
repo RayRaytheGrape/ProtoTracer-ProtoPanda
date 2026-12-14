@@ -4,60 +4,87 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="theme-color" content="#0e0b18">
+<meta name="theme-color" content="#FFF8EE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1D1B22" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/app/icon-180.png">
+<link rel="icon" type="image/png" href="/app/icon-192.png">
+<link rel="stylesheet" href="/app/style.css?v=4">
 <title>ProtoPanda games</title>
 <style>
-  :root { --bg:#0e0b18; --card:#191429; --card2:#241d3b; --well:#110d1e; --line:#2e2648; --text:#f3efff; --dim:#a69dc8;
-          --blue:#38C6FF; --purple:#CA75FF; --ink:#0b0716; --warn:#ff6b8f;
-          --round: ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, -apple-system, sans-serif; }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
-  html, body { margin:0; background:var(--bg); color:var(--text); font:16px/1.35 var(--round); overscroll-behavior:none; }
+  * { -webkit-user-select:none; user-select:none; }
+  input { -webkit-user-select:text; user-select:text; }
+  html, body { overscroll-behavior:none; }
   body { padding:calc(env(safe-area-inset-top) + 8px) 12px calc(env(safe-area-inset-bottom) + 12px); min-height:100vh; display:flex; flex-direction:column; gap:10px;
-         max-width:760px; margin:0 auto;
-         background:radial-gradient(120% 50% at 100% 0%, #2a1748 0%, transparent 60%), radial-gradient(90% 40% at 0% 0%, #0f2f45 0%, transparent 55%), var(--bg); }
-  header { display:flex; align-items:center; gap:8px; }
-  header h1 { font-size:26px; margin:0; flex:1; font-weight:800; }
-  a.back { color:var(--blue); text-decoration:none; font-size:15px; font-weight:700; }
-  .screen { position:relative; border-radius:14px; background:#000; padding:6px; border:1px solid var(--line); }
-  canvas { width:100%; aspect-ratio:2/1; image-rendering:pixelated; image-rendering:crisp-edges; background:#000; border-radius:8px; display:block; }
-  .games { display:grid; grid-template-columns:repeat(2, 1fr); gap:7px; }
-  .games button { text-align:left; display:flex; flex-direction:column; gap:1px; padding:9px 11px; }
-  .games button small { color:var(--dim); font-weight:500; font-size:11.5px; }
-  .games button.sel small { color:#0b2a3a; }
-  .games .tag { font-size:10px; font-weight:800; color:var(--purple); letter-spacing:.04em; }
-  .games button.sel .tag { color:#3d1460; }
-  button { font:inherit; font-weight:700; color:var(--text); background:var(--card2); border:1px solid var(--line); border-radius:14px; padding:11px 8px; min-height:46px; touch-action:manipulation; cursor:pointer; }
-  button:active { transform:scale(.96); }
-  button.sel { background:var(--blue); color:var(--ink); border-color:var(--blue); }
-  .row { display:flex; gap:8px; align-items:center; }
-  .sub { color:var(--dim); font-size:14px; }
-  .pill { font-size:12px; font-weight:700; padding:4px 10px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); }
-  .pill.on { color:var(--ink); background:var(--blue); border-color:var(--blue); }
-  .seg { display:flex; gap:3px; background:var(--well); padding:3px; border-radius:14px; border:1px solid var(--line); flex:1; }
-  .seg button { flex:1; border:0; background:transparent; min-height:36px; padding:6px 4px; font-size:13.5px; border-radius:11px; }
-  .seg button.sel { background:var(--purple); color:var(--ink); }
-  #pad { flex:1; min-height:210px; background:var(--card); border:1px solid var(--line); border-radius:20px; position:relative; touch-action:none; overflow:hidden; }
-  #pad .half { position:absolute; top:0; bottom:0; width:50%; display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:14px; text-align:center; padding:12px; font-weight:600; }
-  #pad .l { left:0; border-right:1px dashed var(--line); } #pad .r { right:0; }
+         max-width:760px; margin:0 auto; }
+  .apphead .cat { height:40px; }
+  a.back { text-decoration:none; font-weight:600; font-size:15px; padding:10px 4px; }
+  #gtabs { flex:0 0 auto; }
+  .tab { display:none; }
+  .tab.on { display:flex; flex-direction:column; gap:10px; }
+  #t-phone.on { flex:1; }
+  .tab .card { margin:0; }
+  #screenBox { padding:6px; }
+  #screenBox canvas { aspect-ratio:2/1; background:#000; border-radius:4px; }
+  .games { display:grid; grid-template-columns:repeat(2, 1fr); gap:6px; }
+  .games button { text-align:left; display:flex; flex-direction:column; gap:1px; padding:8px 10px; }
+  .games button small { color:var(--dim); font-weight:400; font-size:12px; }
+  .games button.sel small { color:var(--on-acc); }
+  .games .tag { font-size:11px; font-weight:700; color:var(--pur-text); }
+  .games button.sel .tag { color:var(--on-acc); }
+  #pad { flex:1; min-height:210px; background:var(--card); border:1px solid var(--line); border-radius:10px; position:relative; touch-action:none; overflow:hidden; }
+  #pad .half { position:absolute; top:0; bottom:0; width:50%; display:flex; align-items:center; justify-content:center; color:var(--dim); font-size:14px; text-align:center; padding:12px; }
+  #pad .l { left:0; border-right:1px dashed var(--line2); } #pad .r { right:0; }
   #pad.one .half { width:100%; border:0; } #pad.one .r { display:none; }
-  #pad .knob { position:absolute; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; border:2px solid var(--blue); display:none; pointer-events:none;
-               box-shadow:0 0 18px rgba(56,198,255,.35); }
+  #pad .knob { position:absolute; width:56px; height:56px; margin:-28px 0 0 -28px; border-radius:50%; border:2px solid var(--blue); background:rgba(56,198,255,.15); display:none; pointer-events:none; }
   #pad .knob.on { display:block; }
-  #pad .base { position:absolute; width:120px; height:120px; margin:-60px 0 0 -60px; border-radius:50%; border:1px dashed #4b4175; display:none; pointer-events:none; }
+  #pad .base { position:absolute; width:120px; height:120px; margin:-60px 0 0 -60px; border-radius:50%; border:1px dashed var(--line2); display:none; pointer-events:none; }
   #pad .base.on { display:block; }
+  .cross { display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 58px); gap:6px; }
+  .cross button { font-size:20px; }
 </style>
 </head>
 <body>
-<header><a class="back" href="/app/" id="backLink">‹ Back</a><h1>Games</h1>
-  <button id="muteBtn" style="min-height:34px;padding:4px 10px">🔊</button><span class="pill" id="livePill">preview</span></header>
-<div class="screen"><canvas id="screen" width="64" height="32"></canvas></div>
-<div class="row"><div class="sub" id="info" style="flex:1">Pick a game. It runs on this phone and shows on your visor.</div>
-  <button id="visorBtn" class="sel" style="min-height:36px;padding:6px 12px">On visor</button></div>
-<div class="row"><div class="seg" id="ctl"><button data-ctl="touch" class="sel">👆 Touch</button><button data-ctl="tilt">📱 Tilt</button><button data-ctl="head">🙂 My head</button></div></div>
-<div class="games" id="list"></div>
-<div id="pad" class="one"><div class="half l" id="padL">Tap to start</div><div class="half r" id="padR"></div><div class="base" id="base"></div><div class="knob" id="knob"></div></div>
+<div id="toast"><img src="/app/cat.png" alt=""><div class="bubble" id="toastMsg"></div></div>
+<header class="apphead"><a class="back" href="/app/" id="backLink">‹ Back</a><img class="cat" src="/app/cat.png" alt="">
+  <div class="ttl"><h1 class="name">Games</h1></div>
+  <button id="muteBtn" style="padding:6px 12px">Sound on</button></header>
+<div class="seg" id="gtabs"><button data-gt="phone">Phone games</button><button data-gt="pi">Pi games</button><button data-gt="head">On the head</button></div>
 
+<!-- games that run on this phone, drawn here and sent to the visor -->
+<section class="tab" id="t-phone">
+  <div class="screen" id="screenBox"><canvas id="screen" width="64" height="32"></canvas></div>
+  <div class="row" style="margin:0"><div class="sub" id="info" style="flex:1">Pick a game. It runs on this phone and shows on your visor.</div>
+    <span class="pill" id="livePill">preview</span>
+    <button id="visorBtn" class="sel" style="padding:6px 12px">On visor</button></div>
+  <div class="seg" id="ctl"><button data-ctl="touch" class="sel">Touch</button><button data-ctl="tilt">Tilt</button><button data-ctl="head">My head</button></div>
+  <div class="games" id="list"></div>
+  <div id="pad" class="one"><div class="half l" id="padL">Tap to start</div><div class="half r" id="padR"></div><div class="base" id="base"></div><div class="knob" id="knob"></div></div>
+</section>
+
+<!-- console games run by an emulator on the Pi (pigames.js) -->
+<section class="tab" id="t-pi">
+  <div class="card"><h2>Pi games</h2>
+    <div class="small" style="margin:-4px 0 10px">NES, Game Boy, Mega Drive, SNES and more, played on the Pi and shown on the visor. Use the buttons here, a keyboard or a game controller.</div>
+    <div id="piGames"></div></div>
+  <div class="small" style="padding:0 2px">Games read backwards on the right panel? Set "Pictures and text on the right panel" to Same way round on the <a href="/app/">Face tab</a> (Panels).</div>
+</section>
+
+<!-- the mini games built into the head (ESP) -->
+<section class="tab" id="t-head">
+  <div class="card"><h2>Games on the head</h2>
+    <div class="g2"><button data-hg="snake">Snake</button><button data-hg="breakout">Breakout</button><button data-hg="tetris">Blocks</button><button data-hg="slots">Slots</button></div>
+    <div class="sub" id="gameInfo" style="margin-top:10px">Not playing</div>
+    <div class="small" style="margin-top:4px">These run on the head itself. A boop or a nod counts as OK.</div></div>
+  <div class="small" style="padding:0 2px">Games read backwards on the right panel? Set "Pictures and text on the right panel" to Same way round on the <a href="/app/">Face tab</a> (Panels).</div>
+  <div class="card"><h2>Remote</h2>
+    <div class="cross">
+      <button data-hb="back" style="font-size:15px">Back</button><button data-hb="up" aria-label="Up">▲</button><span></span>
+      <button data-hb="left" aria-label="Left">◀</button><button data-hb="ok" class="blu" style="font-size:16px">OK</button><button data-hb="right" aria-label="Right">▶</button>
+      <span></span><button data-hb="down" aria-label="Down">▼</button><button data-hstop class="dang" style="font-size:15px">Stop</button>
+    </div></div>
+</section>
+
+<script src="/app/pigames.js"></script>
 <script>
 "use strict";
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -120,8 +147,8 @@ function sfx(f, d = 0.08, type = "square", vol = 0.05, slide = 0) {
   o.connect(gn); gn.connect(actx.destination); o.start(t); o.stop(t + d + 0.02);
 }
 function boom() { sfx(160, 0.25, "sawtooth", 0.06, -120); }
-$("#muteBtn").textContent = muted ? "🔇" : "🔊";
-$("#muteBtn").onclick = () => { muted = !muted; localStorage.setItem("mute", muted ? "1" : "0"); $("#muteBtn").textContent = muted ? "🔇" : "🔊"; if (!muted) unlockAudio(); };
+$("#muteBtn").textContent = muted ? "Muted" : "Sound on";
+$("#muteBtn").onclick = () => { muted = !muted; localStorage.setItem("mute", muted ? "1" : "0"); $("#muteBtn").textContent = muted ? "Muted" : "Sound on"; if (!muted) unlockAudio(); };
 
 // ───────── input ─────────
 // The pad: one big touch area (or two halves for 2-player games). Games read taps, finger positions and
@@ -215,7 +242,7 @@ function finish(k, score) { tapBlockUntil = performance.now() + 700; if (saveBes
 const GAMES = {
   // ── 3D maze (raycaster) ──
   maze: {
-    name: "🧭 Den Crawl 3D", tag: "NEW · 3D", desc: "find the treat in the maze", one: true, stick: true,
+    name: "Den Crawl", tag: "3D", desc: "find the treat in the maze", one: true, stick: true,
     hint: "Drag to walk and turn (or tilt / your head). Find the glowing treat. Quick tap for the map.",
     init(lv = 1, score = 0) {
       this.lv = lv; this.score = score; this.t = 0; this.map = false; this.state = "play"; this.flash = 0;
@@ -297,7 +324,7 @@ const GAMES = {
 
   // ── space shooter ──
   shooter: {
-    name: "🚀 Star Patrol", tag: "NEW", desc: "waves, power-ups, bosses", one: true,
+    name: "Star Patrol", desc: "waves, power-ups, bosses", one: true,
     hint: "Slide to fly (or tilt / your head). It fires by itself. Grab the purple S for spread shots!",
     init() {
       this.x = 30; this.lives = 3; this.score = 0; this.wave = 0; this.t = 0; this.inv = 60; this.spread = 0;
@@ -389,7 +416,7 @@ const GAMES = {
 
   // ── pseudo-3D racer ──
   racer: {
-    name: "🏁 Night Drive", tag: "NEW · 3D", desc: "beat the clock, dodge traffic", one: true,
+    name: "Night Drive", tag: "3D", desc: "beat the clock, dodge traffic", one: true,
     hint: "Steer with your thumb (left/right of the pad), the phone's tilt, or your head. Hold two fingers to brake.",
     init() { this.d = 0; this.v = 0; this.x = 0; this.curve = 0; this.sky = 0; this.time = 35; this.cp = 1500; this.state = "ready"; this.t = 0; this.cars = []; this.crash = 0; this.score = 0; },
     curveAt(d) { return 0.9 * Math.sin(d * 0.0021) * Math.sin(d * 0.0007 + 1) + 0.4 * Math.sin(d * 0.0053); },
@@ -461,7 +488,7 @@ const GAMES = {
 
   // ── platform runner ──
   runner: {
-    name: "🐾 Fluff Run", tag: "NEW", desc: "jump, double jump, snack", one: true,
+    name: "Fluff Run", desc: "jump, double jump, snack", one: true,
     hint: "Tap to jump, tap again in the air to double jump. Snacks are worth 5!",
     init() { this.snackN = 0; this.y = 22; this.v = 0; this.jumps = 0; this.obs = []; this.snacks = []; this.d = 0; this.sp = 0.8; this.score = 0; this.state = "ready"; this.t = 0; this.next = 40; },
     step() {
@@ -510,7 +537,7 @@ const GAMES = {
 
   // ── rocks ──
   rocks: {
-    name: "☄️ Rocks", tag: "NEW", desc: "turn, thrust, blast", one: true, stick: true,
+    name: "Rocks", desc: "turn, thrust, blast", one: true, stick: true,
     hint: "Drag to turn (left/right) and thrust (up). It fires by itself. Quick tap to warp out of trouble.",
     init() { this.x = 32; this.y = 16; this.vx = 0; this.vy = 0; this.a = -Math.PI / 2; this.b = []; this.r = []; this.fx = []; this.score = 0; this.lives = 3; this.lv = 0; this.inv = 60; this.state = "ready"; this.t = 0; this.wave(); },
     wave() { this.lv++; for (let i = 0; i < 2 + this.lv; i++) { const a = rnd(0, 6.28); this.r.push({ x: 32 + Math.cos(a) * 30, y: 16 + Math.sin(a) * 16, vx: rnd(-0.3, 0.3), vy: rnd(-0.25, 0.25), s: 3 }); } },
@@ -562,7 +589,7 @@ const GAMES = {
 
   // ── the originals ──
   flappy: {
-    name: "🐦 Flappy", desc: "tap to flap", one: true, hint: "Tap to flap",
+    name: "Flappy", desc: "tap to flap", one: true, hint: "Tap to flap",
     init() { this.y = 14; this.v = 0; this.pipes = []; this.t = 0; this.score = 0; this.state = "ready"; },
     step() {
       const flap = tapped() || input.keys.has("ArrowUp");
@@ -592,7 +619,7 @@ const GAMES = {
   },
 
   pong: {
-    name: "🏓 Pong", desc: "1 or 2 players", hint: "Drag up and down. Left side: you. Right side: a friend (or the computer if nobody's there).",
+    name: "Pong", desc: "1 or 2 players", hint: "Drag up and down. Left side: you. Right side: a friend (or the computer if nobody's there).",
     init() { this.l = 12; this.r = 12; this.sl = 0; this.sr = 0; this.serve(1); this.cpu = true; this.win = ""; this.idle = 0; },
     serve(dir) { this.bx = 32; this.by = 16; this.vx = 0.7 * dir; this.vy = (Math.random() - 0.5) * 0.9; this.wait = 25; },
     step() {
@@ -628,7 +655,7 @@ const GAMES = {
   },
 
   dodge: {
-    name: "🌧 Dodge", desc: "slide out of the way", one: true, hint: "Slide your finger left and right to dodge (or tilt / your head)",
+    name: "Dodge", desc: "slide out of the way", one: true, hint: "Slide your finger left and right to dodge (or tilt / your head)",
     init() { this.x = 30; this.rocks = []; this.t = 0; this.score = 0; this.state = "ready"; },
     step() {
       if (this.state !== "play") { if (tapped()) { if (this.state === "over") this.init(); this.state = "play"; } }
@@ -657,7 +684,7 @@ const GAMES = {
   },
 
   duel: {
-    name: "⚡ Reaction duel", desc: "2 players, fastest tap", hint: "Two players, one side each. Wait for GREEN, then tap your side first. Tap too early and you lose the round!",
+    name: "Reaction duel", desc: "2 players, fastest tap", hint: "Two players, one side each. Wait for GREEN, then tap your side first. Tap too early and you lose the round!",
     init() { this.a = 0; this.b = 0; this.next(); this.msg = ""; },
     next() { this.state = "wait"; this.go = 40 + Math.floor(Math.random() * 110); this.t = 0; },
     step() {
@@ -691,7 +718,7 @@ const GAMES = {
   },
 
   simon: {
-    name: "🎵 Simon", desc: "copy the colours", one: true, hint: "Watch the colours, then tap the same corners in order",
+    name: "Simon", desc: "copy the colours", one: true, hint: "Watch the colours, then tap the same corners in order",
     init() { this.seq = [rnd4()]; this.i = 0; this.state = "show"; this.t = 0; this.lit = -1; },
     step() {
       this.t++;
@@ -751,8 +778,9 @@ $("#list").innerHTML = Object.entries(GAMES).map(([k, v]) =>
   `<button data-game="${k}">${v.tag ? `<span class="tag">${v.tag}</span>` : ""}<span>${v.name}</span><small>${v.desc || ""}${best(k) ? ` · best ${best(k)}` : ""}</small></button>`).join("");
 $("#list").onclick = e => { const b = e.target.closest("[data-game]"); if (b) { unlockAudio(); armed = true; pick(b.dataset.game); } };
 $("#visorBtn").onclick = () => { onVisor = !onVisor; $("#visorBtn").classList.toggle("sel", onVisor); if (!onVisor) stopVisor(); };
-document.addEventListener("visibilitychange", () => { if (document.hidden) stopVisor(); });
-addEventListener("pagehide", stopVisor);
+// back to the face when you leave, but only if a phone game was on the visor (a Pi game keeps running)
+document.addEventListener("visibilitychange", () => { if (document.hidden && armed) stopVisor(); });
+addEventListener("pagehide", () => { if (armed) stopVisor(); });
 
 let lastInfo = 0;
 setInterval(() => {
@@ -765,6 +793,54 @@ setInterval(() => {
   if (game && !document.hidden) { sendFrame(); $("#livePill").textContent = onVisor ? "on visor" : "preview"; $("#livePill").className = "pill" + (onVisor ? " on" : ""); }
 }, 1000 / 30);
 if (GAMES[localStorage.getItem("lastGame")]) pick(localStorage.getItem("lastGame"));
+
+// ───────── toast ─────────
+let toastT;
+function toast(t) { $("#toastMsg").textContent = t; $("#toast").classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => $("#toast").classList.remove("show"), 2600); }
+
+// ───────── live events for the Pi and head tabs (opened only while one of them is shown) ─────────
+const evFns = []; let evES = null, evWanted = false;
+function onEv(name, fn) { evFns.push([name, fn]); if (evES) evES.addEventListener(name, e => fn(JSON.parse(e.data))); }
+function events(on) {
+  evWanted = on;
+  if (!on) { if (evES) { evES.close(); evES = null; } return; }
+  if (evES) return;
+  evES = new EventSource("/events");
+  evFns.forEach(([n, f]) => evES.addEventListener(n, e => f(JSON.parse(e.data))));
+  evES.onerror = () => { if (evES) evES.close(); evES = null; setTimeout(() => evWanted && events(true), 3000); };
+}
+
+// ───────── tabs: phone games / Pi games / on the head ─────────
+let gtab = localStorage.getItem("gtab") || "phone";
+function showGTab(t) {
+  if (t !== "phone" && armed) { armed = false; stopVisor(); }       // a phone game stops sending when you leave its tab
+  gtab = t; localStorage.setItem("gtab", t);
+  $$("[data-gt]").forEach(b => b.classList.toggle("sel", b.dataset.gt === t));
+  $$(".tab").forEach(s => s.classList.toggle("on", s.id === "t-" + t));
+  events(t !== "phone");
+  if (t === "pi") piGames.reload();
+}
+$("#gtabs").onclick = e => { const b = e.target.closest("[data-gt]"); if (b) showGTab(b.dataset.gt); };
+
+// ───────── Pi games ─────────
+const piGames = PiGames($("#piGames"), {toast, subscribe: onEv, onStart: () => { if (armed) { armed = false; } }});
+
+// ───────── games on the head (ESP) ─────────
+const espCmd = o => fetch("/api/cmd", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(o)})
+  .then(r => r.ok || r.json().then(j => j.busy || toast(j.error || "That didn't work"), () => toast("That didn't work")))
+  .catch(() => toast("Can't reach the head"));
+$("#t-head").onclick = e => {
+  const b = e.target.closest("button"); if (!b) return;
+  haptic("light");
+  if (b.dataset.hg) espCmd({cmd: "game", name: b.dataset.hg});
+  else if (b.dataset.hb) espCmd({cmd: "button", b: b.dataset.hb});
+  else if ("hstop" in b.dataset) espCmd({cmd: "game", stop: true});
+};
+onEv("status", s => {
+  $("#gameInfo").textContent = s.game ? `${s.game}: score ${s.score}${s.gameOver ? " · game over (OK = again)" : ""}` : "Not playing";
+  $$("[data-hg]").forEach(b => b.classList.toggle("sel", b.dataset.hg === s.game));
+});
+showGTab(["phone", "pi", "head"].includes(gtab) ? gtab : "phone");
 </script>
 </body>
 </html>

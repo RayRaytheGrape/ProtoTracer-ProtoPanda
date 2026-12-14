@@ -42,9 +42,10 @@ Anyone who can open the page can install an update, so keep the hotspot password
 ## How the Pi flashes the ESP
 Also available by hand under **Update → Flash a firmware .bin by hand**:
 - **Update (0x10000)**: the file is sent over the normal serial link and the firmware writes it to its spare app slot itself (MD5 checked, about 30 s). No bootloader or BOOT wire is involved, and a bad file is refused while the old firmware keeps running. Needs firmware pp-step6c or later.
-- **Full image (0x0)**, or firmware that can't do the above: the bridge holds IO0 low through the BOOT wire (GPIO27), asks the firmware for a chip reset so it lands in the ROM bootloader, flashes with esptool, then restarts it.
-- **Recovery with only the IO0 wire**: the Pi holds IO0 low and catches the next crash or watchdog reboot (it waits up to 30 s), so a crash-looping firmware recovers by itself. A hung firmware needs a power cycle of the head while the flash is waiting.
-- **No wires at all**: hold BOOT, tap RESET, release BOOT, then flash from the page.
+- **Full image (0x0)**, or firmware that can't do the above: the bridge holds IO0 low through the BOOT wire (GPIO27), asks the firmware for a chip reset so it lands in the ROM bootloader, flashes with esptool, then restarts it with the watchdog. No reset (EN) wire is needed. A full image also replaces the saved settings (brightness, favourites...).
+- **Firmware-only file through the bootloader**: after writing it, the Pi also clears the ESP's "which app slot to boot" record (pp-20261213a and later). Before that fix, a head that had once been updated over the link kept booting its old firmware from the other slot, so a bootloader flash looked like it did nothing.
+- **Recovery with only the IO0 wire** (TX, RX, GND and BOOT, no reset): the Pi holds IO0 low and waits up to 60 s for the ESP to restart. A crash or software restart doesn't re-read IO0 on the ESP32-S3, so from pp-20261213a the firmware checks IO0 first thing after any restart that wasn't a power-on and, if the Pi is holding it low, does the chip reset that does land in the bootloader. So a crash-looping firmware can be reflashed from the page. A firmware that hangs without restarting needs the head power-cycled; at power-on the firmware never does this, so a head without the Pi always starts normally.
+- **No wires at all**: hold BOOT while powering the board on (or tap RESET if you can reach it), release BOOT, then flash from the page.
 
 Firmware older than pp-step6c can't be flashed over the wires. Flash pp-step6c or later once from a laptop.
 

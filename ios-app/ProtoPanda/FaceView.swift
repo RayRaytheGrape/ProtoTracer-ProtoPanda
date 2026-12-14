@@ -5,22 +5,30 @@ struct FaceView: View {
     @EnvironmentObject var motion: PhoneMotion
     @AppStorage("shakeRandom") private var shakeRandom = true
     @State private var favSlot: Int?
+    @State private var filter = ""
 
     private let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 16) {
                 header
                 favourites
-                Card(title: favSlot == nil ? "Expressions" : "Tap the face for that favourite") {
+                Card(title: favSlot == nil ? "Expressions" : "Pick the expression for that favourite") {
                     if store.faces.isEmpty {
                         Text(store.online ? "Waiting for the head…" : "Not connected").foregroundColor(.ppDim)
+                    } else if store.faces.count > 12 {
+                        TextField("Search", text: $filter)
+                            .textFieldStyle(.roundedBorder)
+                            .textInputAutocapitalization(.never)
+                            .disableAutocorrection(true)
                     }
                     LazyVGrid(columns: cols, spacing: 8) {
                         ForEach(Array(store.faces.enumerated()), id: \.offset) { i, name in
-                            TapButton(selected: i == store.face, action: { await tapFace(i) }) {
-                                Text(name).font(.subheadline).lineLimit(1)
+                            if filter.isEmpty || name.localizedCaseInsensitiveContains(filter) {
+                                TapButton(selected: i == store.face, action: { await tapFace(i) }) {
+                                    Text(name).font(.subheadline).lineLimit(1)
+                                }
                             }
                         }
                     }
@@ -28,26 +36,28 @@ struct FaceView: View {
                 Card(title: "Panels") {
                     SendingSlider(title: "Brightness", range: 10...255, current: store.brightness,
                                   format: { "\(Int($0 / 255 * 100))%" }) { v in await store.send(["cmd": "bright", "v": Int(v)], key: "bright") }
-                    toggleRow("Mic mouth", on: store.mic) { on in await store.send(["cmd": "mic", "on": on]) }
-                    HStack {
-                        Text("Mic level").font(.subheadline).foregroundColor(.ppDim).frame(width: 86, alignment: .leading)
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Color.black.opacity(0.4))
-                                Capsule().fill(Color.ppAccent).frame(width: g.size.width * min(1, max(0, store.micLevel)))
-                            }
-                        }.frame(height: 10)
+                    Divider()
+                    Toggle("Mic mouth", isOn: Binding(get: { store.mic }, set: { v in Task { await store.setSwitch("mic", v) } }))
+                        .font(.subheadline)
+                    if store.mic {
+                        HStack {
+                            Text("Mic level").font(.subheadline).foregroundColor(.ppDim).frame(width: 86, alignment: .leading)
+                            ProgressView(value: min(1, max(0, store.micLevel)))
+                        }
                     }
-                    toggleRow("Boop", on: store.boop) { on in await store.send(["cmd": "boop", "on": on]) }
+                    Toggle("Boop", isOn: Binding(get: { store.boop }, set: { v in Task { await store.setSwitch("boop", v) } }))
+                        .font(.subheadline)
                     Toggle("Shake the phone for a random face", isOn: $shakeRandom)
-                        .font(.subheadline).tint(.ppAccent)
+                        .font(.subheadline)
+                    Divider()
+                    LayoutPicker()
                 }
                 if let cmp = store.compassState, cmp != "none" {
                     compassCard(cmp)
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 20)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
         .onAppear { if shakeRandom { startShake() } }
         .onDisappear { if shakeRandom { motion.stop() } }
@@ -71,7 +81,7 @@ struct FaceView: View {
                 let cov = cal["cov"] as? Double ?? 0
                 Text("Slowly turn your head every way: look up and down, tip ear to shoulder both sides, and turn all the way round.")
                     .font(.caption).foregroundColor(.ppDim)
-                ProgressView(value: min(1, max(0, cov))).tint(.ppAccent)
+                ProgressView(value: min(1, max(0, cov)))
                 Text("\(Int(cov * 100))% of directions · \(cal["t"] as? Int ?? 0) s").font(.caption).foregroundColor(.ppDim)
                 HStack(spacing: 8) {
                     TapButton(prominent: true, height: 40, action: { await store.compass("magcal_finish") }) { Text("Finish now") }
@@ -101,20 +111,24 @@ struct FaceView: View {
 
     private var header: some View {
         Card {
-            HStack(alignment: .top) {
+            HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(store.faceName.isEmpty ? "–" : store.faceName).font(.title.bold()).lineLimit(1)
+                    Text(store.faceName.isEmpty ? "–" : store.faceName).font(.title2.bold()).lineLimit(1)
                     Text(subtitle).font(.subheadline).foregroundColor(.ppDim)
                 }
                 Spacer()
-                Text(store.online ? (store.espConnected ? "online" : "Pi only") : "offline")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 9).padding(.vertical, 4)
-                    .background(store.online ? Color.ppAccent : Color.red)
-                    .foregroundColor(store.online ? .black : .white)
-                    .clipShape(Capsule())
+                HStack(spacing: 5) {
+                    Circle().fill(statusColor).frame(width: 8, height: 8)
+                    Text(store.online ? (store.espConnected ? "Online" : "Pi only") : "Offline")
+                        .font(.caption).foregroundColor(.ppDim)
+                }
             }
         }
+    }
+
+    private var statusColor: Color {
+        if !store.online { return .red }
+        return store.espConnected ? .green : .orange
     }
 
     private var subtitle: String {
@@ -135,7 +149,7 @@ struct FaceView: View {
                 HStack(spacing: 8) { Spacer().frame(maxWidth: .infinity); favButton(0, name(0)); Spacer().frame(maxWidth: .infinity) }
                 HStack(spacing: 8) {
                     favButton(3, name(3))
-                    TapButton(prominent: true, action: { await store.randomFace() }) { Text("Random").fontWeight(.semibold) }
+                    TapButton(prominent: true, height: 50, action: { await store.randomFace() }) { Text("Random").fontWeight(.semibold) }
                     favButton(1, name(1))
                 }
                 HStack(spacing: 8) { Spacer().frame(maxWidth: .infinity); favButton(2, name(2)); Spacer().frame(maxWidth: .infinity) }
@@ -146,14 +160,13 @@ struct FaceView: View {
                 }
                 if favSlot != nil { Button("Cancel", role: .cancel) { favSlot = nil } }
             } label: {
-                Label(favSlot == nil ? "Change a favourite" : "Now tap an expression below", systemImage: "star")
-                    .font(.subheadline)
+                Text(favSlot == nil ? "Change a favourite" : "Now tap an expression below").font(.subheadline)
             }
         }
     }
 
     private func favButton(_ k: Int, _ title: String) -> some View {
-        TapButton(selected: k < store.favourites.count && store.favourites[k] == store.face, height: 54, action: {
+        TapButton(selected: k < store.favourites.count && store.favourites[k] == store.face, height: 50, action: {
             if k < store.favourites.count { await store.setFace(store.favourites[k]) }
         }) { Text(title).font(.subheadline).lineLimit(1) }
     }
@@ -166,13 +179,4 @@ struct FaceView: View {
             await store.setFace(i)
         }
     }
-
-    private func toggleRow(_ title: String, on: Bool, _ set: @escaping (Bool) async -> Void) -> some View {
-        HStack {
-            Text(title).font(.subheadline).foregroundColor(.ppDim).frame(width: 86, alignment: .leading)
-            TapButton(selected: on, height: 38, action: { await set(true) }) { Text("On") }
-            TapButton(selected: !on, height: 38, action: { await set(false) }) { Text("Off") }
-        }
-    }
 }
-

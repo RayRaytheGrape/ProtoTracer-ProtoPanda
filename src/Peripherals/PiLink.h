@@ -105,7 +105,8 @@ namespace PiRx
     }
 
     inline void (*nack)() = nullptr;
-    inline void (*otaPacket)(const uint8_t *, size_t) = nullptr;   // kind 3: firmware update block
+    // kind 3: firmware update block; kind 4: the same with its 4-byte position in front (resendable)
+    inline void (*otaPacket)(const uint8_t *, size_t, uint8_t) = nullptr;
     // Binary packet assembly
     inline uint8_t *stage = nullptr;
     inline bool inPacket = false, complete = false;
@@ -121,9 +122,15 @@ namespace PiRx
         if (inPacket && !complete && millis() - packetStartMs > 1000) inPacket = false;  // lost bytes: resync
         for (int guard = 0; guard < 64; ++guard)
         {
-            if (complete && kind == 3)
+            if (complete && kind == 5)
             {
-                if (otaPacket) otaPacket(stage, len);
+                MediaService::ReceiveRight(stage, len);   // right-panel picture
+                complete = inPacket = false;
+                continue;
+            }
+            if (complete && (kind == 3 || kind == 4))
+            {
+                if (otaPacket) otaPacket(stage, len, kind);
                 complete = inPacket = false;
                 continue;
             }
@@ -257,7 +264,7 @@ namespace PiLink
         inline bool Allowed(const char *cmd)
         {
             static const char *const ok[] = {"face", "faces", "status", "bright", "led", "fan", "mic", "boop",
-                                             "fav", "button", "game", "imu"};
+                                             "fav", "button", "game", "imu", "layout"};
             for (const char *c : ok)
                 if (!strcmp(cmd, c)) return true;
             return false;
@@ -371,7 +378,7 @@ namespace PiLink
             "\"led\":[{\"mode\":\"%s\",\"hue\":%u},{\"mode\":\"%s\",\"hue\":%u}],\"ledBright\":%u,\"ledLink\":%s,"
             "\"mic\":%s,\"micLevel\":%.2f,\"boop\":%s,\"booped\":%s,\"remote\":%s,\"fan\":%u,"
             "\"fav\":[%u,%u,%u,%u],\"game\":\"%s\",\"score\":%lu,\"gameOver\":%s,"
-            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s,\"colorOrder\":\"%s\",\"imu\":%s}",
+            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s,\"colorOrder\":\"%s\",\"imu\":%s,\"layout\":\"%s\",\"io0\":%d}",
             unsigned(Menu::GetFaceState()), name, unsigned(OledMenu::FaceCount()), unsigned(Menu::GetBrightness()),
             ModeKey(LedStrips::GetMode(0)), unsigned(LedStrips::GetHue(0)), ModeKey(LedStrips::GetMode(1)), unsigned(LedStrips::GetHue(1)),
             unsigned(LedStrips::GetBrightness()), OledMenu::ledLink ? "true" : "false",
@@ -384,7 +391,9 @@ namespace PiLink
             OledMenu::fps, unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
             static_cast<unsigned long>(millis() / 1000), OLED_MENU_VERSION,
             MediaService::ModeName(), mediaName, MediaService::OnCard() ? "true" : "false", gHub75ColorOrder.c_str(),
-            !HeadMotion::found ? "null" : HeadMotion::enabled ? "\"on\"" : "\"off\"");
+            !HeadMotion::found ? "null" : HeadMotion::enabled ? "\"on\"" : "\"off\"",
+            OledMenu::panelsReadable ? "copy" : "mirror",
+            digitalRead(0));   // BOOT pin: lets the Pi check its IO0 wire really pulls it low
         Send(n);
         lastStatusMs = millis();
     }
@@ -428,8 +437,26 @@ namespace PiLink
     // Firmware update over the link (no bootloader, no BOOT wire needed).
     inline bool otaOpen = false;
     inline size_t otaWritten = 0;
-    inline void OtaPacket(const uint8_t *data, size_t n)
+    inline void OtaAck(bool ok, const char *error)
     {
+        MediaReply(String("{\"op\":\"ota.ack\",\"ok\":") + (ok ? "true" : "false") + ",\"n\":" + otaWritten +
+                   (ok ? String("") : String(",\"error\":\"") + error + "\"") + "}");
+    }
+    inline void OtaPacket(const uint8_t *data, size_t n, uint8_t kind)
+    {
+        if (kind == 4)
+        {
+            // Block with its position: if the Pi lost our answer and sends a block again, it is
+            // acknowledged without writing it twice; a block for the wrong place is refused
+            // (the update stays open, and "n" tells the Pi where to carry on).
+            if (n < 5) { OtaAck(false, "short block"); return; }
+            const size_t at = size_t(data[0]) | size_t(data[1]) << 8 | size_t(data[2]) << 16 | size_t(data[3]) << 24;
+            data += 4;
+            n -= 4;
+            if (!otaOpen) { OtaAck(false, "not open"); return; }
+            if (at < otaWritten && at + n == otaWritten) { OtaAck(true, ""); return; }   // repeat of the last block
+            if (at != otaWritten) { OtaAck(false, "wrong position"); return; }
+        }
         bool ok = otaOpen && Update.write(const_cast<uint8_t *>(data), n) == n;
         if (ok) otaWritten += n;
         else if (otaOpen) { Update.abort(); otaOpen = false; }
@@ -538,6 +565,15 @@ namespace PiLink
             const int slot = doc["slot"] | -1, i = doc["i"] | -1;
             if (slot < 0 || slot > 3 || i < 0 || i >= OledMenu::FaceCount()) { Reply(false, cmd, "bad slot or face"); return; }
             OledMenu::fav[slot] = uint8_t(i);
+            OledMenu::MarkDirty();
+        }
+        else if (!strcmp(cmd, "layout"))
+        {
+            // {"cmd":"layout","media":"copy"|"mirror"}: how pictures, text and games look on the right panel
+            const char *m = doc["media"] | "";
+            if (!strcmp(m, "copy")) OledMenu::panelsReadable = true;
+            else if (!strcmp(m, "mirror")) OledMenu::panelsReadable = false;
+            else { Reply(false, cmd, "media must be copy or mirror"); return; }
             OledMenu::MarkDirty();
         }
         else if (!strcmp(cmd, "fan"))
@@ -652,7 +688,7 @@ namespace PiLink
 #if SERIAL_DEBUG_ENABLED
         SerialDebug::lineHook = OnLine;
 #endif
-        Serial.printf("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\",\"media\":1,\"ota\":1,\"bootMs\":%lu}\n", static_cast<unsigned long>(millis()));
+        Serial.printf("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\",\"media\":1,\"ota\":2,\"split\":1,\"bootMs\":%lu}\n", static_cast<unsigned long>(millis()));
     }
 
     // Call every loop: pushes a status line when something visible changed (at most 2x a second),

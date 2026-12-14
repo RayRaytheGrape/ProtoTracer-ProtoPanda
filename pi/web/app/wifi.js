@@ -52,7 +52,7 @@
       ? `On <b>${esc(st.connection)}</b> ${bars(st.signal)}${st.dbm != null ? ` <span class="small">${st.dbm} dBm</span>` : ""}`
       : m === "hotspot" ? `Hotspot <b>${esc(hs.ssid)}</b> on · ${hs.clients || 0} connected`
       : m === "connecting" ? "Connecting…" : "No Wi-Fi";
-    let h = `<div style="font-size:17px;font-weight:600">${head}</div>`;
+    let h = `<div style="font-size:16px;font-weight:600">${head}</div>`;
     h += `<div class="small" style="margin-top:2px">${esc(st.ip || "")}${st.dual ? " · 2 adapters: hotspot on " + esc(st.ifaces.hotspot) + ", home on " + esc(st.ifaces.home) : ""}`
        + `${st.busy ? " · " + esc(st.busy) : ""}${m === "hotspot" && !st.dual && st.next_look != null && (hs.clients || 0) === 0 ? ` · looks for home Wi-Fi in ${st.next_look}s` : ""}</div>`;
     if (m === "hotspot" && (hs.clients || 0) > 0 && !st.dual)
@@ -71,9 +71,9 @@
       h += `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)">
         <div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${s.active ? "✓ " : ""}${s.priority > 0 ? '<span style="color:var(--acc)">★</span> ' : ""}${esc(s.ssid)}</div>
         <div>${s.signal != null ? bars(s.signal) : '<span class="small">not seen</span>'}</div>
-        ${s.active ? "" : `<button data-wop="connect" data-wx='${esc(JSON.stringify({uuid: s.uuid}))}' style="padding:6px 8px;min-height:0" ${busy ? "disabled" : ""}>Join</button>`}
-        <button data-wop="prio" data-wx='${esc(JSON.stringify({uuid: s.uuid, priority: s.priority}))}' style="padding:6px 8px;min-height:0" title="Priority" ${busy ? "disabled" : ""}>★</button>
-        <button data-wop="delete" data-wx='${esc(JSON.stringify({uuid: s.uuid, ssid: s.ssid}))}' style="padding:6px 8px;min-height:0;color:var(--warn)" ${busy ? "disabled" : ""}>✕</button>
+        ${s.active ? "" : `<button data-wop="connect" data-wx='${esc(JSON.stringify({uuid: s.uuid}))}' style="padding:6px 12px" ${busy ? "disabled" : ""}>Join</button>`}
+        <button data-wop="prio" data-wx='${esc(JSON.stringify({uuid: s.uuid, priority: s.priority}))}' style="padding:6px 12px" title="Priority" ${busy ? "disabled" : ""}>★</button>
+        <button data-wop="delete" data-wx='${esc(JSON.stringify({uuid: s.uuid, ssid: s.ssid}))}' style="padding:6px 12px;color:var(--warn)" ${busy ? "disabled" : ""}>✕</button>
       </div>`;
     }
 
@@ -82,16 +82,16 @@
     if (!unknown.length) h += `<div class="small">${m === "hotspot" && !st.dual ? "Can't scan while the hotspot is on." : "Nothing new. Tap Scan."}</div>`;
     for (const e of unknown.slice(0, 12)) {
       h += `<div style="display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--line)">
-        <div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.ssid)} <span class="small">${e.security ? "🔒" : "open"} ch ${esc(e.chan)}</span></div>
+        <div style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(e.ssid)} <span class="small">${e.security ? "locked" : "open"} ch ${esc(e.chan)}</span></div>
         <div>${bars(e.signal)}</div>
-        <button data-wop="pick" data-wx='${esc(JSON.stringify({ssid: e.ssid}))}' style="padding:6px 8px;min-height:0">Add</button></div>`;
+        <button data-wop="pick" data-wx='${esc(JSON.stringify({ssid: e.ssid}))}' style="padding:6px 12px">Add</button></div>`;
     }
 
     h += `<div class="small" style="margin:12px 0 4px;text-transform:uppercase;letter-spacing:.06em">Add a network</div>
       <input id="wSsid" placeholder="Network name (SSID)" autocomplete="off" autocapitalize="off" spellcheck="false"
-        style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0e131d;color:var(--text)">
+        style="width:100%">
       <input id="wPsk" type="password" placeholder="Password (empty if open)" autocomplete="new-password"
-        style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:#0e131d;color:var(--text);margin-top:6px">
+        style="width:100%;margin-top:6px">
       <label class="small" style="display:block;margin-top:6px"><input type="checkbox" id="wHidden"> Hidden network</label>
       <button data-wop="add" style="width:100%;margin-top:6px" ${busy ? "disabled" : ""}>Save network</button>
       <div class="small" style="margin-top:6px">iPhone hotspot: turn on <b>Maximize Compatibility</b> (Settings → Personal Hotspot). The Pi only does 2.4 GHz.</div>`;

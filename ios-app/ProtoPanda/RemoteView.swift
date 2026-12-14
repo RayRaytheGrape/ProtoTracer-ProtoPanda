@@ -11,7 +11,7 @@ struct RemoteView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 16) {
                 nowStrip
                 Picker("Style", selection: $style) {
                     Text("Touchpad").tag("pad")
@@ -34,8 +34,8 @@ struct RemoteView: View {
                     SendingSlider(title: "Brightness", range: 10...255, current: store.brightness,
                                   format: { "\(Int($0 / 255 * 100))%" }) { v in await store.send(["cmd": "bright", "v": Int(v)], key: "bright") }
                     HStack(spacing: 8) {
-                        TapButton(selected: store.mic, height: 42, action: { await store.send(["cmd": "mic", "on": !store.mic]) }) { Label("Mic", systemImage: store.mic ? "mic.fill" : "mic.slash") }
-                        TapButton(selected: store.boop, height: 42, action: { await store.send(["cmd": "boop", "on": !store.boop]) }) { Label("Boop", systemImage: "hand.point.up.left") }
+                        TapButton(selected: store.mic, height: 42, action: { await store.setSwitch("mic", !store.mic) }) { Label("Mic", systemImage: store.mic ? "mic.fill" : "mic.slash") }
+                        TapButton(selected: store.boop, height: 42, action: { await store.setSwitch("boop", !store.boop) }) { Label("Boop", systemImage: "hand.point.up.left") }
                         TapButton(height: 42, action: {
                             let r = await store.api.post("/api/media/stop", [:], key: "stop")
                             store.report(r)
@@ -44,21 +44,21 @@ struct RemoteView: View {
                 }
 
                 Card(title: "Games on the head") {
-                    HStack(spacing: 8) { game("snake", "🐍 Snake"); game("breakout", "🧱 Breakout") }
-                    HStack(spacing: 8) { game("tetris", "🟦 Tetris"); game("slots", "🎰 Slots") }
+                    HStack(spacing: 8) { game("snake", "Snake"); game("breakout", "Breakout") }
+                    HStack(spacing: 8) { game("tetris", "Tetris"); game("slots", "Slots") }
                     HStack {
-                        Text(store.game.isEmpty ? "Not playing" : "\(store.game): score \(store.score)").font(.subheadline).foregroundColor(.ppDim)
+                        Text(store.game.isEmpty ? "Not playing" : "\(store.game.capitalized): score \(store.score)").font(.subheadline).foregroundColor(.ppDim)
                         Spacer()
                         if !store.game.isEmpty {
                             Button("Stop") { Task { await store.send(["cmd": "game", "stop": true]) } }.foregroundColor(.red)
                         }
                     }
-                    Toggle("Tilt the phone to steer", isOn: $tiltSteer).font(.subheadline).tint(.ppAccent).disabled(!motion.available)
-                    Text("The remote drives the OLED menu too, just like the Bluetooth remote. Phone games (Flappy, Pong, Duel…) are in the Games tab.")
+                    Toggle("Tilt the phone to steer", isOn: $tiltSteer).font(.subheadline).disabled(!motion.available)
+                    Text("The arrows also work the head's own menu. Pi games and phone games are in the Games tab.")
                         .font(.caption).foregroundColor(.ppDim)
                 }
             }
-            .padding(.horizontal, 14).padding(.bottom, 20)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .onChange(of: tiltSteer) { on in if on { motion.start() } else { motion.stop(); tiltTask?.cancel() } }
         .onChange(of: motion.tilt) { t in steer(t) }
@@ -76,8 +76,9 @@ struct RemoteView: View {
                 .frame(maxWidth: .infinity)
                 stepFace(1, "chevron.right")
                 Button { Haptics.tap(); Task { await store.randomFace() } } label: {
-                    Image(systemName: "shuffle").font(.title3).frame(width: 44, height: 44).background(Color.ppAccent).foregroundColor(.black).clipShape(Circle())
+                    Image(systemName: "shuffle").font(.title3).frame(width: 44, height: 44).background(Color.ppAccent).foregroundColor(.ppOnAccent).clipShape(Circle())
                 }
+                .accessibilityLabel("Random face")
             }
         }
     }
@@ -89,9 +90,10 @@ struct RemoteView: View {
             let n = store.faces.count
             Task { await store.setFace(((max(0, store.face) + d) % n + n) % n) }
         } label: {
-            Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 44, height: 44).background(Color.black.opacity(0.3)).clipShape(Circle())
+            Image(systemName: icon).font(.title3.weight(.semibold)).frame(width: 44, height: 44).background(Color.ppButton).clipShape(Circle())
         }
-        .foregroundColor(.white)
+        .foregroundColor(.primary)
+        .accessibilityLabel(d < 0 ? "Previous face" : "Next face")
     }
 
     private func press(_ b: String) {
@@ -127,12 +129,11 @@ struct TouchPad: View {
     var body: some View {
         GeometryReader { g in
             ZStack {
-                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .fill(LinearGradient(colors: [Color.ppCard, Color(red: 0.07, green: 0.1, blue: 0.16)], startPoint: .top, endPoint: .bottom))
-                RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Color.white.opacity(0.08))
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(Color.ppCard)
                 VStack(spacing: 6) {
-                    Image(systemName: icon).font(.system(size: 42, weight: .semibold)).foregroundColor(flash == nil ? .ppDim : .ppAccent)
-                    Text(flash == nil ? "Swipe for arrows · tap = OK · hold = Back" : (flash ?? "").uppercased())
+                    Image(systemName: icon).font(.system(size: 42, weight: .semibold)).foregroundColor(flash == nil ? .ppDim : .ppTint)
+                    Text(flash == nil ? "Swipe for arrows, tap for OK, hold for Back" : (flash ?? "").capitalized)
                         .font(.caption).foregroundColor(.ppDim)
                 }
                 .animation(.easeOut(duration: 0.12), value: flash)
@@ -210,10 +211,10 @@ struct HoldButton: View {
         Text(label)
             .font(small ? .headline : .title2.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 80)
-            .foregroundColor(prominent ? .black : .white)
-            .background(prominent ? Color.ppAccent : (down ? Color(red: 0.16, green: 0.21, blue: 0.31) : Color(red: 0.114, green: 0.145, blue: 0.208)))
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .scaleEffect(down ? 0.95 : 1)
+            .foregroundColor(prominent ? .ppOnAccent : .primary)
+            .background(prominent ? Color.ppAccent : Color.ppCard)
+            .opacity(down ? 0.6 : 1)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .animation(.easeOut(duration: 0.08), value: down)
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { _ in

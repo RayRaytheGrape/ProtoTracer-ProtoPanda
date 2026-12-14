@@ -32,7 +32,7 @@
 #include "../Peripherals/HeadMotion.h"
 
 #ifndef OLED_MENU_VERSION
-#define OLED_MENU_VERSION "pp-20261212e-all"
+#define OLED_MENU_VERSION "pp-20261213a-all"
 #endif
 
 namespace OledMenu
@@ -108,6 +108,9 @@ namespace OledMenu
     // each on-pulse while the rotor coasts through the off-gap. Levels 1..9 map to 40..88% duty (below ~40% a
     // small fan stalls), and the fan gets a 1 s full-power kick whenever it starts from off.
     inline uint8_t fanLevel = 6;
+    // Pictures, text and games on the right panel: true = same way round as the left (readable),
+    // false = mirrored like the face. The face is always mirrored. Saved as "readable".
+    inline bool panelsReadable = true;
     inline bool fanReady = false;
     inline uint8_t fanLastLevel = 0;
     inline uint32_t fanKickUntilMs = 0;
@@ -248,6 +251,7 @@ namespace OledMenu
         p.putBool("micsoft", MicrophoneFourierIT::IsSoftKnee());
         p.putBool("boop", Menu::boopEnabled);
         p.putBool("swap", swapLR);
+        p.putBool("readable", panelsReadable);
         p.end();
         HeadMotion::Save();
         dirty = false;
@@ -273,6 +277,7 @@ namespace OledMenu
         if (p.isKey("gain")) MicrophoneFourierIT::SetCalibration(p.getFloat("gain", 1.0f), p.getFloat("gate", 0.2f), p.getBool("micsoft", false));
         if (p.isKey("boop")) Menu::boopEnabled = p.getBool("boop", true);
         swapLR = p.getBool("swap", false);
+        panelsReadable = p.getBool("readable", true);
         p.end();
         Serial.printf("[MENU] settings loaded: bright=%u face=%u leds=%s/%u mic=%u gain=%.2f gate=%.3f boop=%u\n",
                       Menu::GetBrightness(), Menu::GetFaceState(), LedModeName(LedStrips::GetMode()),

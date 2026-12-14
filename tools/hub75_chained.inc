@@ -5,6 +5,16 @@ const uint8_t cdepth = m_cfg.getPixelColorDepthBits();
 const uint16_t physW = PIXELS_PER_ROW;
 const uint16_t rpf = ROWS_PER_FRAME;
 if (physW != 128 || rpf != 16 || cdepth > 12) return;
+// Proto Panda: the right panel is a mirror image of the left one for the face (it is symmetric),
+// but text, pictures and games must read the same way round on both panels. main.cpp sets this
+// per frame: true = mirrored (face), false = same way round.
+extern volatile bool gHub75RightMirror;
+const bool rightMirror = gHub75RightMirror;
+// Optional separate 64x32 picture for the right panel (same layout as rgb888), e.g. the planes
+// radar on the left and plane details on the right. nullptr = the right panel shows rgb888.
+extern const uint8_t* volatile gHub75RightSource;
+const uint8_t* const rightSrc = gHub75RightSource;
+const uint16_t sides = rightSrc ? 2 : 1;
 static constexpr auto spread = []() {
     std::array<uint32_t, 256> values{};
     for (unsigned value = 0; value < 256; ++value)
@@ -15,17 +25,20 @@ static constexpr auto spread = []() {
 
 for (uint16_t row = 0; row < 16; ++row)
 {
-    // About 1.5 KiB stack at most; no persistent internal heap allocation.
+    // About 1.5 KiB stack per side; no persistent internal heap allocation.
     union {
         uint16_t corrected[6][64];
         uint32_t packed[2][64];
-    } values;
+    } sideValues[2];
     bool changed = false;
+    for (uint16_t side = 0; side < sides; ++side)
     for (uint16_t x = 0; x < 64; ++x)
     {
+        auto& values = sideValues[side];
+        const uint8_t* const source = side ? rightSrc : rgb888;
         for (uint16_t half = 0; half < 2; ++half)
         {
-            const uint8_t* pixel = rgb888 + ((31 - row - half * 16) * 64 + x) * 3;
+            const uint8_t* pixel = source + ((31 - row - half * 16) * 64 + x) * 3;
             uint8_t red = pixel[0], green = pixel[1], blue = pixel[2];
             DO_BRIGHTNESS_COMPENSATION()
 #if defined(LUT_NATIVE_BIT_DEPTH) && LUT_NATIVE_BIT_DEPTH && defined(PIXEL_COLOR_DEPTH_BITS)
@@ -52,19 +65,26 @@ for (uint16_t row = 0; row < 16; ++row)
         ESP32_I2S_DMA_STORAGE_TYPE* p = getRowDataPtr(row, bp);
         for (uint16_t x = 0; x < 64; ++x)
         {
-            const uint16_t bits = cdepth <= 8 ?
-                ((values.packed[0][x] >> (bp * 3)) & 7) |
-                (((values.packed[1][x] >> (bp * 3)) & 7) << 3) :
-                ((values.corrected[0][x] >> bp) & 1) |
-                (((values.corrected[1][x] >> bp) & 1) << 1) |
-                (((values.corrected[2][x] >> bp) & 1) << 2) |
-                (((values.corrected[3][x] >> bp) & 1) << 3) |
-                (((values.corrected[4][x] >> bp) & 1) << 4) |
-                (((values.corrected[5][x] >> bp) & 1) << 5);
+            uint16_t sideBits[2] = {0, 0};
+            for (uint16_t side = 0; side < sides; ++side)
+            {
+                const auto& values = sideValues[side];
+                sideBits[side] = cdepth <= 8 ?
+                    ((values.packed[0][x] >> (bp * 3)) & 7) |
+                    (((values.packed[1][x] >> (bp * 3)) & 7) << 3) :
+                    ((values.corrected[0][x] >> bp) & 1) |
+                    (((values.corrected[1][x] >> bp) & 1) << 1) |
+                    (((values.corrected[2][x] >> bp) & 1) << 2) |
+                    (((values.corrected[3][x] >> bp) & 1) << 3) |
+                    (((values.corrected[4][x] >> bp) & 1) << 4) |
+                    (((values.corrected[5][x] >> bp) & 1) << 5);
+            }
+            const uint16_t bits = sideBits[0];
+            const uint16_t rightBits = rightSrc ? sideBits[1] : bits;
             const uint16_t left = ESP32_TX_FIFO_POSITION_ADJUST(x);
-            const uint16_t right = ESP32_TX_FIFO_POSITION_ADJUST(uint16_t(127 - x));
+            const uint16_t right = ESP32_TX_FIFO_POSITION_ADJUST(uint16_t(rightMirror && !rightSrc ? 127 - x : 64 + x));
             const uint16_t leftValue = (p[left] & BITMASK_RGB12_CLEAR) | bits;
-            const uint16_t rightValue = (p[right] & BITMASK_RGB12_CLEAR) | bits;
+            const uint16_t rightValue = (p[right] & BITMASK_RGB12_CLEAR) | rightBits;
             if (p[left] != leftValue) { p[left] = leftValue; changed = true; }
             if (p[right] != rightValue) { p[right] = rightValue; changed = true; }
         }

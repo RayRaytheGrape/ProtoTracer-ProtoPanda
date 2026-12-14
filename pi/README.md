@@ -150,6 +150,21 @@ Check it with `python3 pi/tests/test_spam_taps.py` (needs pyserial and Pillow).
 - The head's SD card must be **FAT32** (exFAT isn't supported by the firmware). Cards up to 32 GB format as FAT32
   normally; for bigger ones use a FAT32 formatter. Clips go in `/media`, faces in `/prototracer/`.
 
+## Games on the Pi
+The Pi can run games itself and show them on the visor at 64x32 (`pigames/`, full guide in
+[docs/pi-games.md](../docs/pi-games.md)):
+- **Console games** from your own ROM files (NES, Game Boy / Color, Game Boy Advance, Master System / Game Gear,
+  Mega Drive / Genesis, SNES) through libretro emulator cores. `install.sh` installs the cores apt has when the Pi
+  is online; `protopanda-status` lists them. Upload a ROM (or a .zip with one ROM) on the games page. No ROMs
+  are included: use your own cartridge dumps or homebrew.
+- **Game packs**: small Python games written for the visor (a folder or .zip with `game.py`). Three come built in.
+  Packs run as Python code with the bridge's permissions, so only install packs you trust.
+- **Fit / Fill / Zoom** picks how a console screen fits the panels. Battery saves are kept in
+  `/var/lib/protopanda/pigames/saves`.
+- Controls come from the phone (page, app, or a Bluetooth/USB controller paired with the phone): `POST
+  /api/pigames/input` or UDP port 5007. The emulator runs in its own process, on its own CPU core.
+- Check it with `python3 pi/tests/test_pigames.py`.
+
 ## Updates (one click)
 Open the page, go to **Update**:
 - **Update from GitHub** (Pi online, e.g. on home Wi-Fi): downloads the newest release of
@@ -230,6 +245,23 @@ The radar needs to know where the head is. On the phone page (Radio → Planes r
 - The native iPhone app gives the location itself. A browser only shares location over https, so on
   `http://proto.local` use the app or paste coordinates.
 - Changing the position doesn't restart the radio or the plane decoder. It is saved in `sdr.json`.
+
+### Station details on the right panel
+While listening (waterfall, spectrum or both), the right panel shows the frequency in big digits, the
+sound mode, the bookmark or scan channel name, MUTED when the squelch is closed, and a signal meter.
+Same switch as the radar: "Right panel: Plane details / Radar too".
+
+### Text across both panels
+"Across both panels" (next to the text box on the Media tab) scrolls text over both panels as one
+wide sign. If the words come out in the wrong order on your head, tick "Swap sides" (remembered).
+Needs head firmware pp-20261213a; older firmware shows the normal one-panel scroller.
+
+### Radar on one panel, plane details on the other
+With head firmware pp-20261213a or later, the radar shows on the left panel and the right panel shows
+the nearest planes one at a time (every 4 s): callsign, altitude (with a climb/descend arrow), speed,
+heading, distance and direction from you, and the squawk (red for emergencies). The plane being described
+blinks white on the radar. Distances need your position (see above). Switch it with
+Radio -> Planes radar -> "Right panel: Plane details / Radar too". Older firmware shows the radar on both.
 
 ### Radar and the head sensor (MPU6050)
 With an MPU6050 in the head (wiring in PROTOPANDA.md), the ESP sends its heading and the planes radar turns with your

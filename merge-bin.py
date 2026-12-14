@@ -9,6 +9,11 @@ def merge_bin(source, target, env):
     # The list contains all extra images (bootloader, partitions, eboot) and
     # the final application binary
     flash_images = env.Flatten(env.get("FLASH_EXTRA_IMAGES", [])) + ["$ESP32_APP_OFFSET", APP_BIN]
+    # Quote file paths (not the hex offsets) so a project folder with spaces in its name works.
+    def quoted(item):
+        text = env.subst(item)
+        return text if text.lower().startswith("0x") else '"%s"' % text
+    flash_images = [quoted(i) for i in flash_images]
 
     # Run esptool to merge images into a single binary
     # (esptool v5 click CLI: --pad-to-size replaces the legacy --fill-flash-size)
@@ -23,7 +28,7 @@ def merge_bin(source, target, env):
                 "--pad-to-size",
                 BOARD_CONFIG.get("upload.flash_size", "4MB"),
                 "-o",
-                MERGED_BIN,
+                quoted(MERGED_BIN),
             ]
             + flash_images
         )

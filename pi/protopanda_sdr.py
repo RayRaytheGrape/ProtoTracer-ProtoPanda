@@ -82,6 +82,8 @@ DEFAULTS = {
     "panels": True,          # push frames to the panels (else page + OLED only)
     "lat": None, "lon": None, "loc_src": None, "loc_t": 0, "loc_acc": None, "radar_km": 50,
     "radar_turn": True,      # planes radar turns with the head (MPU6050 heading from the ESP)
+    "radar_info": True,      # radar on the left panel, details of the nearest planes on the right
+                             # (head firmware pp-20261213a and later; older firmware shows the radar on both)
     "north": 0.0,            # degrees added to the ESP heading so 0 = north (set with "I'm facing north"), gyro only
     "mag_trim": 0.0,         # degrees added to the compass heading (MPU9250): magnetic declination + mounting,
                              # also set with "I'm facing north" while the compass is calibrated
@@ -131,6 +133,19 @@ FONT = {
 }
 
 
+# Capital letters and a few signs for plane callsigns (3x5, row by row). Existing glyphs win.
+for _ch, _rows in {
+        "A": "010101111101101", "B": "110101110101110", "C": "011100100100011", "D": "110101101101110",
+        "E": "111100110100111", "F": "111100110100100", "G": "011100101101011", "H": "101101111101101",
+        "I": "111010010010111", "J": "001001001101010", "K": "101101110101101", "L": "100100100100111",
+        "M": "101111111101101", "N": "110101101101101", "O": "010101101101010", "P": "110101110100100",
+        "Q": "010101101110011", "R": "110101110101101", "S": "011100010001110", "T": "111010010010010",
+        "U": "101101101101111", "V": "101101101101010", "W": "101101111111101", "X": "101101010101101",
+        "Y": "101101010010010", "Z": "111001010100111", "/": "001001010100100", "+": "000010111010000",
+        ":": "000010000010000", "^": "010111010010010", "~": "010010010111010"}.items():
+    FONT.setdefault(_ch, _rows)
+
+
 def draw_text(img, x, y, text, color):
     for ch in text:
         glyph = FONT.get(ch)
@@ -141,6 +156,19 @@ def draw_text(img, x, y, text, color):
                     if 0 <= px < W and 0 <= py < H:
                         img[py, px] = color
         x += 4
+    return x
+
+
+def draw_text_big(img, x, y, text, color, scale=2):
+    """The same 3x5 font, each dot drawn scale x scale."""
+    for ch in text:
+        glyph = FONT.get(ch)
+        if glyph:
+            for i, bit in enumerate(glyph):
+                if bit == "1":
+                    px, py = x + (i % 3) * scale, y + (i // 3) * scale
+                    img[max(0, py):max(0, min(H, py + scale)), max(0, px):max(0, min(W, px + scale))] = color
+        x += 4 * scale
     return x
 
 
@@ -551,7 +579,7 @@ class Adsb:
 # ───────────────────────── service ─────────────────────────
 
 LIVE_KEYS = {"lat", "lon", "loc_src", "loc_t", "loc_acc", "bookmarks", "squelch", "radar_km",
-             "radar_turn", "north", "mag_trim"}
+             "radar_turn", "north", "mag_trim", "radar_info"}
 
 
 class SdrService:
@@ -855,7 +883,9 @@ class SdrService:
                     self.water[0] = norm
                 self.peaks = np.maximum(self.peaks - 0.02, norm)
                 self.frame = self._render(norm, lut)
+                self.info_frame = self._render_tuner() if c.get("radar_info", True) else None
                 self._output(cols, norm, floor)
+                self.info_frame = None
                 self._page_row(db, floor - 3, top)
         finally:
             reader.close()
@@ -913,8 +943,10 @@ class SdrService:
             else:
                 planes = self._demo_planes()
             self.planes_n = len(planes)
+            self.info_frame = self._render_info(planes) if self.conf.get("radar_info", True) else None
             self.frame = self._render_radar(planes)
             self._output(None, None, None, planes=planes)
+            self.info_frame = None
             time.sleep(0.1)
         if self.adsb:
             self.adsb.stop()
@@ -1005,15 +1037,130 @@ class SdrService:
                 continue
             alt = p.get("alt_baro") if isinstance(p.get("alt_baro"), (int, float)) else 0
             col = THEMES["turbo"][int(np.clip(90 + alt / 40000 * 165, 90, 255))]
+            if p.get("hex") and p.get("hex") == getattr(self, "info_hex", None) and int(t * 3) % 2 == 0:
+                col = (255, 255, 255)      # the plane described on the right panel blinks white
             img[y:y + 2, x:x + 2] = col
         draw_text(img, 0, H - 5, str(len(planes)), (180, 180, 180))
+        return img
+
+    def _render_tuner(self):
+        """Right panel next to the waterfall: frequency, sound mode, signal and what's playing.
+        Redrawn at most 5 times a second."""
+        now = time.monotonic()
+        cached = getattr(self, "_tuner_cache", None)
+        if cached is not None and now - cached[0] < 0.2:
+            return cached[1]
+        img = np.zeros((H, W, 3), np.uint8)
+        c = self.conf
+        freq = c["freq"]
+        if self.scan:
+            freq = self.scan["freqs"][self.scan["i"]]
+        mhz = freq / 1e6
+        txt = f"{mhz:.1f}" if mhz >= 1000 else f"{mhz:.2f}" if mhz >= 100 else f"{mhz:.3f}"
+        txt = txt[:7]
+        x0 = max(0, (W - (len(txt) * 8 - 2)) // 2)
+        draw_text_big(img, x0, 0, txt, (120, 220, 255))
+        mode = (self.scan["modes"][self.scan["i"]] if self.scan else c.get("audio") or "off").upper()
+        draw_text(img, 0, 12, "MHZ", (110, 110, 110))
+        draw_text(img, W - text_width(mode), 12, mode, (200, 150, 255))
+        # what is on: scan channel / bookmark name / muted
+        label = ""
+        if self.scan:
+            label = (self.scan["names"][self.scan["i"]] or "SCAN").upper()
+            draw_text(img, W - text_width(f"{self.scan['i'] + 1}/{len(self.scan['freqs'])}"), 19,
+                      f"{self.scan['i'] + 1}/{len(self.scan['freqs'])}", (110, 110, 110))
+        else:
+            for b in c.get("bookmarks") or []:
+                if abs(int(b.get("freq", 0)) - int(freq)) < 5000:
+                    label = str(b.get("name") or "").upper()
+                    break
+        if self.squelched:
+            label = "MUTED"
+        if label:
+            draw_text(img, 0, 19, "".join(ch for ch in label if ch in FONT)[:11], (230, 230, 230))
+        # signal meter: dB above the noise floor, green -> yellow -> red
+        floor = self.floor_db if self.floor_db is not None else self.level_db - 20
+        frac = float(np.clip((self.level_db - floor) / max(10.0, float(c.get("range") or 40)), 0, 1))
+        n = int(round(frac * W))
+        for xx in range(W):
+            t = xx / (W - 1)
+            col = (int(255 * min(1, 2 * t)), int(255 * min(1, 2 * (1 - t))), 40) if xx < n else (25, 25, 25)
+            img[26:31, xx] = col
+        self._tuner_cache = (now, img)
+        return img
+
+    def _radar_centre(self, planes):
+        lat0, lon0 = self.conf.get("lat"), self.conf.get("lon")
+        return (lat0, lon0) if lat0 is not None and lon0 is not None else (None, None)
+
+    def _nearest(self, planes, n=4):
+        """Up to n planes as (km or None, compass direction or "", plane), nearest first."""
+        lat0, lon0 = self._radar_centre(planes)
+        out = []
+        for p in planes:
+            if lat0 is not None and "lat" in p and "lon" in p:
+                dy = (p["lat"] - lat0) * 111.0
+                dx = (p["lon"] - lon0) * 111.0 * math.cos(math.radians(lat0))
+                km = math.hypot(dx, dy)
+                brg = (math.degrees(math.atan2(dx, dy)) + 360) % 360
+                out.append((km, ("N", "NE", "E", "SE", "S", "SW", "W", "NW")[int((brg + 22.5) // 45) % 8], p))
+            else:
+                out.append((None, "", p))
+        out.sort(key=lambda e: (e[0] is None, e[0] if e[0] is not None else e[2].get("seen", 99)))
+        return out[:n]
+
+    def _render_info(self, planes):
+        """Right panel next to the radar: one of the nearest planes, changing every 4 s."""
+        img = np.zeros((H, W, 3), np.uint8)
+        near = self._nearest(planes)
+        dim, white = (110, 110, 110), (230, 230, 230)
+        if not near:
+            self.info_hex = None
+            draw_text(img, 2, 8, "NO PLANES", white)
+            draw_text(img, 2, 15, "IN RANGE", dim)
+            return img
+        k = int(time.time() / 4) % len(near)
+        km, way, p = near[k]
+        self.info_hex = p.get("hex")
+        name = (p.get("flight") or "").strip() or (p.get("hex") or "?").upper()
+        alt = p.get("alt_baro")
+        col = THEMES["turbo"][int(np.clip(90 + (alt if isinstance(alt, (int, float)) else 0) / 40000 * 165, 90, 255))]
+        bright = np.asarray(col, np.float32)
+        bright = bright * (255.0 / max(1.0, float(bright.max())))        # same hue, full brightness
+        bright = bright * 0.75 + 64                                       # and a bit lighter, readable on black
+        draw_text(img, 0, 0, name[:10].upper(), tuple(int(min(255, c)) for c in bright))
+        draw_text(img, W - text_width(f"{k + 1}/{len(near)}"), 0, f"{k + 1}/{len(near)}", dim)
+        if alt == "ground":
+            line = "ON GROUND"
+        elif isinstance(alt, (int, float)):
+            line = f"{int(alt)}FT"
+            rate = p.get("baro_rate")
+            if isinstance(rate, (int, float)) and abs(rate) >= 300:
+                line += " ^" if rate > 0 else " ~"
+        else:
+            line = "ALT -"
+        draw_text(img, 0, 7, line, white)
+        gs = p.get("gs")
+        draw_text(img, 0, 13, f"{int(gs)}KT" if isinstance(gs, (int, float)) else "SPD -", white)
+        trk = p.get("track")
+        if isinstance(trk, (int, float)):
+            draw_text(img, 36, 13, f"{int(trk) % 360:03d}", dim)
+        if km is None:
+            draw_text(img, 0, 19, "SET YOUR", dim)
+            draw_text(img, 0, 25, "LOCATION", dim)
+        else:
+            draw_text(img, 0, 19, (f"{km:.1f}" if km < 10 else f"{km:.0f}") + "KM " + way, white)
+            sq = p.get("squawk")
+            if sq:
+                draw_text(img, 0, 25, "SQ " + str(sq)[:4], (255, 90, 90) if str(sq) in ("7500", "7600", "7700") else dim)
         return img
 
     # ── outputs ──
     def _output(self, cols, norm, floor, planes=None):
         now = time.monotonic()
         if self.conf.get("panels", True):
-            self._show(self.frame.tobytes())
+            info = getattr(self, "info_frame", None)
+            self._show(self.frame.tobytes(), None if info is None else info.tobytes())
         if now - self.last_page > 0.2:
             self.last_page = now
             if self.bridge:
@@ -1024,10 +1171,13 @@ class SdrService:
             self.last_oled = now
             self._send_oled(norm=norm, planes=planes)
 
-    def _show(self, rgb):
+    def _show(self, rgb, right=None):
         media = getattr(self.bridge, "media", None)
         if media is not None and hasattr(media, "show_frame"):
-            media.show_frame(rgb)
+            if right is not None:
+                media.show_frame(rgb, right=right)
+            else:
+                media.show_frame(rgb)
             return
         try:
             self.udp.sendto(rgb, FRAME_ADDR)

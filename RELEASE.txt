@@ -1,2 +1,2 @@
-pp-20261212e
-New phone app and web page (blue and purple, live OLED view, saved looks, face shuffle, Pi health), radio manual gain/AGC/PPM/bias tee/HF/squelch/scanner and smooth audio, heavier phone games, release full.bin now includes the face files. Also: phone app Bluetooth remote that works without Wi-Fi (direct to the head), radar position from the phone/page, better-looking media on the panels (linear-light scaling, less shimmer), ~17 KB more free internal RAM on the ESP.
+pp-20261213a
+Plainer look with the cat on the page and app, text and pictures read the right way on both panels, games on the Pi (NES/Game Boy/Mega Drive... with your own ROM files, plus game packs), safer flashing over the Pi's wires without a reset wire, resumable firmware updates.

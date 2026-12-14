@@ -47,12 +47,14 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         UILaunchScreen:
           UIColorName: LaunchBackground
-        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
+        # Landscape is listed so the game pad can turn sideways; every other screen is held in portrait
+        # by AppDelegate (ProtoPandaApp.swift).
+        UISupportedInterfaceOrientations:
+          [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UISupportedInterfaceOrientations~ipad:
           [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown,
            UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
-        UIStatusBarStyle: UIStatusBarStyleLightContent
-        UIUserInterfaceStyle: Dark
+        UIStatusBarStyle: UIStatusBarStyleDefault
         UIRequiresFullScreen: true
         # The Pi speaks plain http on the local network (proto.local / 10.42.0.1): no HTTPS needed.
         NSAppTransportSecurity:

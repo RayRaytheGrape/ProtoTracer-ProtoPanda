@@ -5,185 +5,94 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="ProtoPanda">
-<meta name="theme-color" content="#0e0b18">
+<meta name="theme-color" content="#FFF8EE" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1D1B22" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="/app/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/app/icon-180.png">
 <link rel="icon" type="image/png" href="/app/icon-192.png">
+<link rel="stylesheet" href="/app/style.css?v=4">
 <title>ProtoPanda</title>
 <style>
-  :root {
-    --bg:#0e0b18; --card:#191429; --card2:#241d3b; --well:#110d1e; --line:#2e2648; --text:#f3efff; --dim:#a69dc8;
-    --blue:#38C6FF; --purple:#CA75FF; --acc:#38C6FF; --acc2:#CA75FF; --ink:#0b0716; --warn:#ff6b8f; --ok:#61f2b4; --tabh:62px;
-    --round: ui-rounded, "SF Pro Rounded", "Nunito", "Varela Round", system-ui, -apple-system, sans-serif;
-  }
-  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
-  html, body { margin:0; background:var(--bg); color:var(--text); font:16px/1.38 var(--round); overscroll-behavior-y:none; }
-  body { background:radial-gradient(120% 60% at 100% 0%, #2a1748 0%, transparent 60%), radial-gradient(90% 50% at 0% 0%, #0f2f45 0%, transparent 55%), var(--bg);
-         background-attachment:fixed; min-height:100vh; }
-  input, textarea { -webkit-user-select:text; user-select:text; }
-  main { max-width:760px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 10px) 14px calc(var(--tabh) + env(safe-area-inset-bottom) + 22px); }
-  .view { display:none; } .view.on { display:block; animation:pop .2s ease-out; }
-  @keyframes pop { from { opacity:.3; transform:translateY(6px); } to { opacity:1; transform:none; } }
+  :root { --tabh:60px; }
+  * { -webkit-user-select:none; user-select:none; }
+  input, textarea, pre { -webkit-user-select:text; user-select:text; }
+  html, body { overscroll-behavior-y:none; }
+  main { max-width:760px; margin:0 auto; padding:calc(env(safe-area-inset-top) + 10px) 12px calc(var(--tabh) + env(safe-area-inset-bottom) + 24px); }
+  .apphead { margin:0 2px 12px; }
+  #helloSub::before { content:" · "; }
+  .view { display:none; } .view.on { display:block; }
+  .vt { display:flex; align-items:center; gap:8px; margin:2px 2px 10px; }
+  .vt h1 { font-size:22px; margin:0; }
+  .vt .sub { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 
-  /* header */
-  .top { display:flex; align-items:center; gap:10px; margin:2px 2px 12px; }
-  .top h1 { font-size:28px; margin:0; flex:1; letter-spacing:-.01em; font-weight:800; }
-  .top h1 small { display:block; font-size:13px; font-weight:600; color:var(--dim); letter-spacing:0; margin-top:-2px; }
-  .mark { width:40px; height:40px; flex:0 0 40px; }
-  .pill { font-size:12px; font-weight:700; padding:4px 10px; border-radius:99px; background:var(--card); color:var(--dim); border:1px solid var(--line); white-space:nowrap; }
-  .pill.on { color:var(--ink); background:var(--blue); border-color:var(--blue); }
-  .pill.pur { color:var(--ink); background:var(--purple); border-color:var(--purple); }
-  .pill.bad { color:#fff; background:var(--warn); border-color:var(--warn); }
+  #banner { display:none; margin-bottom:12px; }
+  #banner.show { display:flex; }
+  #banner b { font-size:16px; }
+  #toast { bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 12px); }
 
-  /* cards */
-  .card { background:var(--card); border:1px solid var(--line); border-radius:20px; padding:14px; margin:0 0 12px; position:relative; }
-  .card h2 { font-size:15px; font-weight:800; color:var(--text); margin:0 0 10px; display:flex; align-items:center; gap:7px; }
-  .card h2::before { content:""; width:14px; height:14px; flex:0 0 14px; background:var(--purple);
-    -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cellipse cx='12' cy='16' rx='5.5' ry='4.6'/%3E%3Cellipse cx='5' cy='10' rx='2.3' ry='3'/%3E%3Cellipse cx='19' cy='10' rx='2.3' ry='3'/%3E%3Cellipse cx='9' cy='5.5' rx='2.2' ry='2.9'/%3E%3Cellipse cx='15' cy='5.5' rx='2.2' ry='2.9'/%3E%3C/svg%3E") center/contain no-repeat;
-            mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cellipse cx='12' cy='16' rx='5.5' ry='4.6'/%3E%3Cellipse cx='5' cy='10' rx='2.3' ry='3'/%3E%3Cellipse cx='19' cy='10' rx='2.3' ry='3'/%3E%3Cellipse cx='9' cy='5.5' rx='2.2' ry='2.9'/%3E%3Cellipse cx='15' cy='5.5' rx='2.2' ry='2.9'/%3E%3C/svg%3E") center/contain no-repeat; }
-  .card h2 .r { margin-left:auto; font-size:12px; font-weight:600; color:var(--dim); }
-  .card.blue h2::before { background:var(--blue); }
-  .hero .big { font-size:26px; font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .sub { color:var(--dim); font-size:14px; }
-  .small { color:var(--dim); font-size:12.5px; }
-  .note { background:var(--well); border:1px dashed var(--line); border-radius:14px; padding:10px 12px; color:var(--dim); font-size:13px; }
-
-  /* buttons */
-  button, .btn { font:inherit; font-size:15px; font-weight:600; color:var(--text); background:var(--card2); border:1px solid var(--line); border-radius:14px;
-           padding:11px 8px; min-height:46px; position:relative; transition:transform .07s, background .15s; touch-action:manipulation; cursor:pointer; }
-  button:active { transform:scale(.95); background:#30285a; }
-  button.sel { background:var(--blue); color:var(--ink); border-color:var(--blue); }
-  button.pri { background:var(--purple); color:var(--ink); border-color:var(--purple); }
-  button.blu { background:var(--blue); color:var(--ink); border-color:var(--blue); }
-  button.ghost { background:transparent; }
-  button.dang { color:var(--warn); }
-  button:disabled { opacity:.4; }
-  button.busy { color:transparent !important; pointer-events:none; }
-  button.busy::after { content:""; position:absolute; left:50%; top:50%; width:16px; height:16px; margin:-8px 0 0 -8px; border-radius:50%;
-           border:2px solid rgba(255,255,255,.25); border-top-color:var(--blue); animation:spin .8s linear infinite; }
-  button.sel.busy::after, button.pri.busy::after, button.blu.busy::after { border-color:rgba(0,0,0,.2); border-top-color:var(--ink); }
-  @keyframes spin { to { transform:rotate(360deg); } }
-  .spin { display:inline-block; width:13px; height:13px; border:2px solid rgba(255,255,255,.25); border-top-color:var(--blue);
-          border-radius:50%; animation:spin .8s linear infinite; vertical-align:-2px; margin-right:6px; }
-  .g2 { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
-  .g3 { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
-  .g4 { display:grid; grid-template-columns:repeat(4, 1fr); gap:8px; }
-  .seg { display:flex; gap:3px; background:var(--well); padding:3px; border-radius:14px; border:1px solid var(--line); }
-  .seg button { flex:1; border:0; background:transparent; min-height:38px; padding:7px 4px; font-size:14px; border-radius:11px; }
-  .seg button.sel { background:var(--blue); color:var(--ink); }
-  .row { display:flex; align-items:center; gap:10px; margin:10px 0; }
-  .row > label { flex:0 0 88px; color:var(--dim); font-size:14px; font-weight:600; }
-  .row .seg { flex:1; }
-  input[type=range] { flex:1; accent-color:var(--purple); height:34px; min-width:0; }
-  .val { min-width:52px; text-align:right; color:var(--dim); font-size:13px; font-variant-numeric:tabular-nums; font-weight:600; }
-  input[type=text], input[type=number], input[type=search], select { font:inherit; color:var(--text); background:var(--well); border:1px solid var(--line);
-           border-radius:14px; padding:11px 12px; flex:1; min-width:0; }
-  input:focus, select:focus { outline:2px solid var(--blue); outline-offset:-1px; }
-  .chips { display:flex; flex-wrap:wrap; gap:6px; }
-  .chip { min-height:38px; padding:7px 12px; border-radius:99px; font-size:14px; display:inline-flex; align-items:center; gap:6px; }
-  .chip .x { opacity:.55; font-size:13px; padding-left:4px; }
-  .switch { display:flex; justify-content:space-between; align-items:center; gap:10px; padding:8px 0; }
-  .switch span { font-weight:600; } .switch small { display:block; color:var(--dim); font-weight:500; font-size:12.5px; }
-  .tog { width:52px; height:31px; min-height:0; border-radius:99px; padding:0; background:var(--well); flex:0 0 52px; }
-  .tog::before { content:""; position:absolute; top:3px; left:3px; width:23px; height:23px; border-radius:50%; background:var(--dim); transition:left .15s, background .15s; }
-  .tog.sel { background:var(--blue); } .tog.sel::before { left:26px; background:var(--ink); }
-
-  /* face */
-  .faces { display:grid; grid-template-columns:repeat(3, 1fr); gap:7px; }
-  .faces button { font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:10px 6px; }
-  .faces button.pick { outline:2px dashed var(--purple); outline-offset:-3px; }
-  .cross { display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 56px); gap:8px; }
+  .hero .big { font-size:24px; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .faces { display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+  .faces button { font-size:14px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; padding:9px 6px; }
+  .faces button.pick { outline:2px dashed var(--purple); outline-offset:-4px; }
+  .cross { display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 52px); gap:6px; }
   .cross button { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-  .pad { grid-template-rows:repeat(3, 62px); } .pad button { font-size:21px; }
-  .meter { flex:1; height:10px; background:var(--well); border-radius:99px; overflow:hidden; }
-  .meter i { display:block; height:100%; width:0; background:linear-gradient(90deg, var(--blue), var(--purple)); transition:width .1s; }
-
-  /* OLED mirror */
-  .oledbox { background:#05040a; border-radius:16px; padding:10px; border:1px solid #241d3b; position:relative; }
-  .oledbox canvas { display:block; width:100%; aspect-ratio:2/1; image-rendering:pixelated; image-rendering:crisp-edges;
-                    filter:drop-shadow(0 0 2px rgba(120,220,255,.55)) drop-shadow(0 0 7px rgba(56,198,255,.25)); }
-  .oledbox .tag { position:absolute; right:14px; top:12px; font-size:11px; color:#6d6494; font-weight:700; letter-spacing:.04em; }
-  .oledbox .msg { position:absolute; inset:10px; display:flex; align-items:center; justify-content:center; text-align:center;
-                  color:var(--dim); font-size:13px; padding:12px; }
+  .pad { grid-template-rows:repeat(3, 58px); } .pad button { font-size:20px; }
+  .oledbox canvas { aspect-ratio:2/1; }
+  .oledbox .tag { position:absolute; right:12px; top:10px; font-size:11px; color:#8c86a0; font-weight:600; }
+  .oledbox .msg { position:absolute; inset:8px; display:flex; align-items:center; justify-content:center; text-align:center; color:#c9c3d6; font-size:13px; padding:12px; }
   .drive { display:grid; grid-template-columns:repeat(6, 1fr); gap:6px; margin-top:8px; }
-  .drive button { min-height:44px; padding:6px 2px; font-size:16px; }
+  .drive button { padding:6px 2px; font-size:16px; }
 
-  /* media */
   .lib { display:grid; grid-template-columns:repeat(2, 1fr); gap:8px; }
-  .item { background:var(--well); border:1px solid var(--line); border-radius:16px; padding:6px; display:flex; flex-direction:column; gap:6px; min-width:0; position:relative; }
+  .item { background:var(--well); border:1px solid var(--line); border-radius:8px; padding:6px; display:flex; flex-direction:column; gap:6px; min-width:0; position:relative; }
   .item.sel { border-color:var(--blue); box-shadow:0 0 0 1px var(--blue) inset; }
-  .item .thumb { width:100%; aspect-ratio:2/1; object-fit:contain; background:#000; border-radius:10px; image-rendering:pixelated; border:0; padding:0; min-height:0; }
-  .item .nm { font-size:12px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 2px; }
-  .item .acts { display:flex; gap:6px; } .item .acts button { flex:1; min-height:38px; padding:6px 2px; font-size:14px; }
+  .item .thumb { width:100%; aspect-ratio:2/1; object-fit:contain; background:#000; border-radius:4px; image-rendering:pixelated; border:0; padding:0; min-height:0; }
+  .item .nm { font-size:12.5px; color:var(--dim); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; padding:0 2px; }
+  .item .acts { display:flex; gap:6px; } .item .acts button { flex:1; padding:6px 2px; font-size:14px; }
   .item.loading::after { content:""; position:absolute; left:50%; top:22%; width:24px; height:24px; margin-left:-12px; border-radius:50%;
-           border:3px solid rgba(255,255,255,.25); border-top-color:var(--blue); animation:spin .8s linear infinite; }
-  .bar { height:7px; background:var(--well); border-radius:99px; overflow:hidden; margin-top:8px; }
-  .bar i { display:block; height:100%; width:0; background:linear-gradient(90deg, var(--blue), var(--purple)); transition:width .2s; }
-  .sw { aspect-ratio:1; border-radius:11px; border:2px solid transparent; padding:0; min-height:0; }
-  .sw.sel { border-color:#fff; box-shadow:0 0 0 2px var(--ink) inset; }
+    border:3px solid rgba(255,255,255,.35); border-top-color:var(--blue); animation:spin .8s linear infinite; }
+  .sw { aspect-ratio:1; border-radius:6px; border:1px solid var(--line2); padding:0; min-height:0; }
+  .sw.sel { outline:3px solid var(--text); outline-offset:1px; }
   .swatches { display:grid; grid-template-columns:repeat(7, 1fr); gap:6px; }
-  .hidden { display:none !important; }
   .native-only { display:none; } .native .native-only { display:block; }
-  .list button { width:100%; text-align:left; padding:12px; margin-bottom:6px; display:flex; justify-content:space-between; }
-  pre { background:#07050d; border-radius:12px; padding:9px; max-height:280px; overflow:auto; font:11px/1.35 ui-monospace, Menlo, monospace; margin:0;
-        white-space:pre-wrap; word-break:break-all; -webkit-user-select:text; user-select:text; color:#cfc8ea; }
-  details summary { color:var(--dim); font-size:14px; padding:4px 0; font-weight:600; cursor:pointer; }
-  canvas.view64 { width:100%; image-rendering:pixelated; background:#000; border-radius:12px; display:block; }
+  .list button { width:100%; text-align:left; padding:10px 12px; margin-bottom:6px; display:flex; justify-content:space-between; }
+  canvas.view64 { width:100%; image-rendering:pixelated; background:#000; border-radius:6px; display:block; }
 
-  /* radio */
-  .freq { font:800 34px/1 ui-monospace, "SF Mono", Menlo, monospace; letter-spacing:-.02em; font-variant-numeric:tabular-nums; }
-  .freq small { font-size:15px; color:var(--dim); font-family:var(--round); font-weight:700; margin-left:4px; }
-  .wf { position:relative; border-radius:14px; overflow:hidden; background:#000; touch-action:none; }
+  .freq { font:700 32px/1 ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-variant-numeric:tabular-nums; }
+  .freq small { font:600 15px system-ui, -apple-system, sans-serif; color:var(--dim); margin-left:4px; }
+  .wf { position:relative; border-radius:6px; overflow:hidden; background:#000; touch-action:none; }
   .wf canvas { display:block; width:100%; height:190px; image-rendering:auto; }
   .wf .cl { position:absolute; top:0; bottom:0; left:50%; width:1px; background:rgba(255,255,255,.55); pointer-events:none; }
-  .wf .scale { position:absolute; left:0; right:0; bottom:0; display:flex; justify-content:space-between; padding:2px 6px; font-size:10.5px;
-               color:#ddd; background:linear-gradient(transparent, rgba(0,0,0,.65)); pointer-events:none; font-variant-numeric:tabular-nums; }
-  .wf .hint { position:absolute; left:8px; top:6px; font-size:11px; color:rgba(255,255,255,.6); pointer-events:none; }
+  .wf .scale { position:absolute; left:0; right:0; bottom:0; display:flex; justify-content:space-between; padding:2px 6px; font-size:11px;
+               color:#eee; background:rgba(0,0,0,.55); pointer-events:none; font-variant-numeric:tabular-nums; }
+  .wf .hint { position:absolute; left:8px; top:6px; font-size:11px; color:rgba(255,255,255,.7); pointer-events:none; }
   .wf .tap { position:absolute; top:0; bottom:0; width:2px; background:var(--purple); display:none; pointer-events:none; }
   .smeter { display:flex; gap:2px; height:12px; }
-  .smeter i { flex:1; border-radius:2px; background:var(--well); }
-  .smeter i.on { background:var(--blue); } .smeter i.hot { background:var(--purple); }
+  .smeter i { flex:1; border-radius:2px; background:var(--well); border:1px solid var(--line); }
+  .smeter i.on { background:var(--blue); border-color:var(--blue); } .smeter i.hot { background:var(--purple); border-color:var(--purple); }
 
-  /* stats */
   .stats { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
-  .stat { background:var(--well); border:1px solid var(--line); border-radius:14px; padding:9px 10px; }
-  .stat b { display:block; font-size:18px; font-weight:800; font-variant-numeric:tabular-nums; }
-  .stat span { font-size:11.5px; color:var(--dim); font-weight:600; }
+  .stat { background:var(--well); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
+  .stat b { display:block; font-size:17px; font-variant-numeric:tabular-nums; }
+  .stat span { font-size:12px; color:var(--dim); }
   .stat.hot b { color:var(--warn); }
+  .skel { color:transparent !important; background:var(--well) !important; }
 
-  /* tab bar */
-  nav { position:fixed; left:0; right:0; bottom:0; z-index:10; display:flex; justify-content:center; background:rgba(16,12,28,.9);
-        -webkit-backdrop-filter:blur(18px); backdrop-filter:blur(18px); border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
+  nav { position:fixed; left:0; right:0; bottom:0; z-index:10; display:flex; justify-content:center; background:var(--card);
+        border-top:1px solid var(--line); padding-bottom:env(safe-area-inset-bottom); }
   nav .in { display:flex; width:100%; max-width:760px; }
-  nav button { flex:1; background:none; border:0; border-radius:0; min-height:var(--tabh); padding:7px 0 5px; color:var(--dim);
-        font-size:11px; font-weight:700; display:flex; flex-direction:column; align-items:center; gap:3px; }
-  nav button:active { background:none; transform:scale(.92); }
-  nav button svg { width:26px; height:26px; stroke:currentColor; fill:none; stroke-width:1.9; stroke-linecap:round; stroke-linejoin:round; }
+  nav button { flex:1; background:none; border:0; border-radius:0; min-height:var(--tabh); padding:6px 0 4px; color:var(--dim);
+        font-size:11.5px; font-weight:600; display:flex; flex-direction:column; align-items:center; gap:2px; }
+  nav button:hover, nav button:active { background:none; }
+  nav button svg { width:25px; height:25px; stroke:currentColor; fill:none; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
   nav button svg .f { fill:currentColor; stroke:none; }
-  nav button.on { color:var(--blue); }
-  nav button.on svg { filter:drop-shadow(0 0 6px rgba(56,198,255,.5)); }
+  nav button.on { color:var(--link); }
 
-  /* banner + toast */
-  #banner { position:fixed; left:12px; right:12px; top:calc(env(safe-area-inset-top) + 6px); z-index:20; background:#3a1f4f; color:#fff;
-        border:1px solid var(--purple); border-radius:16px; padding:10px 14px; font-size:14px; display:flex; gap:10px; align-items:center;
-        box-shadow:0 8px 26px rgba(0,0,0,.55); transform:translateY(-150%); transition:transform .25s; max-width:740px; margin:0 auto; }
-  #banner.show { transform:none; }
-  #banner button { min-height:34px; padding:6px 12px; background:var(--purple); border:0; color:var(--ink); }
-  #toast { position:fixed; left:50%; bottom:calc(var(--tabh) + env(safe-area-inset-bottom) + 14px); z-index:20; transform:translate(-50%, 20px);
-        background:#2b2249; color:var(--text); border:1px solid var(--purple); border-radius:99px; padding:10px 16px; font-size:14px; font-weight:600;
-        opacity:0; transition:all .2s; pointer-events:none; max-width:90vw; text-align:center; }
-  #toast.show { opacity:1; transform:translate(-50%, 0); }
-  .skel { color:transparent !important; background:linear-gradient(90deg, #1d1733 25%, #2a2246 50%, #1d1733 75%); background-size:200% 100%;
-        animation:sk 1.2s infinite linear; border-radius:14px; }
-  @keyframes sk { to { background-position:-200% 0; } }
-  .filebtn { display:flex; align-items:center; justify-content:center; text-align:center; cursor:pointer; }
-  .filebtn input { display:none; }
-  a { color:var(--blue); }
-  .gamecard { display:flex; gap:12px; align-items:center; text-decoration:none; color:var(--text);
-              background:linear-gradient(120deg, rgba(56,198,255,.16), rgba(202,117,255,.2)); border-color:#43386b; }
-  .gamecard b { font-size:18px; display:block; }
+  .gamecard { display:flex; gap:12px; align-items:center; text-decoration:none; color:var(--text); }
+  .gamecard b { font-size:17px; display:block; }
+  .gamecard .go { font-size:24px; color:var(--dim); }
   @media (min-width:900px) {
     main { max-width:1100px; }
     nav .in { max-width:1100px; }
@@ -193,43 +102,23 @@
 </style>
 </head>
 <body>
-<svg width="0" height="0" style="position:absolute">
-  <defs>
-    <!-- little protogen head: visor, ear fin, snoot -->
-    <symbol id="proto" viewBox="0 0 48 48">
-      <path d="M9 21c0-8 7-14 16-14 4 0 7 1 9 3l6-6 1 12c2 3 3 6 3 9 0 10-9 15-19 15S9 34 9 25z" fill="#CA75FF"/>
-      <path d="M13 22c0-5 5-9 12-9s12 4 12 9-4 8-12 8-12-3-12-8z" fill="#120d22"/>
-      <path d="M17 20l3 2-3 2M33 20l-3 2 3 2" stroke="#38C6FF" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-      <path d="M21 27l2 1.4 2-1.4 2 1.4 2-1.4" stroke="#38C6FF" stroke-width="1.7" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
-    </symbol>
-  </defs>
-</svg>
-<div id="banner"><span class="spin"></span><span id="bannerText" style="flex:1">Looking for your head…</span><button data-a="reconnect">Retry</button></div>
-<div id="toast"></div>
+<div id="toast"><img src="/app/cat.png" alt=""><div class="bubble" id="toastMsg"></div></div>
 <main>
+<header class="apphead">
+  <img class="cat" src="/app/cat.png" alt="">
+  <div class="ttl"><h1 class="name">ProtoPanda</h1><div class="sub" id="hello">Hey there<span id="helloSub">connecting to your head…</span></div></div>
+  <span id="remotePill" class="pill">remote</span><span id="linkPill" class="pill">…</span>
+</header>
+<div id="banner" class="card empty"><img src="/app/cat-glup.png" alt="">
+  <div style="flex:1;min-width:0"><b>Can't reach the head</b><span class="small" id="bannerText">Looking for your head…</span></div>
+  <button data-a="reconnect">Retry</button></div>
 
 <!-- ───────── Face ───────── -->
 <section class="view on" id="v-face">
-  <div class="top"><svg class="mark"><use href="#proto"/></svg><h1 id="hello">Hey there<small id="helloSub">connecting to your head…</small></h1>
-    <span id="remotePill" class="pill">remote</span><span id="linkPill" class="pill">…</span></div>
   <div class="cols">
   <div>
-    <div class="card blue">
-      <h2>OLED <span class="r" id="oledInfo">live</span></h2>
-      <div class="oledbox"><canvas id="oled" width="128" height="64"></canvas><span class="tag" id="oledTag"></span>
-        <div class="msg" id="oledMsg">Waking up the screen…</div></div>
-      <div class="drive">
-        <button data-a="btn" data-v="back" data-rapid style="font-size:13px">Back</button>
-        <button data-a="btn" data-v="left" data-rapid>◀</button>
-        <button data-a="btn" data-v="up" data-rapid>▲</button>
-        <button data-a="btn" data-v="down" data-rapid>▼</button>
-        <button data-a="btn" data-v="right" data-rapid>▶</button>
-        <button data-a="btn" data-v="ok" data-rapid class="blu" style="font-size:14px">OK</button>
-      </div>
-      <div class="row" style="margin-bottom:0"><div class="small" style="flex:1">Same as the Bluetooth remote: walk the head's menu from here.</div>
-        <button class="tog sel" id="oledTog" data-a="oledtog" aria-label="Show the OLED"></button></div>
-    </div>
     <div class="card hero">
+      <div class="small">Showing now</div>
       <div class="big" id="faceName">&nbsp;</div>
       <div class="sub" id="faceSub">Connecting…</div>
     </div>
@@ -237,7 +126,7 @@
       <h2>Favourites</h2>
       <div class="cross">
         <span></span><button data-a="fav" data-v="0">–</button><span></span>
-        <button data-a="fav" data-v="3">–</button><button data-a="random" class="pri">Surprise me</button><button data-a="fav" data-v="1">–</button>
+        <button data-a="fav" data-v="3">–</button><button data-a="random" class="pri">Random</button><button data-a="fav" data-v="1">–</button>
         <span></span><button data-a="fav" data-v="2">–</button><span></span>
       </div>
       <details id="favEdit" style="margin-top:8px"><summary>Change favourites</summary>
@@ -246,16 +135,16 @@
       </details>
     </div>
     <div class="card">
-      <h2>Looks <span class="r">face, brightness, LEDs and fan in one tap</span></h2>
-      <div class="chips" id="looks"></div>
-      <button data-a="looksave" style="width:100%;margin-top:8px">＋ Save what I'm wearing now</button>
+      <h2>Faces <span class="r" id="faceCount"></span></h2>
+      <input type="search" id="faceFind" placeholder="Find a face" style="width:100%;margin-bottom:8px" autocomplete="off">
+      <div class="faces" id="faces"></div>
     </div>
   </div>
   <div>
     <div class="card">
-      <h2>Expressions <span class="r" id="faceCount"></span></h2>
-      <input type="search" id="faceFind" placeholder="Find a face…" style="width:100%;margin-bottom:8px" autocomplete="off">
-      <div class="faces" id="faces"></div>
+      <h2>Looks <span class="r">saved face, brightness, LEDs and fan</span></h2>
+      <div class="chips" id="looks"></div>
+      <button data-a="looksave" style="width:100%;margin-top:8px">Save what I'm wearing now</button>
     </div>
     <div class="card">
       <h2>Shuffle <span class="r" id="shufInfo"></span></h2>
@@ -263,15 +152,34 @@
         <button data-a="shuf" data-v="0">Off</button><button data-a="shuf" data-v="15">15 s</button><button data-a="shuf" data-v="60">1 min</button>
         <button data-a="shuf" data-v="300">5 min</button><button data-a="shuf" data-v="900">15 min</button></div>
       <div class="row" style="margin-bottom:0"><div class="small" style="flex:1" id="shufPickInfo">Picks from every face. Pauses while media, a game or the radio is on the panels.</div>
-        <button data-a="shufpick" id="shufPickBtn" style="padding:8px 12px;min-height:38px">Choose faces</button></div>
+        <button data-a="shufpick" id="shufPickBtn" style="padding:8px 12px">Choose faces</button></div>
     </div>
     <div class="card">
       <h2>Panels</h2>
       <div class="row"><label>Brightness</label><input id="bright" type="range" min="10" max="255"><span class="val" id="brightV"></span></div>
-      <div class="switch"><span>Mouth follows my voice<small>the mic moves the mouth while you talk</small></span><button class="tog" data-a="mic" id="micTog"></button></div>
+      <div class="switch"><span>Mouth follows my voice<small>the mic moves the mouth while you talk</small></span><button class="tog" data-a="mic" id="micTog" aria-label="Mouth follows my voice"></button></div>
       <div class="row" style="margin-top:2px"><label>Mic level</label><div class="meter"><i id="micBar"></i></div></div>
-      <div class="switch"><span>Boops<small>the snoot sensor reacts when booped</small></span><button class="tog" data-a="boop" id="boopTog"></button></div>
-      <div class="switch" id="imuRow"><span>Head motion<small id="imuSub">tilt and nod change the face</small></span><button class="tog" data-a="imu" id="imuTog"></button></div>
+      <div class="switch"><span>Boops<small>the snoot sensor reacts when booped</small></span><button class="tog" data-a="boop" id="boopTog" aria-label="Boops"></button></div>
+      <div class="switch" id="imuRow"><span>Head motion<small id="imuSub">tilt and nod change the face</small></span><button class="tog" data-a="imu" id="imuTog" aria-label="Head motion"></button></div>
+      <div class="small" style="margin-top:8px">Pictures and text on the right panel</div>
+      <div class="seg" style="margin-top:6px"><button data-a="layout" data-v="copy">Same way round</button><button data-a="layout" data-v="mirror">Mirrored</button></div>
+      <div class="small layoutNote" style="margin-top:6px">Also for games and the radio. The face is always mirrored so both sides match.</div>
+      <div class="small layoutOld hidden" style="margin-top:4px">This head's firmware doesn't report the setting yet. If nothing changes, update the head.</div>
+    </div>
+    <div class="card">
+      <h2>Head screen <span class="r" id="oledInfo">live</span></h2>
+      <div class="screen oledbox"><canvas id="oled" width="128" height="64"></canvas><span class="tag" id="oledTag"></span>
+        <div class="msg" id="oledMsg">Waking up the screen…</div></div>
+      <div class="drive">
+        <button data-a="btn" data-v="back" data-rapid style="font-size:13px">Back</button>
+        <button data-a="btn" data-v="left" data-rapid aria-label="Left">◀</button>
+        <button data-a="btn" data-v="up" data-rapid aria-label="Up">▲</button>
+        <button data-a="btn" data-v="down" data-rapid aria-label="Down">▼</button>
+        <button data-a="btn" data-v="right" data-rapid aria-label="Right">▶</button>
+        <button data-a="btn" data-v="ok" data-rapid class="blu" style="font-size:14px">OK</button>
+      </div>
+      <div class="row" style="margin-bottom:0"><div class="small" style="flex:1">A live copy of the small screen on the head. The buttons work like the Bluetooth remote.</div>
+        <button class="tog sel" id="oledTog" data-a="oledtog" aria-label="Show the head screen"></button></div>
     </div>
   </div>
   </div>
@@ -279,35 +187,43 @@
 
 <!-- ───────── Media ───────── -->
 <section class="view" id="v-media">
-  <div class="top"><svg class="mark"><use href="#proto"/></svg><h1>Media<small>GIFs, photos, videos and text on the visor</small></h1></div>
+  <div class="vt"><h1>Media</h1></div>
   <div class="card">
-    <div class="row" style="margin:0"><div class="sub" id="mediaNow" style="flex:1">Nothing playing</div><button data-a="mstop" style="padding:8px 16px">Back to face</button></div>
+    <div class="row" style="margin:0"><div class="sub" id="mediaNow" style="flex:1">Nothing playing</div><button data-a="mstop" style="padding:8px 14px">Back to face</button></div>
   </div>
   <div class="cols">
   <div>
     <div class="card">
       <h2>Library</h2>
-      <label class="btn filebtn" id="addBtn" style="background:var(--purple);color:var(--ink);border-color:var(--purple)">
-        ＋ Add GIFs, photos or videos<input type="file" id="mediaFile" accept="image/*,video/*,.gif,.webp,.mp4,.mov,.webm" multiple></label>
+      <label class="btn filebtn pri" id="addBtn">Add GIFs, photos or videos<input type="file" id="mediaFile" accept="image/*,video/*,.gif,.webp,.mp4,.mov,.webm" multiple></label>
       <div class="bar hidden" id="upBar"><i></i></div>
       <div class="small hidden" id="upInfo" style="margin-top:4px"></div>
       <div class="lib" id="mediaLib" style="margin-top:10px"></div>
-      <div class="small" style="margin-top:8px">Tap a picture to play it from the Pi. ⇩ saves it onto the head so it plays with the Pi off.</div>
+      <div class="small" style="margin-top:8px">Tap a picture to play it from the Pi. Save copies it onto the head, so it plays with the Pi off.</div>
     </div>
   </div>
   <div>
     <div class="card">
       <h2>Scrolling text</h2>
       <div class="row" style="margin:0"><input type="text" id="mText" placeholder="awoo!" maxlength="200" enterkeyhint="send">
-        <input type="color" id="mColor" value="#38c6ff" style="width:46px;height:46px;border:0;background:none;padding:0">
-        <button data-a="mtext" class="blu" style="padding:10px 16px">Show</button></div>
+        <input type="color" id="mColor" value="#38c6ff" aria-label="Text colour">
+        <button data-a="mtext" class="blu" style="padding:9px 16px">Show</button></div>
+      <div class="row" style="margin:8px 0 0;gap:14px;flex-wrap:wrap"><label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox" id="mTextWide" style="width:auto"> Across both panels</label><label style="display:flex;align-items:center;gap:6px;font-weight:400"><input type="checkbox" id="mTextSwap" style="width:auto"> Swap sides</label></div>
       <div class="chips" style="margin-top:8px" id="quickText"></div>
     </div>
     <div class="card">
       <h2>Display</h2>
-      <div class="seg" style="margin-bottom:8px"><button data-a="fit" data-v="fit">Fit</button><button data-a="fit" data-v="fill">Fill</button><button data-a="fit" data-v="stretch">Stretch</button></div>
-      <div class="seg" style="margin-bottom:8px"><button data-a="rot" data-v="0">0°</button><button data-a="rot" data-v="90">90°</button><button data-a="rot" data-v="180">180°</button><button data-a="rot" data-v="270">270°</button></div>
-      <div class="g2"><button data-a="mirror" id="mirrorBtn">Mirror</button><button data-a="enhance" id="enhanceBtn">Enhance</button></div>
+      <div class="small" style="margin-bottom:6px">Size</div>
+      <div class="seg" style="margin-bottom:10px"><button data-a="fit" data-v="fit">Fit</button><button data-a="fit" data-v="fill">Fill</button><button data-a="fit" data-v="stretch">Stretch</button></div>
+      <div class="small" style="margin-bottom:6px">Turn</div>
+      <div class="seg" style="margin-bottom:10px"><button data-a="rot" data-v="0">0°</button><button data-a="rot" data-v="90">90°</button><button data-a="rot" data-v="180">180°</button><button data-a="rot" data-v="270">270°</button></div>
+      <div class="g2"><button data-a="mirror" id="mirrorBtn" title="Flips the picture itself left to right, on both panels">Flip picture</button><button data-a="enhance" id="enhanceBtn" title="More colour, sharper, smooth gradients">Enhance</button></div>
+      <h3>Pictures and text on the right panel</h3>
+      <div class="seg"><button data-a="layout" data-v="copy">Same way round</button><button data-a="layout" data-v="mirror">Mirrored</button></div>
+      <div class="panels" style="margin-top:8px"><canvas width="64" height="32"></canvas><canvas width="64" height="32"></canvas></div>
+      <div class="panel-names"><span>Left panel</span><span>Right panel</span></div>
+      <div class="small layoutNote" style="margin-top:6px">How text looks on the visor. The face is always mirrored so both sides match.</div>
+      <div class="small layoutOld hidden" style="margin-top:4px">This head's firmware doesn't report the setting yet. If nothing changes, update the head.</div>
     </div>
     <div class="card">
       <h2>On the head <span class="r" id="headStore"></span></h2>
@@ -321,17 +237,17 @@
 
 <!-- ───────── Games ───────── -->
 <section class="view" id="v-games">
-  <div class="top"><svg class="mark"><use href="#proto"/></svg><h1>Play<small>games on your visor</small></h1></div>
+  <div class="vt"><h1>Play</h1></div>
   <a href="/app/games.html" class="card gamecard">
-    <svg viewBox="0 0 24 24" width="40" height="40" style="flex:0 0 40px" fill="none" stroke="#38C6FF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.5 12.5h3"/><circle cx="15.5" cy="12" r="1" fill="#CA75FF" stroke="none"/><circle cx="18" cy="13.5" r="1" fill="#CA75FF" stroke="none"/></svg>
-    <div style="flex:1"><b>Phone games on the visor ›</b>
-      <span class="sub">3D maze, space shooter, night racer, fluff run, rocks, flappy, pong, duel, Simon… Steer with your thumb, the phone's tilt, or your own head.</span></div></a>
+    <div style="flex:1"><b>Games page</b>
+      <span class="sub">Phone games shown on the visor, and Pi games: play your own NES, Game Boy, Mega Drive and SNES games with an on-screen gamepad or a controller.</span></div>
+    <span class="go">›</span></a>
   <div class="cols">
   <div class="card">
-    <h2>On the head</h2>
+    <h2>Games on the head</h2>
     <div class="g2">
-      <button data-a="game" data-v="snake">🐍 Snake</button><button data-a="game" data-v="breakout">🧱 Breakout</button>
-      <button data-a="game" data-v="tetris">🟦 Blocks</button><button data-a="game" data-v="slots">🎰 Slots</button>
+      <button data-a="game" data-v="snake">Snake</button><button data-a="game" data-v="breakout">Breakout</button>
+      <button data-a="game" data-v="tetris">Blocks</button><button data-a="game" data-v="slots">Slots</button>
     </div>
     <div class="sub" id="gameInfo" style="margin-top:10px">Not playing</div>
     <div class="small" style="margin-top:4px">These run on the head itself. A boop or a nod counts as OK.</div>
@@ -339,9 +255,9 @@
   <div class="card">
     <h2>Remote</h2>
     <div class="cross pad">
-      <button data-a="btn" data-v="back" data-rapid style="font-size:15px">Back</button><button data-a="btn" data-v="up" data-rapid>▲</button><span></span>
-      <button data-a="btn" data-v="left" data-rapid>◀</button><button data-a="btn" data-v="ok" data-rapid class="blu">OK</button><button data-a="btn" data-v="right" data-rapid>▶</button>
-      <span></span><button data-a="btn" data-v="down" data-rapid>▼</button><button data-a="gstop" class="dang" style="font-size:15px">Stop</button>
+      <button data-a="btn" data-v="back" data-rapid style="font-size:15px">Back</button><button data-a="btn" data-v="up" data-rapid aria-label="Up">▲</button><span></span>
+      <button data-a="btn" data-v="left" data-rapid aria-label="Left">◀</button><button data-a="btn" data-v="ok" data-rapid class="blu">OK</button><button data-a="btn" data-v="right" data-rapid aria-label="Right">▶</button>
+      <span></span><button data-a="btn" data-v="down" data-rapid aria-label="Down">▼</button><button data-a="gstop" class="dang" style="font-size:15px">Stop</button>
     </div>
   </div>
   </div>
@@ -349,10 +265,10 @@
 
 <!-- ───────── Radio ───────── -->
 <section class="view" id="v-radio">
-  <div class="top"><svg class="mark"><use href="#proto"/></svg><h1>Radio<small id="sdrDongle">RTL-SDR on the Pi</small></h1><span class="pill" id="sdrState">off</span></div>
-  <div class="card blue">
+  <div class="vt"><h1>Radio</h1><span class="sub" id="sdrDongle">RTL-SDR on the Pi</span><span class="pill" id="sdrState">off</span></div>
+  <div class="card">
     <div class="row" style="margin-top:0;align-items:flex-end">
-      <div style="flex:1"><div class="freq" id="sdrFreq">–</div><div class="sub" id="sdrSub">Plug an RTL-SDR into the Pi, or it shows demo signals.</div></div>
+      <div style="flex:1;min-width:0"><div class="freq" id="sdrFreq">–</div><div class="sub" id="sdrSub">Plug an RTL-SDR into the Pi, or it shows demo signals.</div></div>
       <div style="width:110px"><div class="small" style="text-align:right;margin-bottom:4px" id="sdrLvl">– dB</div><div class="smeter" id="smeter"></div></div>
     </div>
     <div class="wf" id="wf"><canvas id="wfc" width="256" height="190"></canvas><div class="cl"></div><div class="tap" id="wfTap"></div>
@@ -366,11 +282,11 @@
     <div class="card">
       <h2>Tune</h2>
       <div class="g4"><button data-a="step" data-v="-0.1">−100k</button><button data-a="step" data-v="-0.0125">−12.5k</button><button data-a="step" data-v="0.0125">+12.5k</button><button data-a="step" data-v="0.1">+100k</button></div>
-      <div class="row"><input id="sdrMhz" type="number" step="0.0125" inputmode="decimal" placeholder="MHz"><button data-a="tune" class="blu" style="padding:10px 16px">Go</button></div>
+      <div class="row"><input id="sdrMhz" type="number" step="0.0125" inputmode="decimal" placeholder="MHz"><button data-a="tune" class="blu" style="padding:9px 16px">Go</button></div>
       <div class="row"><label>Sound</label><div class="seg"><button data-a="sset" data-k="audio" data-v="wfm">FM</button><button data-a="sset" data-k="audio" data-v="nfm">NFM</button><button data-a="sset" data-k="audio" data-v="am">AM</button></div></div>
-      <div class="small" style="margin:10px 0 6px;font-weight:700">Presets</div>
+      <h3>Presets</h3>
       <div class="chips" id="sdrPresets"></div>
-      <div class="small" style="margin:12px 0 6px;font-weight:700">Bookmarks</div>
+      <h3>Bookmarks</h3>
       <div class="chips" id="sdrMarks"></div>
       <div class="g2" style="margin-top:8px"><button data-a="mark">★ Bookmark this</button><button data-a="scan" id="scanBtn">Scan bookmarks</button></div>
       <div class="sub hidden" id="scanInfo" style="margin-top:8px"></div>
@@ -382,11 +298,11 @@
       <div class="row"><label>Gain</label><div class="seg"><button data-a="gainauto" data-v="1">Auto</button><button data-a="gainauto" data-v="0">Manual</button></div></div>
       <div class="row" id="gainRow"><label></label><input id="gain" type="range" min="0" max="28" step="1"><span class="val" id="gainV"></span></div>
       <div class="row"><label>Squelch</label><input id="squelch" type="range" min="0" max="40" step="1"><span class="val" id="squelchV"></span></div>
-      <div class="row"><label>PPM</label><div class="seg" style="flex:0 0 auto"><button data-a="ppm" data-v="-1" style="padding:7px 14px">−</button></div>
-        <span class="val" id="ppmV" style="flex:1;text-align:center;font-size:15px">0</span><div class="seg" style="flex:0 0 auto"><button data-a="ppm" data-v="1" style="padding:7px 14px">＋</button></div></div>
-      <div class="switch"><span>Digital AGC<small>helps weak AM/NFM, flattens the waterfall</small></span><button class="tog" data-a="stog" data-k="agc"></button></div>
-      <div class="switch"><span>Bias tee<small>4.5 V on the antenna socket for an LNA. Off for plain antennas!</small></span><button class="tog" data-a="stog" data-k="bias_tee"></button></div>
-      <div class="switch"><span>HF below 24 MHz<small>direct sampling (V3). A V4 does HF by itself.</small></span><button class="tog" data-a="stog" data-k="hf"></button></div>
+      <div class="row"><label>PPM</label><div class="seg" style="flex:0 0 auto"><button data-a="ppm" data-v="-1" style="padding:7px 16px" aria-label="PPM down">−</button></div>
+        <span class="val" id="ppmV" style="flex:1;text-align:center;font-size:15px">0</span><div class="seg" style="flex:0 0 auto"><button data-a="ppm" data-v="1" style="padding:7px 16px" aria-label="PPM up">+</button></div></div>
+      <div class="switch"><span>Digital AGC<small>helps weak AM/NFM, flattens the waterfall</small></span><button class="tog" data-a="stog" data-k="agc" aria-label="Digital AGC"></button></div>
+      <div class="switch"><span>Bias tee<small>4.5 V on the antenna socket for an LNA. Off for plain antennas!</small></span><button class="tog" data-a="stog" data-k="bias_tee" aria-label="Bias tee"></button></div>
+      <div class="switch"><span>HF below 24 MHz<small>direct sampling (V3). A V4 does HF by itself.</small></span><button class="tog" data-a="stog" data-k="hf" aria-label="HF below 24 MHz"></button></div>
     </div>
     <div class="card">
       <h2>On the visor</h2>
@@ -403,10 +319,11 @@
       <h2>Planes radar</h2>
       <div class="small" id="locInfo" style="margin-top:0">Where the head is, so the radar is centred on you.</div>
       <div class="g2" style="margin-top:8px"><button data-a="locHere" class="pri">Use this phone</button><button data-a="locClear">Guess from planes</button></div>
-      <div class="switch" id="locFollowRow"><span>Follow me<small>keeps the radar centred on you as you walk around (while the app is open)</small></span><button class="tog" data-a="locFollow"></button></div>
+      <div class="switch" id="locFollowRow"><span>Follow me<small>keeps the radar centred on you as you walk around (while the app is open)</small></span><button class="tog" data-a="locFollow" aria-label="Follow me"></button></div>
       <div class="row"><input id="locText" placeholder="40.7128, -74.0060 or a maps link" style="flex:1" autocomplete="off"><button data-a="locSet" style="flex:0 0 auto">Set</button></div>
       <div class="row"><label>Top is</label><div class="seg"><button data-a="sset" data-k="radar_turn" data-v="1">Where I look</button><button data-a="sset" data-k="radar_turn" data-v="0">North</button></div></div>
       <div class="row"><label>Range</label><div class="seg"><button data-a="sset" data-k="radar_km" data-v="10">10 km</button><button data-a="sset" data-k="radar_km" data-v="25">25</button><button data-a="sset" data-k="radar_km" data-v="50">50</button><button data-a="sset" data-k="radar_km" data-v="100">100</button></div></div>
+      <div class="row"><label>Right panel</label><div class="seg"><button data-a="sset" data-k="radar_info" data-v="1">Plane details</button><button data-a="sset" data-k="radar_info" data-v="0">Radar too</button></div></div>
     </div>
   </div>
   </div>
@@ -414,7 +331,7 @@
 
 <!-- ───────── More ───────── -->
 <section class="view" id="v-more">
-  <div class="top"><svg class="mark"><use href="#proto"/></svg><h1>More<small>lights, Pi, Wi-Fi and updates</small></h1></div>
+  <div class="vt"><h1>More</h1></div>
   <div class="cols">
   <div>
     <div class="card">
@@ -425,7 +342,7 @@
       <div class="row"><label>Brightness</label><input id="ledBright" type="range" min="0" max="255"><span class="val" id="ledBrightV"></span></div>
       <div class="row"><label>Fan</label><input id="fan" type="range" min="0" max="10"><span class="val" id="fanV"></span></div>
     </div>
-    <div class="card blue">
+    <div class="card">
       <h2>The Pi <span class="r" id="piHost"></span></h2>
       <div class="stats" id="piStats"><div class="stat skel">&nbsp;<span>&nbsp;</span></div><div class="stat skel">&nbsp;<span>&nbsp;</span></div><div class="stat skel">&nbsp;<span>&nbsp;</span></div></div>
       <div class="small" id="piWarn" style="margin-top:8px"></div>
@@ -455,7 +372,7 @@
     </div>
     <div class="card">
       <h2>Colours look wrong?</h2>
-      <div class="small" style="margin-bottom:8px">Tap Colour test: the panels should show <b style="color:#f55">red</b> | <b style="color:#5f5">green</b> | <b style="color:#59f">blue</b>. Pick what you actually see, then apply (the head restarts).</div>
+      <div class="small" style="margin-bottom:8px">Tap Colour test: the panels should show red | green | blue from left to right. Pick what you actually see, then apply (the head restarts).</div>
       <button data-a="testcard" style="width:100%">Colour test</button>
       <div class="row"><select id="colorOrder">
         <option value="RGB">red green blue (normal)</option><option value="RBG">red blue green</option><option value="GRB">green red blue</option>
@@ -465,7 +382,7 @@
     <div class="card">
       <h2>About</h2>
       <button data-a="address" class="native-only" style="width:100%;margin-bottom:8px">Connect to a different head / address</button>
-      <div class="small">Manual firmware flashing, face files and the plane radar live on the <a href="/">full page</a>.</div>
+      <div class="small">Manual firmware flashing, face files and the compass live on the <a href="/">full page</a>.</div>
       <details style="margin-top:8px"><summary>Serial log</summary><pre id="log"></pre></details>
     </div>
   </div>
@@ -475,8 +392,8 @@
 
 <nav id="tabs"><div class="in">
   <button data-tab="face" class="on"><svg viewBox="0 0 24 24"><path d="M4 12c0-4.5 3.6-7.5 8-7.5 2 0 3.6.6 4.8 1.6L19.5 3l.6 6c.9 1.3 1.4 2.6 1.4 4.2 0 4.6-4.4 6.8-9.5 6.8S4 17.5 4 13z"/><path d="M8.5 11.5l1.6 1-1.6 1M16 11.5l-1.6 1 1.6 1"/></svg>Face</button>
-  <button data-tab="media"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="4"/><path d="M10 9l5 3-5 3z"/></svg>Media</button>
-  <button data-tab="games"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="11" rx="5"/><path d="M7 11v3M5.5 12.5h3"/><circle class="f" cx="15.5" cy="12" r="1.1"/><circle class="f" cx="18" cy="13.6" r="1.1"/></svg>Play</button>
+  <button data-tab="media"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M10 9l5 3-5 3z"/></svg>Media</button>
+  <button data-tab="games"><svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="11" rx="4"/><path d="M7 11v3M5.5 12.5h3"/><circle class="f" cx="15.5" cy="12" r="1.1"/><circle class="f" cx="18" cy="13.6" r="1.1"/></svg>Play</button>
   <button data-tab="radio"><svg viewBox="0 0 24 24"><path d="M4 18a10 10 0 0 1 0-12M20 6a10 10 0 0 1 0 12M7.5 15a5 5 0 0 1 0-6M16.5 9a5 5 0 0 1 0 6"/><circle cx="12" cy="12" r="1.6"/></svg>Radio</button>
   <button data-tab="more"><svg viewBox="0 0 24 24"><ellipse class="f" cx="12" cy="16" rx="4.8" ry="4"/><ellipse class="f" cx="5.6" cy="10.6" rx="2" ry="2.6"/><ellipse class="f" cx="18.4" cy="10.6" rx="2" ry="2.6"/><ellipse class="f" cx="9.2" cy="6.4" rx="1.9" ry="2.5"/><ellipse class="f" cx="14.8" cy="6.4" rx="1.9" ry="2.5"/></svg>More</button>
 </div></nav>
@@ -500,7 +417,7 @@ if (isNative) document.documentElement.classList.add("native");
 
 // ───────── toast ─────────
 let toastT;
-function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 2600); }
+function toast(t) { const el = $("#toast"); $("#toastMsg").textContent = t; el.classList.add("show"); clearTimeout(toastT); toastT = setTimeout(() => el.classList.remove("show"), 2600); }
 
 // ───────── requests: one in flight per action, safe retries, timeouts ─────────
 // Every request carries an X-Req-Id; if the network drops and we retry, the Pi answers the
@@ -594,6 +511,9 @@ const A = {
   side: v => { ledSide = v; renderStatus(); },
   ledmode: v => cmd({cmd:"led", side:ledSide, mode:v}),
   ledhue: v => cmd({cmd:"led", side:ledSide, hue: v === "360" ? "white" : +v}),
+  // which way round pictures/text/games are on the right panel (the face stays mirrored)
+  layout: v => { S.layout = v; renderStatus();
+    return cmd({cmd:"layout", media:v}).then(j => { if (j._ok) toast(v === "copy" ? "Right panel: same way round" : "Right panel: mirrored"); return j; }); },
   oledtog: () => { oledOn = !oledOn; localStorage.setItem("oled", oledOn ? "1" : "0"); renderOledState(); if (oledOn) oledPing(true); },
   // looks + shuffle
   looksave: () => { const n = prompt("Name this look", S.faceName || "My look"); if (!n || !n.trim()) return;
@@ -620,7 +540,8 @@ const A = {
   enhance: () => { media.enhance = media.enhance === false; renderMedia(); return mpost("orient", {enhance:media.enhance}); },
   mtext: () => { const t = $("#mText").value.trim(); if (!t) return toast("Type something first");
     const c = $("#mColor").value, rgb = [1,3,5].map(i => parseInt(c.substr(i, 2), 16));
-    $("#mText").blur(); return mpost("text", {text:t, color:rgb, speed:30}); },
+    $("#mText").blur(); return mpost("text", {text:t, color:rgb, speed:30,
+      wide: $("#mTextWide").checked, swap: $("#mTextSwap").checked}); },
   qtext: v => { $("#mText").value = v; return A.mtext(); },
   saveall: () => mpost("save_all", {fit}).then(j => j._ok && toast("Copying everything to the head…")),
   hplay: v => mpost("head/play", {slot:+v}),
@@ -735,10 +656,27 @@ function renderStatus() {
   $$("[data-a=ledmode]").forEach(b => b.classList.toggle("sel", !!led && b.dataset.v === led.mode));
   $$("[data-a=ledhue]").forEach(b => b.classList.toggle("sel", !!led && +b.dataset.v === led.hue));
   $("#remotePill").className = "pill" + (s.remote ? " pur" : "");
+  const lay = s.layout || "mirror";      // older firmware doesn't say: it mirrors
+  $$("[data-a=layout]").forEach(b => b.classList.toggle("sel", b.dataset.v === lay));
+  $$(".layoutOld").forEach(el => el.classList.toggle("hidden", !(s.fw && s.layout === undefined)));
+  drawPanels(lay);
   $("#gameInfo").textContent = s.game ? `${s.game}: score ${s.score}${s.gameOver ? " · game over (OK = again)" : ""}` : "Not playing";
   $$("[data-a=game]").forEach(b => b.classList.toggle("sel", b.dataset.v === s.game));
   if (s.uptime !== undefined) $("#sysInfo").textContent = `Firmware ${s.fw} · up ${Math.floor(s.uptime / 3600)}h${String(Math.floor(s.uptime / 60) % 60).padStart(2, "0")}m · RAM ${(s.ram / 1024).toFixed(1)} KB free` + (s.card ? " · SD card" : "");
   paintBusy();
+}
+// how text looks on the two panels: in "mirror" mode the right panel is a mirror image
+const GLYPH = {H:"101101111101101", I:"111010010010111", ":":"000010000010000", "3":"111001111001111", " ":"000000000000000"};
+let panelsDrawn = "";
+function drawPanels(mode) {
+  if (mode === panelsDrawn) return; panelsDrawn = mode;
+  $$(".panels").forEach(box => box.querySelectorAll("canvas").forEach((cv, side) => {
+    const g = cv.getContext("2d"); g.fillStyle = "#000"; g.fillRect(0, 0, 64, 32);
+    g.save(); if (side === 1 && mode === "mirror") { g.translate(64, 0); g.scale(-1, 1); }
+    g.fillStyle = "#38C6FF"; let x = 13;
+    for (const ch of "HI :3") { const f = GLYPH[ch]; for (let j = 0; j < 5; j++) for (let i = 0; i < 3; i++) if (f[j * 3 + i] === "1") g.fillRect(x + i * 2, 11 + j * 2, 2, 2); x += 8; }
+    g.restore();
+  }));
 }
 function renderLooks() {
   $("#looks").innerHTML = looks.length ? looks.map(l => `<button class="chip" data-a="look" data-v="${esc(l.name)}">${esc(l.emoji || "")}${esc(l.name)}<span class="x">✕</span></button>`).join("")
@@ -764,8 +702,8 @@ function renderMedia() {
   $("#mediaLib").innerHTML = (media.library || []).map(it => `<div class="item${media.playing === it.name && !loading ? " sel" : ""}${loading === it.name ? " loading" : ""}">
       <button class="thumb" data-a="play" data-v="${esc(it.name)}" style="background:#000 url('/media/thumb/${encodeURIComponent(it.name)}') center/contain no-repeat" aria-label="Play ${esc(it.name)}"></button>
       <div class="nm">${esc(it.name)}</div>
-      <div class="acts"><button data-a="play" data-k="b" data-v="${esc(it.name)}">▶</button><button data-a="msave" data-v="${esc(it.name)}">⇩</button><button data-a="mdel" data-v="${esc(it.name)}" class="dang">✕</button></div></div>`).join("")
-    || `<div class="note" style="grid-column:1/-1">Nothing here yet. Feed me a GIF or a video from your Photos!</div>`;
+      <div class="acts"><button data-a="play" data-k="b" data-v="${esc(it.name)}" aria-label="Play">▶</button><button data-a="msave" data-v="${esc(it.name)}" title="Save onto the head">Save</button><button data-a="mdel" data-v="${esc(it.name)}" class="dang" aria-label="Delete">✕</button></div></div>`).join("")
+    || `<div class="note empty" style="grid-column:1/-1"><img src="/app/cat.png" alt="" style="width:48px"><span>Nothing here yet. Add a GIF, a photo or a video from your phone.</span></div>`;
   const h = media.head || {};
   $("#headStore").textContent = h.slots ? `${h.card ? "SD card" : "flash"}, ${((h.free_bytes || 0) / 1048576).toFixed(0)} MB free` : "";
   $("#headClips").innerHTML = (h.clips || []).map(c => `<div class="row" style="margin:0 0 6px"><button style="flex:1;text-align:left" data-a="hplay" data-v="${c.slot}">▶ ${esc(c.name || "clip " + c.slot)}</button><button class="dang" data-a="hdel" data-v="${c.slot}" style="padding:8px 14px">Delete</button></div>`).join("")
@@ -818,7 +756,9 @@ async function oledPing(now) {
 }
 
 // ───────── radio ─────────
-const SBOOL = ["panels", "radar_turn"], SNUM = ["zoom", "radar_km"];
+const wideBox = id => { const b = document.getElementById(id); if (!b) return; b.checked = localStorage.getItem(id) !== (id.endsWith("Wide") ? "0" : null) && (id.endsWith("Wide") || localStorage.getItem(id) === "1"); b.onchange = () => localStorage.setItem(id, b.checked ? "1" : "0"); };
+wideBox("mTextWide"); wideBox("mTextSwap");
+const SBOOL = ["panels", "radar_turn", "radar_info"], SNUM = ["zoom", "radar_km"];
 
 // ───────── radar position ─────────
 // Browsers only hand out the location to https pages, and the Pi is http, so: the iPhone app asks iOS
@@ -1005,8 +945,8 @@ async function loadPi() {
   $("#piStats").innerHTML = st.map(([v, l, hot]) => `<div class="stat${hot ? " hot" : ""}"><b>${esc(v)}</b><span>${l}</span></div>`).join("");
   $("#piHost").textContent = `${j.host}.local · ${j.version}`;
   const t = j.throttled;
-  $("#piWarn").textContent = !t ? "" : t.now_low_volt ? "⚠ Low voltage right now: the 5 V supply is sagging. Check the buck converter and wiring."
-    : t.now_throttled ? "⚠ The Pi is slowing itself down (heat or power)." : t.was_low_volt ? "The supply dipped low at some point since boot." : "";
+  $("#piWarn").textContent = !t ? "" : t.now_low_volt ? "Low voltage right now: the 5 V supply is sagging. Check the buck converter and wiring."
+    : t.now_throttled ? "The Pi is slowing itself down (heat or power)." : t.was_low_volt ? "The supply dipped low at some point since boot." : "";
 }
 function renderUpd() {
   if (!upd) return;

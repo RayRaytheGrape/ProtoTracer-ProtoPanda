@@ -21,15 +21,16 @@ struct ConvertView: View {
             VStack(spacing: 12) {
                 Card {
                     Button { picking = true } label: {
-                        Label(job.source == nil ? "Pick a GIF, photo or video" : "Pick another", systemImage: "photo.on.rectangle.angled")
+                        Label(job.source == nil ? "Pick a GIF, photo or video" : "Pick another", systemImage: "photo")
                             .font(.body.weight(.semibold))
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(LinearGradient(colors: [.ppAccent, Color(red: 0.47, green: 0.65, blue: 1)], startPoint: .leading, endPoint: .trailing))
-                            .foregroundColor(.black)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .background(Color.ppAccent)
+                            .foregroundColor(.ppOnAccent)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
+                    .buttonStyle(PressStyle())
                     .disabled(job.working)
-                    Text("Everything is converted on this phone: resized to 64×32, colours boosted, trimmed, and made into a small GIF.")
+                    Text("It's converted on this phone: made 64×32, trimmed, and saved as a small GIF.")
                         .font(.caption).foregroundColor(.ppDim)
                 }
 
@@ -37,7 +38,7 @@ struct ConvertView: View {
                     Card(title: "Preview") {
                         AnimatedPanel(frames: job.frames, delays: job.delays)
                         if job.working {
-                            ProgressView(value: job.progress) { Text(job.stage).font(.caption).foregroundColor(.ppDim) }.tint(.ppAccent)
+                            ProgressView(value: job.progress) { Text(job.stage).font(.caption).foregroundColor(.ppDim) }
                         } else if !job.frames.isEmpty {
                             Text("\(job.frames.count) frames · \(String(format: "%.1f", job.duration)) s · GIF \(job.gifSize / 1024) KB")
                                 .font(.caption).foregroundColor(.ppDim)
@@ -46,8 +47,8 @@ struct ConvertView: View {
                     }
                     Card(title: "Look") {
                         Picker("Fit", selection: $job.fit) { ForEach(FitMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
-                        Toggle("Boost colours", isOn: $job.enhance).font(.subheadline).tint(.ppAccent)
-                        Toggle("Cut out people (on-phone AI)", isOn: $job.cutout).font(.subheadline).tint(.ppAccent)
+                        Toggle("Boost colours", isOn: $job.enhance).font(.subheadline)
+                        Toggle("Cut out people (hides the background)", isOn: $job.cutout).font(.subheadline)
                         if job.isVideo {
                             HStack {
                                 Text("Frames/s").font(.subheadline).foregroundColor(.ppDim)
@@ -60,7 +61,7 @@ struct ConvertView: View {
                             if job.videoLength > 1 {
                                 HStack {
                                     Text("Start").font(.subheadline).foregroundColor(.ppDim)
-                                    Slider(value: $job.start, in: 0...max(0.1, job.videoLength - 0.5)).tint(.ppAccent)
+                                    Slider(value: $job.start, in: 0...max(0.1, job.videoLength - 0.5))
                                     Text(String(format: "%.1fs", job.start)).font(.caption.monospacedDigit()).foregroundColor(.ppDim)
                                 }
                             }
@@ -71,7 +72,7 @@ struct ConvertView: View {
                     Card(title: "Send") {
                         TextField("Name", text: $name)
                             .textInputAutocapitalization(.never)
-                            .padding(12).background(Color.black.opacity(0.3)).clipShape(RoundedRectangle(cornerRadius: 12))
+                            .textFieldStyle(.roundedBorder)
                         HStack(spacing: 8) {
                             TapButton(selected: streaming, action: { toggleStream() }) {
                                 Label(streaming ? "Stop" : "Show live", systemImage: streaming ? "stop.fill" : "dot.radiowaves.left.and.right")
@@ -93,7 +94,7 @@ struct ConvertView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14).padding(.bottom, 20)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .sheet(isPresented: $picking) {
             MediaPicker { item in

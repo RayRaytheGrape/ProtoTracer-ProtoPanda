@@ -9,15 +9,18 @@ enum Haptics {
 
 /// A button that runs an async action and ignores taps until it is done: spinner while it runs,
 /// quick double taps dropped. `rapid` buttons (game pad) skip all that.
+/// Plain look: a flat rounded button; blue with dark text when selected or prominent.
 struct TapButton<Label: View>: View {
     var selected = false
     var prominent = false
     var rapid = false
-    var height: CGFloat = 48
+    var height: CGFloat = 44
     let action: () async -> Void
     @ViewBuilder let label: () -> Label
     @State private var running = false
     @State private var lastTap = Date.distantPast
+
+    private var filled: Bool { selected || prominent }
 
     var body: some View {
         Button {
@@ -38,53 +41,44 @@ struct TapButton<Label: View>: View {
         } label: {
             ZStack {
                 label().opacity(running ? 0 : 1)
-                if running { ProgressView().tint(selected || prominent ? .black : .ppAccent) }
+                if running { ProgressView().tint(filled ? .ppOnAccent : .ppTint) }
             }
             .frame(maxWidth: .infinity, minHeight: height)
             .padding(.horizontal, 6)
-            .foregroundColor(selected || prominent ? .black : .white)
-            .background(background)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Color.white.opacity(selected || prominent ? 0 : 0.08)))
+            .foregroundColor(filled ? .ppOnAccent : .primary)
+            .background(filled ? Color.ppAccent : Color.ppButton)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(PressStyle())
         .disabled(running)
-    }
-
-    @ViewBuilder private var background: some View {
-        if prominent {
-            LinearGradient(colors: [.ppAccent, Color(red: 0.47, green: 0.65, blue: 1)], startPoint: .topLeading, endPoint: .bottomTrailing)
-        } else if selected {
-            Color.ppAccent
-        } else {
-            Color(red: 0.114, green: 0.145, blue: 0.208)
-        }
     }
 }
 
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .opacity(configuration.isPressed ? 0.6 : 1)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
 }
 
-/// Card with a small uppercase title.
+/// A grouped section like iOS Settings: an optional small title, then a rounded card.
 struct Card<Content: View>: View {
     var title: String? = nil
     @ViewBuilder let content: () -> Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 6) {
             if let t = title {
-                Text(t.uppercased()).font(.caption.weight(.semibold)).foregroundColor(.ppDim).kerning(0.6)
+                Text(t).font(.footnote).foregroundColor(.ppDim).padding(.leading, 4)
             }
-            content()
+            VStack(alignment: .leading, spacing: 10) {
+                content()
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.ppCard)
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color.ppCard)
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 }
 
@@ -105,13 +99,12 @@ struct SendingSlider: View {
 
     var body: some View {
         HStack {
-            Text(title).font(.subheadline).foregroundColor(.ppDim).frame(width: 86, alignment: .leading)
+            Text(title).font(.subheadline).frame(width: 86, alignment: .leading)
             Slider(value: $value, in: range, step: step) { e in
                 editing = e
                 lastEdit = Date()
                 if !e { push(value) }
             }
-            .tint(.ppAccent)
             .onChange(of: value) { v in
                 guard editing else { return }
                 lastEdit = Date()
@@ -142,10 +135,77 @@ struct Toast: View {
     var body: some View {
         Text(text)
             .font(.subheadline)
+            .foregroundColor(Color(UIColor.systemBackground))
             .padding(.horizontal, 16).padding(.vertical, 10)
-            .background(Color(red: 0.165, green: 0.208, blue: 0.314))
+            .background(Color(UIColor.label).opacity(0.88))
             .clipShape(Capsule())
-            .shadow(radius: 8)
             .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+/// The cat, for empty and "can't find it" screens.
+struct CatPicture: View {
+    var glup = false
+    var size: CGFloat = 120
+    var body: some View {
+        Image(glup ? "CatGlup" : "Logo")
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .accessibilityHidden(true)
+    }
+}
+
+/// "Right panel: Same way round / Mirrored" for pictures, text, live frames and games.
+/// The face is always mirrored, whatever this says.
+struct LayoutPicker: View {
+    @EnvironmentObject var store: HeadStore
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Right panel").font(.subheadline)
+            Picker("Right panel", selection: Binding(get: { store.mediaLayout },
+                                                     set: { v in Task { await store.setLayout(v) } })) {
+                Text("Same way round").tag("copy")
+                Text("Mirrored").tag("mirror")
+            }
+            .pickerStyle(.segmented)
+            Text(store.layoutSupported
+                 ? "For pictures, text, live drawing and games. The face always stays mirrored."
+                 : "Needs the newest head firmware (More → Updates). Until then the right panel is mirrored.")
+                .font(.caption).foregroundColor(.ppDim)
+        }
+    }
+}
+
+/// Both visor panels side by side, as people looking at you see them. In "Mirrored" mode the right one
+/// is drawn flipped, which is what the head does.
+struct VisorPreview: View {
+    let rgb: [UInt8]
+    let mirrored: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            PanelPreview(rgb: rgb)
+            PanelPreview(rgb: rgb)
+                .scaleEffect(x: mirrored ? -1 : 1, y: 1)
+        }
+    }
+}
+
+/// Small note shown where backwards text would show up while the head is in "Mirrored" mode.
+struct MirroredHint: View {
+    @EnvironmentObject var store: HeadStore
+
+    var body: some View {
+        if store.mediaLayout == "mirror" && store.layoutSupported {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("The right panel shows this mirrored, so text reads backwards there.")
+                    .font(.caption).foregroundColor(.ppDim)
+                Spacer(minLength: 0)
+                Button("Fix") { Task { await store.setLayout("copy") } }
+                    .font(.caption.weight(.semibold))
+            }
+        }
     }
 }

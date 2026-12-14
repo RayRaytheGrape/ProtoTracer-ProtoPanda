@@ -20,6 +20,8 @@ final class CameraFeed: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
     var enhance = true
     var effect: Effect = .none
     var cutout = false
+    /// Flip left/right like a mirror. Off (default) = the true picture, so writing reads the right way on the visor.
+    var mirror = false
     var onFrame: (([UInt8]) -> Void)?
 
     private let session = AVCaptureSession()
@@ -72,10 +74,11 @@ final class CameraFeed: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
         let now = Date()
         guard now.timeIntervalSince(lastFrame) > 1.0 / 24, let pixels = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         lastFrame = now
-        // sensor frames are landscape: turn them upright for a phone held in portrait (front camera mirrored)
+        // sensor frames are landscape: turn them upright for a phone held in portrait. Both cameras deliver the
+        // true (unmirrored) picture; .right makes it upright, .leftMirrored makes it upright and flipped.
         var base = CIImage(cvPixelBuffer: pixels)
         if cutout { base = FrameKit.cutOutPeople(base, pixels: pixels) }        // background removed on the phone
-        var img = base.oriented(front ? .leftMirrored : .right)
+        var img = base.oriented(mirror ? .leftMirrored : .right)
         switch effect {
         case .none: break
         case .posterize: img = img.applyingFilter("CIColorPosterize", parameters: ["inputLevels": 5])

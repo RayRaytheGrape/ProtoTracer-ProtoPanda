@@ -25,24 +25,23 @@ struct LiveView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 12) {
+            VStack(spacing: 16) {
                 Picker("Mode", selection: $mode) {
-                    ForEach(Mode.allCases) { m in Label(m.rawValue, systemImage: m.icon).tag(m) }
+                    ForEach(Mode.allCases) { m in Text(m.rawValue).tag(m) }
                 }
                 .pickerStyle(.segmented)
 
                 if mode != .screen {
-                Card {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(live ? "Live on the panels" : "Preview only").font(.headline)
-                            Text(live ? "\(Int(sender.live?.fps ?? 0)) fps over \(sender.live?.transport.rawValue ?? "")" : "Made on this phone, sent as you go")
-                                .font(.caption).foregroundColor(.ppDim)
+                    Card {
+                        Toggle(isOn: $live) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Show on the head").font(.headline)
+                                Text(live ? "\(Int(sender.live?.fps ?? 0)) fps over \(sender.live?.transport.rawValue ?? "")" : "Off: only the preview here changes")
+                                    .font(.caption).foregroundColor(.ppDim)
+                            }
                         }
-                        Spacer()
-                        Toggle("", isOn: $live).labelsHidden().tint(.ppAccent)
+                        MirroredHint()
                     }
-                }
                 }
 
                 switch mode {
@@ -53,7 +52,7 @@ struct LiveView: View {
                 case .screen: ScreenPanel()
                 }
             }
-            .padding(.horizontal, 14).padding(.bottom, 20)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .onAppear { sender.attach(store.api) }
         .onChange(of: live) { on in
@@ -93,14 +92,15 @@ struct DrawPad: View {
     let send: ([UInt8]) -> Void
     @EnvironmentObject var store: HeadStore
     @State private var px = FrameKit.blank()
-    @State private var color = Color(red: 0.23, green: 0.84, blue: 0.77)
+    @State private var color = Color(red: 0.220, green: 0.776, blue: 1.0)
     @State private var tool: Tool = .pen
     @State private var brush = 1
-    @State private var mirror = true
+    @State private var mirror = false          // symmetry: whatever you draw on one half appears flipped on the other
     @State private var undo: [[UInt8]] = []
     @State private var stroking = false
     @State private var saving = false
-    private let swatches: [Color] = [.white, .red, .orange, .yellow, .green, Color(red: 0.23, green: 0.84, blue: 0.77), .blue, .purple, .pink]
+    private let swatches: [Color] = [.white, .red, .orange, .yellow, .green, Color(red: 0.220, green: 0.776, blue: 1.0), .blue,
+                                     Color(red: 0.792, green: 0.459, blue: 1.0), .pink]
 
     var body: some View {
         VStack(spacing: 12) {
@@ -121,7 +121,8 @@ struct DrawPad: View {
                 HStack(spacing: 6) {
                     ForEach(swatches.indices, id: \.self) { i in
                         Circle().fill(swatches[i]).frame(width: 26, height: 26)
-                            .overlay(Circle().stroke(Color.white, lineWidth: 2).opacity(UIColor(swatches[i]) == UIColor(color) ? 1 : 0))
+                            .overlay(Circle().stroke(Color.primary, lineWidth: 2).padding(-3).opacity(UIColor(swatches[i]) == UIColor(color) ? 1 : 0))
+                            .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
                             .onTapGesture { color = swatches[i]; if tool == .erase { tool = .pen } }
                     }
                     ColorPicker("", selection: $color, supportsOpacity: false).labelsHidden()
@@ -130,13 +131,13 @@ struct DrawPad: View {
                     Text("Brush").font(.subheadline).foregroundColor(.ppDim)
                     Picker("Brush", selection: $brush) { Text("1").tag(1); Text("2").tag(2); Text("3").tag(3) }.pickerStyle(.segmented)
                 }
-                Toggle("Mirror left ↔ right (both eyes at once)", isOn: $mirror).font(.subheadline).tint(.ppAccent)
+                Toggle("Symmetry (draw both halves at once)", isOn: $mirror).font(.subheadline)
                 HStack(spacing: 8) {
                     TapButton(action: { if let last = undo.popLast() { px = last; send(px) } }) { Label("Undo", systemImage: "arrow.uturn.backward") }
                     TapButton(action: { pushUndo(); px = FrameKit.blank(); send(px) }) { Label("Clear", systemImage: "trash") }
                     TapButton(prominent: true, action: save) { Label("Save", systemImage: "square.and.arrow.down") }
                 }
-                Text("Save puts it in the Pi's media library as a picture, ready to play or copy onto the head.")
+                Text("Save puts the drawing in the Pi's media library. Leave Symmetry off when you write words.")
                     .font(.caption).foregroundColor(.ppDim)
             }
         }
@@ -228,31 +229,31 @@ struct CameraPanel: View {
     @State private var enhance = true
     @State private var effect: CameraFeed.Effect = .none
     @State private var cutout = false
+    @State private var flip = false
+    @EnvironmentObject var store: HeadStore
 
     var body: some View {
         VStack(spacing: 12) {
-            PanelPreview(rgb: cam.frame)
+            VisorPreview(rgb: cam.frame, mirrored: store.mediaLayout == "mirror")
             if cam.denied {
                 Text("Camera access is off. Turn it on in Settings → ProtoPanda → Camera.").font(.subheadline).foregroundColor(.orange)
             }
             Card {
-                Picker("Camera", selection: $front) { Text("Selfie").tag(true); Text("Back").tag(false) }.pickerStyle(.segmented)
+                Picker("Camera", selection: $front) { Text("Front").tag(true); Text("Back").tag(false) }.pickerStyle(.segmented)
                 Picker("Fit", selection: $fit) { ForEach(FitMode.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        ForEach(CameraFeed.Effect.allCases) { e in
-                            Button(e.rawValue) { effect = e; Haptics.tap() }
-                                .font(.subheadline)
-                                .padding(.horizontal, 12).padding(.vertical, 8)
-                                .background(effect == e ? Color.ppAccent : Color.black.opacity(0.3))
-                                .foregroundColor(effect == e ? .black : .white)
-                                .clipShape(Capsule())
-                        }
+                HStack {
+                    Text("Effect").font(.subheadline)
+                    Spacer()
+                    Picker("Effect", selection: $effect) {
+                        ForEach(CameraFeed.Effect.allCases) { e in Text(e.rawValue).tag(e) }
                     }
+                    .pickerStyle(.menu)
                 }
-                Toggle("Boost colours", isOn: $enhance).font(.subheadline).tint(.ppAccent)
-                Toggle("Cut out people (on-phone AI, hides the background)", isOn: $cutout).font(.subheadline).tint(.ppAccent)
-                Text("Your face, mirrored onto the visor, made into 64×32 on the phone.").font(.caption).foregroundColor(.ppDim)
+                Toggle("Flip the picture (like a mirror)", isOn: $flip).font(.subheadline)
+                Toggle("Boost colours", isOn: $enhance).font(.subheadline)
+                Toggle("Cut out people (hides the background)", isOn: $cutout).font(.subheadline)
+                Text("The camera picture, made into 64×32 on the phone. Leave Flip off so writing reads the right way.")
+                    .font(.caption).foregroundColor(.ppDim)
             }
         }
         .onAppear {
@@ -266,9 +267,11 @@ struct CameraPanel: View {
         .onChange(of: enhance) { _ in apply() }
         .onChange(of: effect) { _ in apply() }
         .onChange(of: cutout) { _ in apply() }
+        .onChange(of: flip) { _ in apply() }
     }
 
     private func apply() {
+        cam.mirror = flip
         cam.fit = fit
         cam.enhance = enhance
         cam.effect = effect
@@ -282,26 +285,25 @@ struct CameraPanel: View {
 struct TextPanel: View {
     let send: ([UInt8]) -> Void
     @StateObject private var scroller = TextScroller()
-    @AppStorage("liveText") private var text = "Hello! 👋"
+    @AppStorage("liveText") private var text = "Hello!"
+    @EnvironmentObject var store: HeadStore
     @State private var font: TextScroller.Font = .bold
-    @State private var color = Color(red: 0.23, green: 0.84, blue: 0.77)
+    @State private var color = Color(red: 0.220, green: 0.776, blue: 1.0)
     @State private var speed: Double = 30
     @State private var rainbow = false
 
     var body: some View {
         VStack(spacing: 12) {
-            PanelPreview(rgb: scroller.frame)
+            VisorPreview(rgb: scroller.frame, mirrored: store.mediaLayout == "mirror")
             Card {
-                TextField("Type anything, emoji too", text: $text)
-                    .padding(12).background(Color.black.opacity(0.3)).clipShape(RoundedRectangle(cornerRadius: 12))
+                TextField("Type something (emoji work too)", text: $text)
+                    .textFieldStyle(.roundedBorder)
                 Picker("Font", selection: $font) { ForEach(TextScroller.Font.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                ColorPicker("Colour", selection: $color, supportsOpacity: false).font(.subheadline).disabled(rainbow)
+                Toggle("Rainbow", isOn: $rainbow).font(.subheadline)
                 HStack {
-                    ColorPicker("Colour", selection: $color, supportsOpacity: false).font(.subheadline).disabled(rainbow)
-                    Toggle("Rainbow", isOn: $rainbow).font(.subheadline).tint(.ppAccent)
-                }
-                HStack {
-                    Text("Speed").font(.subheadline).foregroundColor(.ppDim)
-                    Slider(value: $speed, in: 5...90).tint(.ppAccent)
+                    Text("Speed").font(.subheadline)
+                    Slider(value: $speed, in: 5...90)
                 }
             }
         }
@@ -332,20 +334,21 @@ struct MusicPanel: View {
     @StateObject private var viz = MicVisualizer()
     @State private var style: MicVisualizer.Style = .bars
     @State private var sensitivity: Double = 1
+    @EnvironmentObject var store: HeadStore
 
     var body: some View {
         VStack(spacing: 12) {
-            PanelPreview(rgb: viz.frame)
+            VisorPreview(rgb: viz.frame, mirrored: store.mediaLayout == "mirror")
             if viz.denied {
                 Text("Microphone access is off. Turn it on in Settings → ProtoPanda → Microphone.").font(.subheadline).foregroundColor(.orange)
             }
             Card {
                 Picker("Style", selection: $style) { ForEach(MicVisualizer.Style.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
                 HStack {
-                    Text("Sensitivity").font(.subheadline).foregroundColor(.ppDim)
-                    Slider(value: $sensitivity, in: 0.4...2.5).tint(.ppAccent)
+                    Text("Sensitivity").font(.subheadline)
+                    Slider(value: $sensitivity, in: 0.4...2.5)
                 }
-                Text("Listens with the phone's microphone (music around you, or what's playing on the phone) and draws it on the phone. Nothing is recorded or saved.")
+                Text("Listens with the phone's microphone and draws the sound. Nothing is recorded or saved.")
                     .font(.caption).foregroundColor(.ppDim)
             }
         }

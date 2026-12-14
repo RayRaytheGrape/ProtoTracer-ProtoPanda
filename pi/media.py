@@ -307,8 +307,10 @@ def video_frames(path, fit="fit", fps=VIDEO_FPS, limit=None, realtime=False, ori
         proc.wait()
 
 
-def text_frames(text, color=(255, 255, 255), speed=30):
-    """A scrolling marquee: one frame per pixel step."""
+def text_frames(text, color=(255, 255, 255), speed=30, wide=False, swap=False):
+    """A scrolling marquee: one frame per pixel step. wide=True scrolls across both panels as
+    one 128x32 sign: frames are then (left, delay, right); swap=True if the halves come out in
+    the wrong order on this head."""
     if Image is None:
         raise RuntimeError("Pillow is not installed (re-run install.sh)")
     try:
@@ -318,11 +320,20 @@ def text_frames(text, color=(255, 255, 255), speed=30):
     probe = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     box = probe.textbbox((0, 0), text, font=font)
     tw, th = box[2] - box[0], box[3] - box[1]
-    strip = Image.new("RGB", (tw + 2 * W, H))
-    ImageDraw.Draw(strip).text((W - box[0], (H - th) // 2 - box[1]), text, font=font, fill=tuple(color))
+    vw = 2 * W if wide else W
+    strip = Image.new("RGB", (tw + 2 * vw, H))
+    ImageDraw.Draw(strip).text((vw - box[0], (H - th) // 2 - box[1]), text, font=font, fill=tuple(color))
     delay = max(20, int(1000 / max(1, speed)))
-    step = 1 if len(range(0, tw + W)) <= MAX_CLIP_FRAMES else 2
-    return [(strip.crop((x, 0, x + W, H)).tobytes(), delay * step) for x in range(0, tw + W, step)][:MAX_CLIP_FRAMES]
+    step = 1 if len(range(0, tw + vw)) <= MAX_CLIP_FRAMES else 2
+    if not wide:
+        return [(strip.crop((x, 0, x + W, H)).tobytes(), delay * step) for x in range(0, tw + W, step)][:MAX_CLIP_FRAMES]
+    out = []
+    for x in range(0, tw + vw, step):
+        left, right = strip.crop((x, 0, x + W, H)).tobytes(), strip.crop((x + W, 0, x + vw, H)).tobytes()
+        if swap:
+            left, right = right, left
+        out.append((left, delay * step, right))
+    return out[:MAX_CLIP_FRAMES]
 
 
 def build_ptm(frames):
@@ -352,6 +363,7 @@ class Media:
         self.source = None                       # dict describing what is playing from the Pi
         self.source_gen = 0
         self.live_frame = None
+        self.live_right = None
         self.live_t = 0.0
         self.live_blocked_until = 0.0
         self.streaming = False
@@ -620,10 +632,14 @@ class Media:
             self.live_blocked_until = 0
             self.publish()
 
-    def play_text(self, text, color, speed):
+    def play_text(self, text, color, speed, wide=False, swap=False):
         try:
             orient = self.orient()
-            frames = [(orient_frame(f, orient), d) for f, d in text_frames(text[:200], color, speed)]
+            if wide and self.split_ok():
+                frames = [(orient_frame(l, orient), d, orient_frame(r, orient))
+                          for l, d, r in text_frames(text[:200], color, speed, wide=True, swap=swap)]
+            else:
+                frames = [(orient_frame(f, orient), d) for f, d in text_frames(text[:200], color, speed)]
         except Exception as e:
             return False, str(e)
         self._start_source({"name": "Text: " + text[:24], "frames": frames, "replay": ("text", (text, color, speed))})
@@ -647,6 +663,7 @@ class Media:
         self.source_gen += 1
         self.loading = ""
         self.live_frame = None
+        self.live_right = None
         self.streaming = False
         if self.bridge.connected:          # also stops a clip the head plays from its own card
             with self.req_lock:
@@ -654,16 +671,34 @@ class Media:
         self.publish()
         return True
 
-    def show_frame(self, rgb):
-        """Live frame from anywhere in the bridge (SDR, games...): 6144 bytes of 64x32 RGB24."""
-        if len(rgb) != FRAME_BYTES:
+    def show_frame(self, rgb, right=None):
+        """Live frame from anywhere in the bridge (SDR, games...): 6144 bytes of 64x32 RGB24.
+        `right` (optional, same size) is a different picture for the right panel, e.g. plane
+        details next to the radar. Heads with older firmware just show `rgb` on both panels."""
+        if len(rgb) != FRAME_BYTES or (right is not None and len(right) != FRAME_BYTES):
             raise ValueError("frame must be 6144 bytes (64x32 RGB24)")
         now = time.time()
         if now - self.live_t > 3.0:
             self.live_blocked_until = 0     # a new live session may take over again
         orient = self.orient()
-        self.live_frame = orient_frame(rgb, orient) if (orient[0] or orient[1]) else bytes(rgb)
+        turn = orient[0] or orient[1]
+        if right is not None:
+            right = orient_frame(right, orient) if turn else bytes(right)
+        self.live_right = right
+        self.live_frame = orient_frame(rgb, orient) if turn else bytes(rgb)
         self.live_t = now
+
+    def split_ok(self):
+        """The head's firmware can show a separate right-panel picture (pp-20261213a and later)."""
+        fw = str((getattr(self.bridge, "status", None) or {}).get("fw") or "")
+        return fw[3:4].isdigit() and fw >= "pp-20261213a"
+
+    def _send_right(self, rgb):
+        """Right-panel picture (packet kind 5). No answer comes back; it just follows the frame."""
+        try:
+            self.bridge.write_raw(packet(5, encode_frame(rgb)))
+        except Exception:
+            pass
 
     def _udp(self):
         sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -771,6 +806,7 @@ class Media:
         next_t = 0.0
         last_sent = 0.0
         last_live = None
+        last_right = None
         sent = 0
         fps_t = time.time()
         while True:
@@ -783,10 +819,14 @@ class Media:
                     and now >= self.live_blocked_until and self.source is None)
             if live:
                 frame = self.live_frame
-                if frame is not last_live or now - last_sent > KEEPALIVE_S:
+                right = getattr(self, "live_right", None)
+                if frame is not last_live or right is not last_right or now - last_sent > KEEPALIVE_S:
                     if self._send_frame(frame, "Live feed"):
                         sent += 1
+                        if right is not None and self.split_ok():
+                            self._send_right(right)
                     last_live = frame
+                    last_right = right
                     last_sent = time.time()
                 else:
                     time.sleep(0.005)
@@ -806,7 +846,9 @@ class Media:
                 time.sleep(min(0.02, next_t - now))
                 continue
             try:
-                rgb, delay = next(it)
+                item = next(it)
+                rgb, delay = item[0], item[1]
+                right = item[2] if len(item) > 2 else None
             except StopIteration:
                 self.source = None
                 self.loading = ""
@@ -821,6 +863,8 @@ class Media:
                 continue
             if self._send_frame(rgb, src["name"]):
                 sent += 1
+                if right is not None and self.split_ok():
+                    self._send_right(right)
                 if self.loading:
                     self.loading = ""
                     self.publish()

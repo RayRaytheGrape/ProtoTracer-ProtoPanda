@@ -223,16 +223,16 @@ struct UpdateView: View {
                     row("Pi", up.piVersion)
                     row("ESP firmware", up.espVersion)
                     if !up.headMessage.isEmpty {
-                        Text(up.headMessage).font(.subheadline).foregroundColor(up.headBusy ? .ppAccent : .ppDim)
+                        Text(up.headMessage).font(.subheadline).foregroundColor(up.headBusy ? .ppTint : .ppDim)
                     }
                     if let pct = (up.headInfo["state"] as? [String: Any])?["pct"] as? Double {
-                        ProgressView(value: pct / 100).tint(.ppAccent)
+                        ProgressView(value: pct / 100)
                     }
                 }
                 Card(title: "Latest release") {
                     if let r = up.latest {
                         row(r.name, String(format: "%.1f MB", Double(r.size) / 1_048_576))
-                        if up.headIsCurrent { Label("The head already has it", systemImage: "checkmark.seal.fill").foregroundColor(.ppAccent).font(.subheadline) }
+                        if up.headIsCurrent { Label("The head already has it", systemImage: "checkmark.circle").foregroundColor(.ppTint).font(.subheadline) }
                         if !r.notes.isEmpty { Text(r.notes).font(.caption).foregroundColor(.ppDim).lineLimit(6) }
                     } else if let e = up.checkError {
                         Text(e).font(.subheadline).foregroundColor(.orange)
@@ -245,8 +245,8 @@ struct UpdateView: View {
                     if let c = up.cached {
                         Label("On this phone: \(c.name)", systemImage: "iphone").font(.subheadline)
                     }
-                    if let p = up.downloadPct { ProgressView(value: p) { Text("Downloading to the phone…").font(.caption) }.tint(.ppAccent) }
-                    if let p = up.uploadPct { ProgressView(value: p) { Text("Sending to the head…").font(.caption) }.tint(.ppAccent) }
+                    if let p = up.downloadPct { ProgressView(value: p) { Text("Downloading to the phone…").font(.caption) } }
+                    if let p = up.uploadPct { ProgressView(value: p) { Text("Sending to the head…").font(.caption) } }
                     HStack(spacing: 8) {
                         TapButton(action: { await up.download() }) { Label("1. Download", systemImage: "arrow.down.circle") }
                             .disabled(up.latest == nil || up.latest == up.cached)
@@ -255,24 +255,24 @@ struct UpdateView: View {
                     }
                     TapButton(action: { await up.headOnline(store.api, force: force) }) { Label("Head has internet: let it download", systemImage: "wifi") }
                         .disabled(up.headBusy || !store.online)
-                    Toggle("Reinstall even if it's the same version", isOn: $force).font(.subheadline).tint(.ppAccent)
+                    Toggle("Reinstall even if it's the same version", isOn: $force).font(.subheadline)
                     if !up.message.isEmpty { Text(up.message).font(.subheadline).foregroundColor(.ppDim) }
-                    Text("The phone downloads with its own internet (mobile data works while you're on the ProtoPanda hotspot), keeps the file, and installs it on the head without the head needing internet. One file updates the Pi and the ESP.")
+                    Text("The phone downloads with its own internet (mobile data works on the ProtoPanda hotspot), keeps the file, and installs it on the head. One file updates the Pi and the ESP.")
                         .font(.caption).foregroundColor(.ppDim)
                 }
                 Card(title: "This app") {
                     row("Version", "\(up.appVersion) (build \(up.thisBuild))")
                     if up.appUpdate, let a = up.appBuild {
-                        Label("Build \(a.build) is out", systemImage: "sparkles").foregroundColor(.ppAccent)
+                        Label("Build \(a.build) is out", systemImage: "arrow.down.circle").foregroundColor(.ppTint)
                         HStack(spacing: 8) {
                             TapButton(prominent: true, action: { open("sidestore://install?url=\(a.ipa.absoluteString)") }) { Text("SideStore") }
                             TapButton(action: { open("altstore://install?url=\(a.ipa.absoluteString)") }) { Text("AltStore") }
                         }
                         TapButton(action: { open(a.ipa.absoluteString) }) { Text("Download the .ipa (Sideloadly)") }
                     } else if up.appBuild != nil {
-                        Label("Up to date", systemImage: "checkmark.seal.fill").foregroundColor(.ppAccent).font(.subheadline)
+                        Label("Up to date", systemImage: "checkmark.circle").foregroundColor(.ppTint).font(.subheadline)
                     }
-                    Text("Add the ProtoPanda source to SideStore or AltStore once, and it updates this app by itself whenever there's a new build:")
+                    Text("Add the ProtoPanda source to SideStore or AltStore once, and it updates this app when there's a new build:")
                         .font(.caption).foregroundColor(.ppDim)
                     HStack(spacing: 8) {
                         TapButton(action: { open("sidestore://source?url=\(Self.sourceURL)") }) { Text("Add to SideStore") }
@@ -281,7 +281,7 @@ struct UpdateView: View {
                     Button("Copy source link") { UIPasteboard.general.string = Self.sourceURL; store.show("Copied") }.font(.caption)
                 }
             }
-            .padding(.horizontal, 14).padding(.bottom, 20)
+            .padding(.horizontal, 16).padding(.vertical, 8)
         }
         .onAppear {
             Task { await up.refreshHead(store.api); await up.checkGitHub() }

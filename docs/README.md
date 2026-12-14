@@ -9,6 +9,7 @@
 | [pi.md](pi.md) | Pi companion: install, web page, Wi-Fi and hotspot, faster boot, serial protocol |
 | [updating.md](updating.md) | One-click `.ppu` updates, Update from GitHub, flashing from a laptop, making releases |
 | [iphone-app.md](iphone-app.md) | Home-screen web app and the native `.ipa` (Sideloadly, AltStore, SideStore) |
+| [pi-games.md](pi-games.md) | Games on the Pi: old console games (your own ROM files) and game packs, writing your own |
 | [troubleshooting.md](troubleshooting.md) | Symptoms and fixes for the ESP, panels, Pi, Wi-Fi, updates and the app |
 | [upstream-readme.md](upstream-readme.md) | The original README of the ESP32-S3 port |
 

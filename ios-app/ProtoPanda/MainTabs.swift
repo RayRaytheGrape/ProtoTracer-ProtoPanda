@@ -17,15 +17,12 @@ struct MainTabs: View {
     var body: some View {
         TabView(selection: $tab) {
             screen("Face", FaceView()).tabItem { Label("Face", systemImage: "face.smiling") }.tag("face")
-            screen("Remote", RemoteView()).tabItem { Label("Remote", systemImage: "hand.draw") }.tag("remote")
-            screen("Live", LiveView()).tabItem { Label("Live", systemImage: "dot.radiowaves.left.and.right") }.tag("live")
-            HeadWebView(base: base, path: "/app/games.html",
-                        onLost: { head.search() }, onSearch: { head.search() }, onChangeAddress: { head.state = .notFound })
-                .background(Color.ppBackground)
-                .tabItem { Label("Games", systemImage: "gamecontroller") }.tag("games")
+            screen("Remote", RemoteView()).tabItem { Label("Remote", systemImage: "hand.tap") }.tag("remote")
+            screen("Live", LiveView()).tabItem { Label("Live", systemImage: "paintbrush") }.tag("live")
+            GamesTab(base: base).tabItem { Label("Games", systemImage: "gamecontroller") }.tag("games")
             screen("More", MoreView(base: base)).tabItem { Label("More", systemImage: "ellipsis.circle") }.tag("more")
         }
-        .tint(.ppAccent)
+        .tint(.ppTint)
         .environmentObject(store)
         .environmentObject(motion)
         .overlay(alignment: .bottom) {
@@ -53,8 +50,9 @@ struct MainTabs: View {
                             Button { head.search() } label: { Label("Find the head again", systemImage: "arrow.clockwise") }
                             Button { head.state = .notFound } label: { Label("Use a different address", systemImage: "network") }
                         } label: {
-                            Image(systemName: store.online ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                                .foregroundColor(store.online ? .ppAccent : .orange)
+                            Image(systemName: store.online ? "wifi" : "wifi.exclamationmark")
+                                .foregroundColor(store.online ? .ppTint : .orange)
+                                .accessibilityLabel(store.online ? "Connected" : "Not connected")
                         }
                     }
                 }
@@ -71,32 +69,56 @@ struct MoreView: View {
     var body: some View {
         List {
             Section {
+                HStack(spacing: 14) {
+                    CatPicture(size: 56)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("ProtoPanda").font(.headline)
+                        Text(store.online ? "Connected to \(base.host ?? "the head")" : "Not connected")
+                            .font(.subheadline).foregroundColor(.ppDim)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
                 NavigationLink(destination: ConvertView().background(Color.ppBackground.ignoresSafeArea()).navigationTitle("Convert media")) {
-                    Label("Convert media on the phone", systemImage: "wand.and.stars")
+                    Label("Convert media", systemImage: "photo")
                 }
                 NavigationLink(destination: UpdateView().background(Color.ppBackground.ignoresSafeArea()).navigationTitle("Updates")) {
-                    Label("Updates (head and app)", systemImage: "arrow.down.circle")
+                    Label("Updates", systemImage: "arrow.down.circle")
                 }
                 NavigationLink(destination: BluetoothRemoteView().navigationTitle("Bluetooth")) {
-                    Label("Bluetooth remote (works without Wi-Fi)", systemImage: "dot.radiowaves.left.and.right")
+                    Label("Bluetooth remote", systemImage: "antenna.radiowaves.left.and.right")
                 }
                 NavigationLink(destination: HeadWebView(base: base, path: "/", onLost: { head.search() }, onSearch: { head.search() },
                                                         onChangeAddress: { head.state = .notFound })
                         .navigationTitle("All controls").navigationBarTitleDisplayMode(.inline)) {
-                    Label("All controls (media library, radio, LEDs…)", systemImage: "slider.horizontal.3")
+                    Label("All controls", systemImage: "slider.horizontal.3")
                 }
+            } footer: {
+                Text("Bluetooth works without Wi-Fi. All controls is the Pi's own page: media library, radio, lights and more.")
             }
-            Section("Siri & Shortcuts") {
-                Text("Say \"Random face on ProtoPanda\" or \"Change expression on ProtoPanda\". In the Shortcuts app you'll also find Set Expression, Set Head Brightness, Show Text on Head and Back to the Face, for automations like an NFC tag.")
+            Section {
+                LayoutPicker()
+                    .padding(.vertical, 4)
+            } header: {
+                Text("Panels")
+            }
+            Section {
+                Text("Say \"Random face on ProtoPanda\" or \"Change expression on ProtoPanda\". The Shortcuts app also has Set Expression, Set Head Brightness, Show Text on Head and Back to the Face, for automations like an NFC tag.")
                     .font(.footnote).foregroundColor(.ppDim)
+            } header: {
+                Text("Siri & Shortcuts")
             }
-            Section("Head") {
+            Section {
                 HStack { Text("Address"); Spacer(); Text(base.host ?? "").foregroundColor(.ppDim) }
                 HStack { Text("Firmware"); Spacer(); Text(store.firmware).foregroundColor(.ppDim) }
                 Button("Find the head again") { head.search() }
                 Button("Use a different address") { head.state = .notFound }
+            } header: {
+                Text("Head")
             }
         }
         .listStyle(.insetGrouped)
+        .ppListBackground()
     }
 }

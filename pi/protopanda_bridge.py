@@ -12,6 +12,8 @@
   and takes live frames from other programs (see media.py).
 - Mirrors the head's OLED on the page (firmware pp-20261212e and later: {"cmd":"oled"}).
 - Looks (saved face + brightness + LEDs + fan), face shuffle, Pi health and safe reboot/shut down.
+- Games that run on the Pi itself (pigames/): your own console ROMs through libretro cores, and
+  small Python game packs, shown on the panels (docs/pi-games.md).
 
 Needs Python 3, pyserial, esptool and Pillow, plus ffmpeg for video (install.sh sets it up).
 """
@@ -20,6 +22,7 @@ import argparse
 import base64
 import glob
 import random
+import re
 import hashlib
 import io
 import json
@@ -189,6 +192,19 @@ class Bridge:
         self.oled_at = 0.0
         self.oled_supported = None  # False once the firmware answers "unknown cmd"
         self.data_dir = os.path.dirname(os.path.abspath(data_dir))
+        self.pigames = None         # PiGames (pigames/), set in main()
+        # Panel layout for media/games ({"cmd":"layout","media":"copy"|"mirror"}): the user's last
+        # choice, sent again whenever the ESP comes back with something else.
+        self.prefs_path = os.path.join(self.data_dir, "settings.json")
+        self.prefs = {"layout": "copy"}
+        try:
+            with open(self.prefs_path) as f:
+                p = json.load(f)
+            if isinstance(p, dict) and p.get("layout") in ("copy", "mirror"):
+                self.prefs["layout"] = p["layout"]
+        except (OSError, ValueError):
+            pass
+        self.layout_sent = False
         self.looks = Looks(self, os.path.join(self.data_dir, "looks.json"))
         self.shuffle = Shuffle(self, os.path.join(self.data_dir, "shuffle.json"))
         threading.Thread(target=self._reader, daemon=True).start()
@@ -227,6 +243,7 @@ class Bridge:
         self.opened_at = time.time()
         self.last_pp = 0.0
         self.rx_bytes = 0
+        self.layout_sent = False
         self.add_log(f"[bridge] connected to {port} at {self.baud} baud")
         self.publish("link", {"connected": True, "port": port})
         self.send({"cmd": "faces"})
@@ -346,12 +363,16 @@ class Bridge:
                 self.status = msg
                 self.publish("status", msg)
                 self.media.on_status(msg)
+                self._sync_layout(msg)
                 return                      # status lines are frequent; keep them out of the log
             if kind == "faces":
                 self.faces = msg.get("names", [])
                 self.publish("faces", self.faces)
             if kind == "hello":
                 self.faces = []
+                self.layout_sent = False    # the ESP restarted: check its layout again
+                self.esp_ota = msg.get("ota") or 0
+                self.hello_t = time.time()
                 self.send({"cmd": "faces"})
                 self.media.streaming = False
                 if msg.get("bootMs") is not None:
@@ -371,6 +392,28 @@ class Bridge:
                 return                      # sent every few seconds while a page watches: keep it out of the log
             self.publish("reply", msg)
         self.add_log(line)
+
+    # ── panel layout preference ──
+    def _sync_layout(self, status):
+        """Once per (re)connect: if the ESP's layout isn't the user's choice, send the choice."""
+        have = status.get("layout")
+        want = self.prefs.get("layout", "copy")
+        if have is None or have == want or self.layout_sent:
+            return                          # older firmware (no "layout") or already right
+        self.layout_sent = True
+        self.send({"cmd": "layout", "media": want})
+
+    def remember_layout(self, layout):
+        if layout not in ("copy", "mirror") or self.prefs.get("layout") == layout:
+            return
+        self.prefs["layout"] = layout
+        try:
+            tmp = self.prefs_path + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(self.prefs, f)
+            os.replace(tmp, self.prefs_path)
+        except OSError:
+            pass
 
     def send(self, obj, force=False):
         line = (json.dumps(obj, separators=(",", ":")) + "\n").encode()
@@ -420,6 +463,25 @@ class Bridge:
                 self._pin(self.boot_gpio, True)
                 self.holding_boot = True
                 time.sleep(0.1)
+            if self.boot_gpio is not None and "io0" in (self.status or {}):
+                # Firmware pp-20261213a and later report their BOOT pin: check the IO0 wire works
+                # before relying on it (if it doesn't pull BOOT low, the ESP just restarts normally).
+                self.send({"cmd": "status"})
+                low = False
+                for _ in range(20):
+                    time.sleep(0.1)
+                    if (self.status or {}).get("io0") == 0:
+                        low = True
+                        break
+                if not low:
+                    self._pin(self.boot_gpio, False)
+                    self.holding_boot = False
+                    self.io0_bad = True
+                    self.add_log(f"[flash] the ESP's BOOT pin stays high while GPIO{self.boot_gpio} pulls it low: the IO0 wire"
+                                 " isn't connected to BOOT (GPIO0), so the bootloader route can't work. Check that wire, or"
+                                 " use a firmware-only file (sent over TX/RX) or USB")
+                    return False
+                self.add_log(f"[flash] IO0 wire OK (the ESP sees BOOT low)")
             self.add_log("[flash] asking the firmware to reboot into the bootloader")
             self.download_ack = False
             ok, err = self.send({"cmd": "download"})
@@ -506,20 +568,46 @@ class Bridge:
                     return None
                 self.add_log(f"[flash] update refused: {r.get('error')}")
                 return False
-            self.add_log(f"[flash] sending {len(data) / 1048576:.2f} MB over the link (the face pauses meanwhile)")
-            block, sent, last_pct, t0 = 4096, 0, -1, time.time()
+            # Blocks of 1.5 KB: each packet fits the ESP's 2 KB UART buffer in one go. Firmware
+            # pp-20261213a and later takes "kind 4" blocks that carry their position, so a block
+            # whose answer got lost is simply sent again (the ESP never writes it twice).
+            fw = str((self.status or {}).get("fw") or "")
+            resumable = (getattr(self, "esp_ota", 0) or 0) >= 2 or (fw[3:4].isdigit() and fw >= "pp-20261213a")
+            self.add_log(f"[flash] sending {len(data) / 1048576:.2f} MB over the link (the face pauses meanwhile)"
+                         + ("" if resumable else "; older firmware, so a lost block can't be resent"))
+            block, sent, last_pct, t0 = 1536, 0, -1, time.time()
             while sent < len(data):
                 chunk = data[sent:sent + block]
-                pkt = bytes([0x02, ord("P"), ord("K"), 3, len(chunk) & 0xFF, len(chunk) >> 8]) + chunk
-                if not self.write_raw(pkt, force=True):
-                    self.add_log("[flash] serial write failed")
-                    return False
-                try:
-                    ack = self.ota_q.get(timeout=5)
-                except queue.Empty:
+                if resumable:
+                    body = sent.to_bytes(4, "little") + chunk
+                    pkt = bytes([0x02, ord("P"), ord("K"), 4, len(body) & 0xFF, len(body) >> 8]) + body
+                else:
+                    pkt = bytes([0x02, ord("P"), ord("K"), 3, len(chunk) & 0xFF, len(chunk) >> 8]) + chunk
+                ack, err = None, "no answer from the ESP"
+                for attempt in range(6 if resumable else 1):
+                    if attempt:
+                        # let the ESP give up on a half-received packet (it does after 1 s), then resend
+                        time.sleep(1.2)
+                        while not self.ota_q.empty():
+                            self.ota_q.get_nowait()
+                        self.add_log(f"[flash] no answer at {sent} bytes, sending that block again ({attempt}/5)")
+                    if not self.write_raw(pkt, force=True):
+                        err = "serial write failed"
+                        break
+                    try:
+                        ack = self.ota_q.get(timeout=3 if resumable else 5)
+                    except queue.Empty:
+                        ack = None
+                        continue
+                    if ack.get("ok") and ack.get("n") == sent + len(chunk):
+                        break
+                    if resumable and ack.get("n") == sent + len(chunk):
+                        break                       # the ESP already has this block
+                    err = ack.get("error") or "bad answer"
+                    if not (resumable and ack.get("n") == sent):
+                        break                       # a real write error: don't retry
                     ack = None
-                if not ack or not ack.get("ok") or ack.get("n") != sent + len(chunk):
-                    err = (ack or {}).get("error", "no answer from the ESP")
+                if not ack or ack.get("n") != sent + len(chunk):
                     self.add_log(f"[flash] update failed at {sent} bytes: {err}")
                     self.send({"cmd": "ota.abort"}, force=True)
                     return False
@@ -528,10 +616,34 @@ class Bridge:
                 if pct // 10 != last_pct // 10:
                     last_pct = pct
                     self.add_log(f"[flash] {pct}%")
+            end_t = time.time()
             self.send({"cmd": "ota.end"}, force=True)
             r = self._wait_reply("ota.end", 15)
-            if not r or not r.get("ok"):
-                self.add_log(f"[flash] the ESP rejected the image: {(r or {}).get('error', 'no answer')}")
+            if r is None:
+                # The answer can get lost while the ESP checks the image and restarts. Instead of
+                # calling that a failure, wait for it to come back and compare its version.
+                m = re.search(rb"pp-[0-9a-z]{2,16}-all", data)
+                want = m.group().decode() if m else None
+                self.add_log("[flash] no answer to the last step; waiting for the ESP to restart"
+                             + (f" with {want}" if want else ""))
+                deadline = time.time() + 30
+                while time.time() < deadline:
+                    time.sleep(0.5)
+                    if getattr(self, "hello_t", 0) > end_t and self.last_pp > getattr(self, "hello_t", 0):
+                        fw = (self.status or {}).get("fw")
+                        if want and fw == want:
+                            self.add_log(f"[flash] the ESP restarted with {fw}: update done")
+                            return True
+                        if fw and want and fw != want and time.time() - self.hello_t > 3:
+                            self.add_log(f"[flash] the ESP restarted but still runs {fw}; the update didn't take")
+                            return False
+                        if not want and fw:
+                            self.add_log(f"[flash] the ESP restarted and runs {fw}; check it is the new version")
+                            return True
+                self.add_log("[flash] the ESP didn't come back within 30 s (power-cycle the head, then check Menu -> System info)")
+                return False
+            if not r.get("ok"):
+                self.add_log(f"[flash] the ESP rejected the image: {r.get('error', 'no answer')}")
                 return False
             self.add_log(f"[flash] image verified in {time.time() - t0:.0f} s, ESP restarting")
             return True
@@ -563,8 +675,11 @@ class Bridge:
             else:
                 self.holding_boot = False
                 self.flashing = False
+                self.io0_bad = False
                 self._enter_bootloader(port)
                 self.flashing = True
+                if self.io0_bad:
+                    return
                 self._close()
                 time.sleep(0.3)
                 cmd = [sys.executable, os.path.join(HERE, "esp_flash.py"), "--port", port,
@@ -761,6 +876,8 @@ class Shuffle:
             s = b.status or {}
             if s.get("game") or (s.get("media") not in (None, "", "face")) or (b.sdr and b.sdr.running and b.sdr.conf.get("panels")):
                 continue
+            if getattr(b, "pigames", None) and b.pigames.active():
+                continue
             pool = [i for i in (self.conf["faces"] or range(len(b.faces))) if i < len(b.faces) and i != s.get("face")]
             if pool:
                 b.send({"cmd": "face", "i": random.choice(pool)})
@@ -811,6 +928,11 @@ def make_handler(bridge):
                 return self._send(200, {"looks": bridge.looks.items})
             if url.path == "/api/shuffle":
                 return self._send(200, bridge.shuffle.conf)
+            if url.path == "/api/pigames":
+                pg = getattr(bridge, "pigames", None)
+                if not pg:
+                    return self._send(503, {"error": "Pi games are not available (see the bridge log)"})
+                return self._send(200, pg.state())
             if url.path == "/api/wifi":
                 return self._send(200, wifi_request({"op": "status"}))
             if url.path == "/api/update":
@@ -926,7 +1048,7 @@ def make_handler(bridge):
             elif url.path == "/api/media/text":
                 color = obj.get("color") or [255, 255, 255]
                 ok, err = m.play_text(str(obj.get("text", "")) or " ", [int(c) & 255 for c in color[:3]],
-                                      int(obj.get("speed", 30)))
+                                      int(obj.get("speed", 30)), wide=bool(obj.get("wide")), swap=bool(obj.get("swap")))
             elif url.path == "/api/media/save":
                 slot = obj.get("slot")
                 ok, err = m.save_to_head(obj.get("name", ""), None if slot is None else int(slot), fit)
@@ -945,6 +1067,44 @@ def make_handler(bridge):
                 return self._send(404, {"error": "not found"})
             return self._send(200 if ok else 409, {"ok": bool(ok), "error": None if ok else err,
                                                    "state": m.state()})
+
+        def _pigames_post(self, url, length):
+            pg = getattr(bridge, "pigames", None)
+            if url.path == "/api/pigames/input":
+                # every press and release: no gate, no log, as little work as possible
+                if length > 1024:
+                    return self._send(413, {"ok": False, "error": "too large"})
+                try:
+                    obj = json.loads(self.rfile.read(length) or b"{}")
+                except ValueError:
+                    return self._send(400, {"ok": False, "error": "bad json"})
+                if not pg:
+                    return self._send(503, {"ok": False, "error": "Pi games are not available"})
+                if isinstance(obj, dict) and isinstance(obj.get("keys"), list):
+                    pg.set_keys(obj["keys"])
+                elif isinstance(obj, dict) and isinstance(obj.get("mask"), int):
+                    pg.set_mask(obj["mask"])
+                else:
+                    return self._send(400, {"ok": False, "error": "send {\"keys\": [...]}"})
+                return self._send(200, {"ok": True})
+            if not pg:
+                return self._send(503, {"ok": False, "error": "Pi games are not available (see the bridge log)"})
+            if url.path == "/api/pigames/upload":
+                from pigames.manager import MAX_UPLOAD as PG_MAX
+                if length <= 0 or length > PG_MAX:
+                    return self._send(413, {"ok": False, "error": "file missing or too large (64 MB at most)"})
+                ok, gid, name, err = pg.upload(parse_qs(url.query).get("name", [""])[0], self.rfile, length)
+                if ok:
+                    return self._send(200, {"ok": True, "id": gid, "name": name})
+                return self._send(400, {"ok": False, "error": err})
+            if url.path == "/api/pigames":
+                obj = self._json(length)
+                if obj is None:
+                    return self._send(400, {"ok": False, "error": "bad json"})
+                ok, err = pg.action(obj)
+                code = 200 if ok else (400 if err == "unknown action" else 409)
+                return self._send(code, dict(pg.state(), ok=bool(ok), error=None if ok else err))
+            return self._send(404, {"error": "not found"})
 
         def _events(self):
             self.send_response(200)
@@ -970,7 +1130,10 @@ def make_handler(bridge):
                     if q in bridge.clients:
                         bridge.clients.remove(q)
 
-        GATED = ("/api/cmd", "/api/sdr", "/api/update/online", "/api/wifi", "/api/looks", "/api/shuffle", "/api/pi")
+        # /api/pigames (start/stop/pause...) is gated; /api/pigames/input (every press and release) and
+        # /api/pigames/upload are not.
+        GATED = ("/api/cmd", "/api/sdr", "/api/update/online", "/api/wifi", "/api/looks", "/api/shuffle", "/api/pi",
+                 "/api/pigames")
         UNGATED_MEDIA = ("/api/media/upload", "/api/media/sync")
 
         def do_POST(self):
@@ -1023,7 +1186,11 @@ def make_handler(bridge):
                 if not isinstance(obj, dict) or "cmd" not in obj:
                     return self._send(400, {"error": "missing cmd"})
                 ok, err = bridge.send(obj)
+                if ok and obj.get("cmd") == "layout" and hasattr(bridge, "remember_layout"):
+                    bridge.remember_layout(obj.get("media"))
                 return self._send(200 if ok else 503, {"ok": ok, "error": err})
+            if url.path.startswith("/api/pigames"):
+                return self._pigames_post(url, length)
             if url.path == "/api/oled":
                 # A page that shows the OLED asks every few seconds; the firmware keeps sending for 15 s
                 obj = self._json(length) or {}
@@ -1127,8 +1294,18 @@ def main():
     server = ThreadingHTTPServer(("0.0.0.0", args.http), make_handler(bridge))
     server.daemon_threads = True
     print(f"ProtoPanda bridge on http://0.0.0.0:{args.http}/", flush=True)
+    load_pigames(bridge, args.data)
     threading.Thread(target=load_sdr, args=(bridge,), daemon=True).start()
     server.serve_forever()
+
+
+def load_pigames(bridge, data):
+    """Games on the Pi (pigames/): ROMs through libretro cores, and Python game packs."""
+    try:
+        from pigames import PiGames
+        bridge.pigames = PiGames(bridge, data)
+    except Exception as e:                      # never take the bridge down for the games
+        print(f"Pi games failed to start: {e}", flush=True)
 
 
 def load_sdr(bridge):

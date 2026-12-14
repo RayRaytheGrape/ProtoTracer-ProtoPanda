@@ -12,10 +12,12 @@ import subprocess
 import sys
 import time
 
-from esptool.cmds import attach_flash, detect_chip, reset_chip, run_stub, write_flash
+from esptool.cmds import attach_flash, detect_chip, erase_region, reset_chip, run_stub, write_flash
 
 RTC_CNTL_OPTION1_REG = 0x6000812C       # ESP32-S3
 FORCE_DOWNLOAD_BOOT = 0x1
+APP0 = 0x10000                          # first app slot (default_16MB.csv)
+OTADATA = (0xE000, 0x2000)              # which app slot boots; blank = app0
 
 
 def main():
@@ -68,6 +70,12 @@ def main():
         with open(args.file, "rb") as f:
             image = f.read()
         write_flash(esp, [(int(args.offset, 0), image)])
+        if int(args.offset, 0) == APP0:
+            # After an update over the link the ESP runs from the second slot (app1), and the
+            # boot record keeps pointing there, so a new image in app0 would be ignored and the
+            # old firmware would keep booting. Clearing the record makes it boot app0.
+            erase_region(esp, *OTADATA)
+            print("boot slot reset to the new firmware", flush=True)
         esp.write_reg(RTC_CNTL_OPTION1_REG, 0, FORCE_DOWNLOAD_BOOT)
         release()   # IO0 must be high when the ESP restarts, or it boots into the bootloader again
         time.sleep(0.05)

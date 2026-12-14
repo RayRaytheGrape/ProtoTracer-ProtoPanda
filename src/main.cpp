@@ -349,6 +349,45 @@ TasESP32P4KitV0 controller = TasESP32P4KitV0(maxBrightness);
 Adafruit_NeoPixel nowpixels(STATUS_NEOPIXEL_COUNT, STATUS_NEOPIXEL_PIN, NEO_GRB + NEO_KHZ800);
 #endif
 
+#ifdef PROTOPANDA
+#include <driver/gpio.h>
+#include <esp_rom_sys.h>
+#include <esp_system.h>
+#include <soc/rtc_cntl_reg.h>
+// Flashing from the Pi without a reset (EN) wire. The Pi has only TX, RX, GND and IO0 (GPIO27).
+// To flash, it holds IO0 low and needs the ESP to restart into the ROM bootloader. A crash or
+// software restart does NOT re-read IO0 on the ESP32-S3 (only power-on and a watchdog chip reset
+// do), so a firmware that keeps crashing would never reach the bootloader. This runs before
+// anything else in the firmware: after any restart that wasn't a power-on, if IO0 is held low for
+// 20 ms, it does the watchdog chip reset, which re-reads IO0 and lands in the bootloader.
+// At power-on it never does anything, so a head without the Pi always boots normally.
+static void __attribute__((constructor(101))) PiBootloaderRequest()
+{
+  const esp_reset_reason_t why = esp_reset_reason();
+  if (why == ESP_RST_POWERON || why == ESP_RST_BROWNOUT || why == ESP_RST_EXT || why == ESP_RST_UNKNOWN) return;
+  gpio_set_direction(GPIO_NUM_0, GPIO_MODE_INPUT);
+  gpio_pullup_en(GPIO_NUM_0);
+  esp_rom_delay_us(2000);
+  for (int i = 0; i < 20; ++i)
+  {
+    if (gpio_get_level(GPIO_NUM_0)) return;   // IO0 high: normal boot
+    esp_rom_delay_us(1000);
+  }
+  esp_rom_printf("[BOOT] IO0 held low after a restart: rebooting into the ROM bootloader for the Pi\n");
+  REG_WRITE(RTC_CNTL_OPTION1_REG, 0);
+  REG_WRITE(RTC_CNTL_WDTWPROTECT_REG, 0x50D83AA1);
+  REG_WRITE(RTC_CNTL_WDTCONFIG1_REG, 2000);
+  REG_WRITE(RTC_CNTL_WDTCONFIG0_REG, (1u << 31) | (5u << 28) | (1u << 8) | 2u);
+  REG_WRITE(RTC_CNTL_WDTWPROTECT_REG, 0);
+  while (true) {}
+}
+#endif
+
+// Right HUB75 panel: mirrored for the face (it is symmetric), same way round for pictures, text and
+// games so they read correctly on both panels. Read by the chained panel fill (tools/hub75_chained.inc).
+volatile bool gHub75RightMirror = true;
+const uint8_t* volatile gHub75RightSource = nullptr;   // separate right-panel picture (see hub75_chained.inc)
+
 // [RAM] The face/animation object (~17 KB: animators, materials, face tables) is built in PSRAM instead of
 // internal RAM, which leaves that internal RAM for the panel DMA buffer (8-bit colour) and Bluetooth.
 // Only tasks use it (never an interrupt or DMA), so PSRAM is safe for it. The panel frame buffer itself
@@ -1724,6 +1763,10 @@ void loop()
   Object3D* profileFace = animation.GetProfileFaceObject();
   Material* originalMaterial = profileFace ? profileFace->GetMaterial() : nullptr;
   if (profileFace && gProfileMaterial) profileFace->SetMaterial(gProfileMaterial);
+#endif
+#ifdef PROTOPANDA
+  gHub75RightMirror = !((MediaService::Active() || Games::Active()) && OledMenu::panelsReadable);
+  gHub75RightSource = MediaService::RightPanel();
 #endif
   if (MediaService::Active()) {
     ProtoRGBColor* mediaColors = controller.GetCameras()[0]->GetPixelGroup()->GetColors();

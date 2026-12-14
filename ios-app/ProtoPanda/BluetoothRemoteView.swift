@@ -33,7 +33,7 @@ struct BluetoothRemoteView: View {
                     }
                     .padding(12)
                     .background(Color.orange.opacity(0.14))
-                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
                 linkCard
                 if ble.connected {
@@ -55,10 +55,9 @@ struct BluetoothRemoteView: View {
                             Text(ble.speaksPi ? "Loading faces…" : "Waiting for the head… (it needs firmware pp-20261212e or newer for this)")
                                 .font(.subheadline).foregroundColor(.ppDim)
                         } else {
-                            TextField("Find a face…", text: $filter)
+                            TextField("Search", text: $filter)
                                 .textInputAutocapitalization(.never).disableAutocorrection(true)
-                                .padding(10).background(Color.black.opacity(0.25))
-                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .textFieldStyle(.roundedBorder)
                             LazyVGrid(columns: cols, spacing: 8) {
                                 ForEach(Array(ble.faces.enumerated()), id: \.offset) { i, name in
                                     if filter.isEmpty || name.localizedCaseInsensitiveContains(filter) {
@@ -68,16 +67,25 @@ struct BluetoothRemoteView: View {
                                     }
                                 }
                             }
-                            TapButton(prominent: true, height: 44, action: { randomFace() }) { Text("Surprise me") }
+                            TapButton(prominent: true, height: 44, action: { randomFace() }) { Text("Random") }
                         }
                     }
                     Card(title: "Panels") {
                         SendingSlider(title: "Brightness", range: 10...255, current: bright,
                                       format: { "\(Int($0 / 255 * 100))%" }) { v in send(["cmd": "bright", "v": Int(v)]) }
-                        row("Mic mouth", on: mic) { send(["cmd": "mic", "on": $0]) }
-                        row("Boop", on: boop) { send(["cmd": "boop", "on": $0]) }
+                        row("Mic mouth", on: mic) { ble.status["mic"] = $0; send(["cmd": "mic", "on": $0]) }
+                        row("Boop", on: boop) { ble.status["boop"] = $0; send(["cmd": "boop", "on": $0]) }
                         SendingSlider(title: "Fan", range: 0...10, current: Double(fan),
                                       format: { "\(Int($0 * 10))%" }) { v in send(["cmd": "fan", "level": Int(v)]) }
+                        HStack {
+                            Text("Right panel").font(.subheadline)
+                            Picker("Right panel", selection: Binding(get: { ble.status["layout"] as? String ?? "mirror" },
+                                                                     set: { (v: String) in ble.status["layout"] = v; send(["cmd": "layout", "media": v]) })) {
+                                Text("Same way round").tag("copy")
+                                Text("Mirrored").tag("mirror")
+                            }
+                            .pickerStyle(.segmented)
+                        }
                     }
                     Card(title: "LED strips") {
                         HStack(spacing: 8) {
@@ -93,11 +101,14 @@ struct BluetoothRemoteView: View {
                                 Button { Haptics.tap(); send(["cmd": "led", "side": "both", "mode": "solid", "hue": h]) } label: {
                                     Circle().fill(Color(hue: Double(h) / 360, saturation: 0.85, brightness: 1))
                                         .frame(width: 36, height: 36)
+                                        .overlay(Circle().stroke(Color.primary.opacity(0.15), lineWidth: 1))
                                         .accessibilityLabel(name)
                                 }
                             }
                             Button { Haptics.tap(); send(["cmd": "led", "side": "both", "mode": "solid", "hue": "white"]) } label: {
-                                Circle().fill(Color.white).frame(width: 36, height: 36).accessibilityLabel("White")
+                                Circle().fill(Color.white).frame(width: 36, height: 36)
+                                    .overlay(Circle().stroke(Color.primary.opacity(0.25), lineWidth: 1))
+                                    .accessibilityLabel("White")
                             }
                         }
                     }
@@ -110,8 +121,8 @@ struct BluetoothRemoteView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.bottom, 20)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
         .background(Color.ppBackground.ignoresSafeArea())
         .onAppear { ble.start(); ble.refresh() }
@@ -122,7 +133,7 @@ struct BluetoothRemoteView: View {
         Card(title: "Bluetooth link") {
             HStack(spacing: 10) {
                 Image(systemName: ble.connected ? "dot.radiowaves.left.and.right" : "antenna.radiowaves.left.and.right.slash")
-                    .foregroundColor(ble.connected ? .ppAccent : .ppDim)
+                    .foregroundColor(ble.connected ? .ppTint : .ppDim)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(stateText).font(.subheadline.weight(.semibold))
                     Text(detailText).font(.caption).foregroundColor(.ppDim)
@@ -157,11 +168,8 @@ struct BluetoothRemoteView: View {
     }
 
     private func row(_ title: String, on: Bool, _ set: @escaping (Bool) -> Void) -> some View {
-        HStack {
-            Text(title).font(.subheadline).foregroundColor(.ppDim).frame(width: 86, alignment: .leading)
-            TapButton(selected: on, height: 38, action: { set(true) }) { Text("On") }
-            TapButton(selected: !on, height: 38, action: { set(false) }) { Text("Off") }
-        }
+        Toggle(title, isOn: Binding(get: { on }, set: { (v: Bool) in set(v) }))
+            .font(.subheadline)
     }
 
     private func send(_ body: [String: Any]) {

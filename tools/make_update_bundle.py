@@ -111,6 +111,10 @@ def main():
         for rel in pi_files():
             with open(os.path.join(ROOT, rel), "rb") as f:
                 data = f.read()
+            if rel.endswith((".sh", ".py", ".html", ".js", ".css", ".json", ".txt", ".md", ".webmanifest")):
+                # A checkout on Windows can have CRLF line endings; bash on the Pi refuses
+                # scripts with them, so the bundle always carries LF.
+                data = data.replace(b"\r\n", b"\n")
             mode = 0o755 if rel.endswith((".sh", "protopanda_bridge.py")) else 0o644
             payload.append(("pi/" + rel[len("pi/"):], data, mode))
         payload.append(("pi/VERSION", (version + "\n").encode(), 0o644))

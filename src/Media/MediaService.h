@@ -195,6 +195,29 @@ inline bool BeginPlayback(unsigned slot, const char* name) {
     return true;
 }
 inline void PublishFrame() { memcpy(front, scratch, MediaCodec::Pixels * sizeof(ProtoRGBColor)); ++framesShown; }
+// Separate picture for the right panel while the Pi streams (kind 5 packets), e.g. plane details
+// next to the radar. Stored bottom-up like the face buffer, so the panel fill can use it as is.
+inline ProtoRGBColor* right = nullptr;
+inline uint32_t rightMs = 0;
+inline bool ReceiveRight(const uint8_t* data, size_t n) {
+    if (mode != Mode::Stream) return false;
+    if (!right) right = static_cast<ProtoRGBColor*>(heap_caps_malloc(MediaCodec::Pixels * sizeof(ProtoRGBColor), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!right || !MediaCodec::Decode(data, n, right)) return false;
+    constexpr int W = 64, H = 32;
+    for (int y = 0; y < H / 2; ++y)
+        for (int x = 0; x < W; ++x) {
+            ProtoRGBColor t = right[y * W + x];
+            right[y * W + x] = right[(H - 1 - y) * W + x];
+            right[(H - 1 - y) * W + x] = t;
+        }
+    rightMs = millis();
+    return true;
+}
+// The right-panel picture, while one arrived in the last 3 s of a stream; otherwise nullptr.
+inline const uint8_t* RightPanel() {
+    if (!right || mode != Mode::Stream || millis() - rightMs > 3000) return nullptr;
+    return reinterpret_cast<const uint8_t*>(right);
+}
 inline void CopyTo(ProtoRGBColor* colors) {
     if (front && colors) memcpy(colors, front, MediaCodec::Pixels * sizeof(ProtoRGBColor));
 }

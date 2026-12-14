@@ -14,6 +14,8 @@ final class HeadStore: ObservableObject {
     @Published var toast: String?
     @Published var imu: [String: Any] = [:]       // heading/pitch/roll + compass state ("cmp") from the head
     @Published var magcal: [String: Any] = [:]    // compass calibration progress / result
+    /// The Pi game that is running (from GET /api/pigames and the "pigame" event), nil when none.
+    @Published var piGame: [String: Any]?
     private var loop: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
 
@@ -34,6 +36,10 @@ final class HeadStore: ObservableObject {
     /// "none" (MPU6050), "uncal", "ok" (compass steering the heading), "bad" (field looks wrong: gyro only), nil = no IMU seen
     var compassState: String? { imu["cmp"] as? String }
     var calibrating: Bool { let s = magcal["state"] as? String; return s == "run" || s == "starting" }
+    /// How the right panel shows pictures, text, live frames and games: "copy" (same way round) or
+    /// "mirror". Older firmware doesn't say, and always mirrors.
+    var mediaLayout: String { status["layout"] as? String ?? "mirror" }
+    var layoutSupported: Bool { status["layout"] is String }
 
     func start() {
         guard loop == nil else { return }
@@ -88,6 +94,8 @@ final class HeadStore: ObservableObject {
             }
         case "magcal":
             if let d = obj as? [String: Any] { magcal = d }
+        case "pigame":
+            piGame = obj as? [String: Any]          // null (nothing running) parses to nil
         case "media_error":
             if let e = (obj as? [String: Any])?["error"] as? String { show(e) }
         default:
@@ -123,6 +131,22 @@ final class HeadStore: ObservableObject {
             return HeadAPI.Reply(ok: true, status: 200, json: ["via": "bluetooth"])
         }
         return r
+    }
+
+    /// "copy" or "mirror" for the right panel (media, text, live, games). The face stays mirrored.
+    func setLayout(_ mode: String) async {
+        guard mode == "copy" || mode == "mirror" else { return }
+        let old = status["layout"]
+        status["layout"] = mode
+        let r = await cmd(["cmd": "layout", "media": mode])
+        if !r.ok && !r.busy { status["layout"] = old }
+        report(r)
+    }
+
+    /// On/off switches (mic, boop): the switch moves at once, the head confirms.
+    func setSwitch(_ key: String, _ on: Bool) async {
+        status[key] = on
+        report(await cmd(["cmd": key, "on": on]))
     }
 
     func randomFace() async {

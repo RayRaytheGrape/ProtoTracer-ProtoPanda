@@ -106,6 +106,10 @@ mkdir -p "$APP"
 cp -r "$SRC/protopanda_bridge.py" "$SRC/protopanda_wifi.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/updater.py" "$SRC/web" "$APP/" || die "copying app files"
 # The radio module is optional (needs numpy from install-sdr.sh); keep it in step with the bridge.
 [[ -f "$SRC/protopanda_sdr.py" ]] && cp "$SRC/protopanda_sdr.py" "$APP/"
+# Pi games (ROMs through emulator cores, Python game packs): a package folder, replaced whole.
+if [[ -d "$SRC/pigames" ]]; then
+  rm -rf "$APP/pigames" && cp -r "$SRC/pigames" "$APP/" || die "copying app files (pigames)"
+fi
 cp "$SRC/install.sh" "$SRC/install-sdr.sh" "$SRC/README.md" "$APP/" 2>/dev/null
 if [[ -f "$SRC/VERSION" ]]; then cp "$SRC/VERSION" "$APP/VERSION"; else echo "manual-$(date +%Y%m%d)" >"$APP/VERSION"; fi
 echo "   version $(cat "$APP/VERSION")"
@@ -137,7 +141,41 @@ if ! "$APP/venv/bin/python" -c "import numpy" 2>/dev/null && [[ $ONLINE == 1 ]];
     || warn "media: pip install numpy failed; media uses the simpler scaling until it works"
 fi
 DATA=/var/lib/protopanda
-mkdir -p "$DATA/media"
+mkdir -p "$DATA/media" "$DATA/pigames"
+
+# Emulator cores for Pi games (docs/pi-games.md): libretro cores from apt let the Pi run your own
+# console ROMs on the visor. Optional: whatever apt has is installed, the rest is skipped, and the
+# install never fails here. Quick updates skip apt, so they look for the cores once (when online).
+RETRO_PKGS="libretro-nestopia libretro-gambatte libretro-mgba libretro-genesisplusgx libretro-snes9x libretro-bsnes-mercury-performance libretro-core-info"
+retro_missing=""
+for p in $RETRO_PKGS; do dpkg -s "$p" >/dev/null 2>&1 || retro_missing+=" $p"; done
+if [[ -n "$retro_missing" && $ONLINE == 0 && $QUICK == 1 && ! -f "$DATA/.retro-cores-checked" ]]; then
+  echo "   games: looking for emulator cores (once)"
+  if timeout 300 apt-get update -q >/dev/null 2>&1; then ONLINE=1; touch "$DATA/.retro-cores-checked"; fi
+fi
+if [[ -n "$retro_missing" && $ONLINE == 1 ]]; then
+  retro_avail=""
+  for p in $retro_missing; do
+    cand="$(apt-cache policy "$p" 2>/dev/null | awk '/Candidate:/ {print $2}')"
+    if [[ -n "$cand" && "$cand" != "(none)" ]] && apt-cache show "$p" >/dev/null 2>&1; then retro_avail+=" $p"; fi
+  done
+  if [[ -n "$retro_avail" ]]; then
+    # --no-install-recommends: just the cores, not RetroArch and a desktop
+    if ! apt-get install -y -q --no-install-recommends $retro_avail >/dev/null 2>&1; then
+      for p in $retro_avail; do
+        apt-get install -y -q --no-install-recommends "$p" >/dev/null 2>&1 || warn "games: $p did not install"
+      done
+    fi
+  fi
+  for p in $retro_missing; do [[ " $retro_avail " == *" $p "* ]] || echo "   games: $p is not in apt here (skipped)"; done
+fi
+RETRO_READY="$("$APP/venv/bin/python" -c "
+import sys; sys.path.insert(0, '$APP')
+from pigames import retro
+c = retro.find_cores(['$DATA/pigames/cores'])
+print(', '.join(s['name'] + ' (' + retro.core_for(s['id'], c)[0] + ')' for s in retro.SYSTEMS if retro.core_for(s['id'], c)[0]) or 'none')
+" 2>/dev/null || echo "unknown")"
+echo "   games: consoles ready: $RETRO_READY"
 
 # ─── 3. serial permissions ─────────────────────────────────────────────────
 step "Serial access for user '$RUN_USER'"
@@ -388,6 +426,7 @@ fi
 # Python: compile the app once here (as root). The bridge runs as $RUN_USER and can't write
 # into $APP, so without this it would recompile every module on every boot.
 "$APP/venv/bin/python" -m compileall -q -l "$APP" >/dev/null 2>&1 && echo "   python files precompiled"
+[[ -d "$APP/pigames" ]] && "$APP/venv/bin/python" -m compileall -q "$APP/pigames" >/dev/null 2>&1
 
 # ─── 6c. one-click updates from the page ───────────────────────────────────
 # The bridge (not root) drops a checked bundle at $DATA/update/pending.ppu; this path unit then runs
@@ -435,6 +474,7 @@ echo "Service:  $(systemctl is-active protopanda)"
 echo "ESP link: $(readlink -f /dev/serial0 2>/dev/null || echo '/dev/serial0 missing (reboot after install?)')  console on it: $(grep -Eo 'console=(serial0|ttyAMA0)[^ ]*' /boot/firmware/cmdline.txt 2>/dev/null || echo none)"
 echo "USB:      $(grep -o 'dwc_otg.speed=[0-9]' /boot/firmware/cmdline.txt 2>/dev/null || echo 'high speed')"
 echo "Media:    $(ls /var/lib/protopanda/media 2>/dev/null | wc -l) files, ffmpeg $(command -v ffmpeg >/dev/null && echo ok || echo missing)"
+echo "Games:    $(ls /var/lib/protopanda/pigames/roms 2>/dev/null | wc -l) ROMs, $(ls /var/lib/protopanda/pigames/packs 2>/dev/null | wc -l) packs, cores: $(ls /usr/lib/*/libretro/*_libretro.so /var/lib/protopanda/pigames/cores/*_libretro.so 2>/dev/null | xargs -rn1 basename 2>/dev/null | sed 's/_libretro\.so$//' | tr '\n' ' ')"
 echo "Boot:     $(systemd-analyze 2>/dev/null | head -1)"
 echo "          bridge up after $(systemctl show -p ExecMainStartTimestampMonotonic --value protopanda 2>/dev/null | awk '{printf "%.1f s", $1/1e6}') (from kernel start), fast boot: ${FAST_BOOT:-1}"
 echo "Slowest:"; systemd-analyze blame 2>/dev/null | head -6 | sed 's/^ */          /'

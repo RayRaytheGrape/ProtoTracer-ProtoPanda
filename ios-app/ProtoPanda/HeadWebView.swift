@@ -26,7 +26,7 @@ struct HeadWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        let bg = UIColor(red: 0.055, green: 0.043, blue: 0.094, alpha: 1)
+        let bg = UIColor.ppBackground
         webView.isOpaque = false
         webView.backgroundColor = bg
         webView.scrollView.backgroundColor = bg
@@ -36,7 +36,7 @@ struct HeadWebView: UIViewRepresentable {
         if #available(iOS 16.4, *) { webView.isInspectable = true }
 
         let refresh = UIRefreshControl()
-        refresh.tintColor = UIColor(red: 0.220, green: 0.776, blue: 1.0, alpha: 1)
+        refresh.tintColor = UIColor.ppAccent
         refresh.addTarget(context.coordinator, action: #selector(Coordinator.pulledToRefresh(_:)), for: .valueChanged)
         webView.scrollView.refreshControl = refresh
 

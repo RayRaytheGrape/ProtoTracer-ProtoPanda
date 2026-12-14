@@ -14,7 +14,7 @@ struct RootView: View {
                 MainTabs(base: url).id(url)
             case .searching:
                 if ble.connected {
-                    bluetoothOnly("Looking for the Pi on Wi-Fi… Meanwhile the head is controlled over Bluetooth.")
+                    bluetoothOnly("Looking for the Pi on Wi-Fi. Meanwhile the head is controlled over Bluetooth.")
                 } else {
                     SearchingView()
                 }
@@ -46,17 +46,13 @@ struct RootView: View {
 
 struct SearchingView: View {
     var body: some View {
-        VStack(spacing: 18) {
-            Image("Logo")
-                .resizable()
-                .interpolation(.none)
-                .frame(width: 120, height: 120)
-                .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        VStack(spacing: 16) {
+            CatPicture(size: 140)
             ProgressView()
-                .tint(.ppAccent)
             Text("Looking for your head…")
                 .foregroundColor(.ppDim)
         }
+        .padding()
     }
 }
 
@@ -68,64 +64,57 @@ struct NotFoundView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                Image("Logo")
-                    .resizable()
-                    .interpolation(.none)
-                    .frame(width: 84, height: 84)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .padding(.top, 40)
-                Text("Can't find your head")
-                    .font(.largeTitle.bold())
-                VStack(alignment: .leading, spacing: 10) {
-                    tip("1.circle.fill", "Turn the head on and give the Pi about 30 seconds to start.")
-                    tip("2.circle.fill", "Join the same Wi-Fi as the Pi, or its own hotspot called \"ProtoPanda\" in Settings → Wi-Fi.")
-                    tip("3.circle.fill", "If iPhone asked to find devices on your local network, allow it (Settings → ProtoPanda → Local Network).")
+                HStack {
+                    Spacer()
+                    CatPicture(glup: true, size: 170)
+                    Spacer()
                 }
-                .padding(14)
-                .background(Color.ppCard)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .padding(.top, 24)
+                Text("Can't find your head")
+                    .font(.title.bold())
+
+                Card(title: "Things to check") {
+                    tip(1, "Turn the head on and give the Pi about 30 seconds to start.")
+                    tip(2, "Join the same Wi-Fi as the Pi, or its own hotspot called \"ProtoPanda\" in Settings → Wi-Fi.")
+                    tip(3, "If iPhone asked to find devices on your local network, allow it (Settings → ProtoPanda → Local Network).")
+                }
 
                 Button(action: { head.search() }) {
                     Text("Try again")
                         .fontWeight(.semibold)
-                        .frame(maxWidth: .infinity, minHeight: 50)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color.ppAccent)
+                        .foregroundColor(.ppOnAccent)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.ppAccent)
-                .foregroundColor(.black)
+                .buttonStyle(PressStyle())
 
-                Text("Or type the Pi's address")
-                    .font(.footnote)
-                    .foregroundColor(.ppDim)
-                    .padding(.top, 8)
-                HStack {
-                    TextField("proto.local or 192.168.1.50", text: $address)
-                        .keyboardType(.URL)
-                        .textInputAutocapitalization(.never)
-                        .disableAutocorrection(true)
-                        .submitLabel(.go)
-                        .onSubmit(connect)
-                        .padding(12)
-                        .background(Color.ppCard)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    Button("Connect", action: connect)
-                        .buttonStyle(.bordered)
-                        .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                Card(title: "Or type the Pi's address") {
+                    HStack {
+                        TextField("proto.local or 192.168.1.50", text: $address)
+                            .keyboardType(.URL)
+                            .textInputAutocapitalization(.never)
+                            .disableAutocorrection(true)
+                            .submitLabel(.go)
+                            .onSubmit(connect)
+                            .textFieldStyle(.roundedBorder)
+                        Button("Connect", action: connect)
+                            .buttonStyle(.bordered)
+                            .disabled(address.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                    Text("Tried: " + head.candidates.joined(separator: ", "))
+                        .font(.caption)
+                        .foregroundColor(.ppDim)
                 }
-                Text("Tried: " + head.candidates.joined(separator: ", "))
-                    .font(.caption)
-                    .foregroundColor(.ppDim)
 
-                Button(action: { showBluetooth = true }) {
-                    Label("Control the head over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
-                        .frame(maxWidth: .infinity, minHeight: 46)
+                Card(title: "No Wi-Fi?") {
+                    Button(action: { showBluetooth = true }) {
+                        Label("Control the head over Bluetooth", systemImage: "dot.radiowaves.left.and.right")
+                    }
+                    Text("The phone talks to the head directly when it's within about 10 m.")
+                        .font(.caption)
+                        .foregroundColor(.ppDim)
                 }
-                .buttonStyle(.bordered)
-                .tint(.ppPurple)
-                .padding(.top, 8)
-                Text("No Wi-Fi needed: the phone talks to the head directly when it's within about 10 m.")
-                    .font(.caption)
-                    .foregroundColor(.ppDim)
             }
             .padding(20)
         }
@@ -135,6 +124,7 @@ struct NotFoundView: View {
                 BluetoothRemoteView().navigationTitle("Bluetooth")
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { showBluetooth = false } } }
             }
+            .navigationViewStyle(.stack)
         }
     }
 
@@ -142,9 +132,9 @@ struct NotFoundView: View {
         head.useCustomHost(address)
     }
 
-    private func tip(_ icon: String, _ text: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: icon).foregroundColor(.ppAccent)
+    private func tip(_ n: Int, _ text: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text("\(n).").font(.subheadline.weight(.semibold)).foregroundColor(.ppDim)
             Text(text).font(.subheadline)
         }
     }
