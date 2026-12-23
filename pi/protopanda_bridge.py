@@ -1315,7 +1315,8 @@ def load_sdr(bridge):
     except ImportError:
         return                                  # radio not installed (install-sdr.sh): no radio page
     try:
-        bridge.sdr = SdrService(bridge, conf_path=os.path.join(bridge.data_dir, "sdr.json"))
+        bridge.sdr = SdrService(bridge, conf_path=os.path.join(bridge.data_dir, "sdr.json"),
+                                wifi_scan=lambda: wifi_request({"op": "aps"}, timeout=40))
     except Exception as e:                      # never take the bridge down for the optional radio
         print(f"radio module failed to start: {e}", flush=True)
 

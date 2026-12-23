@@ -82,50 +82,94 @@ struct Card<Content: View>: View {
     }
 }
 
-/// Slider that sends while you drag: waits for a short pause, one request at a time, newest value only.
+/// The slider itself: UIKit's UISlider, wrapped. It keeps the drag inside scrolling pages, and says for
+/// certain when a finger is on it, so an update from the head can never pull the knob away mid-drag.
+struct HeadSlider: UIViewRepresentable {
+    @Binding var value: Double
+    let range: ClosedRange<Double>
+    var label = ""
+    /// (value, finished): every step of a drag, then once more with finished = true.
+    let moved: (Double, Bool) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UISlider {
+        let s = UISlider()
+        s.minimumValue = Float(range.lowerBound)
+        s.maximumValue = Float(range.upperBound)
+        s.value = Float(value)
+        s.isContinuous = true
+        s.minimumTrackTintColor = UIColor.ppAccent
+        s.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        s.addTarget(context.coordinator, action: #selector(Coordinator.changed(_:)), for: .valueChanged)
+        s.addTarget(context.coordinator, action: #selector(Coordinator.finished(_:)),
+                    for: [.touchUpInside, .touchUpOutside, .touchCancel])
+        return s
+    }
+
+    func updateUIView(_ s: UISlider, context: Context) {
+        context.coordinator.parent = self
+        s.accessibilityLabel = label
+        if !s.isTracking, abs(Double(s.value) - value) > 0.001 { s.setValue(Float(value), animated: false) }
+    }
+
+    final class Coordinator: NSObject {
+        var parent: HeadSlider
+        init(_ parent: HeadSlider) { self.parent = parent }
+
+        @objc func changed(_ s: UISlider) {
+            let v = Double(s.value)
+            parent.value = v
+            parent.moved(v, !s.isTracking)       // not tracking: moved with VoiceOver
+        }
+
+        @objc func finished(_ s: UISlider) {
+            let v = Double(s.value)
+            parent.value = v
+            parent.moved(v, true)
+        }
+    }
+}
+
+/// Slider that sends while you drag: at most one request at a time, always ending with the newest value.
 struct SendingSlider: View {
     let title: String
     let range: ClosedRange<Double>
-    var step: Double = 1
     let current: Double
     let format: (Double) -> String
     let send: (Double) async -> Void
     @State private var value: Double = 0
-    @State private var editing = false
     @State private var lastEdit = Date.distantPast
     @State private var inFlight = false
     @State private var queued: Double?
-    @State private var debounce: Task<Void, Never>?
+    @State private var lastSent: Double?
 
     var body: some View {
         HStack {
             Text(title).font(.subheadline).frame(width: 86, alignment: .leading)
-            Slider(value: $value, in: range, step: step) { e in
-                editing = e
+            HeadSlider(value: $value, range: range, label: title) { v, finished in
                 lastEdit = Date()
-                if !e { push(value) }
+                push(v.rounded(), force: finished)
             }
-            .onChange(of: value) { v in
-                guard editing else { return }
-                lastEdit = Date()
-                debounce?.cancel()
-                debounce = Task { try? await Task.sleep(nanoseconds: 140_000_000); if !Task.isCancelled { push(v) } }
-            }
+            .frame(minHeight: 44)
             Text(format(value)).font(.footnote.monospacedDigit()).foregroundColor(.ppDim).frame(width: 44, alignment: .trailing)
         }
         .onAppear { value = current }
         .onChange(of: current) { c in
-            if !editing && Date().timeIntervalSince(lastEdit) > 1.5 { value = c }
+            if Date().timeIntervalSince(lastEdit) > 1.5 { value = c }
         }
     }
 
-    private func push(_ v: Double) {
+    private func push(_ v: Double, force: Bool) {
+        if !force && v == lastSent { return }
         if inFlight { queued = v; return }
         inFlight = true
-        Task {
+        lastSent = v
+        Task { @MainActor in
             await send(v)
+            try? await Task.sleep(nanoseconds: 60_000_000)      // leaves the head room for everything else
             inFlight = false
-            if let q = queued { queued = nil; push(q) }
+            if let q = queued { queued = nil; push(q, force: false) }
         }
     }
 }

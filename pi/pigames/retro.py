@@ -527,6 +527,9 @@ class RetroRunner:
                     stat_t, stat_frames, stat_sent = now, 0, self.sent
                     self.on_status({"emu_fps": round(self.emu_fps, 1), "fps": round(self.panel_fps_now, 1),
                                     "speed": round(100 * self.emu_fps / self.fps), "paused": self.paused})
+                    # a heavy game that runs slow: fewer pictures, full speed first
+                    if not self.paused and self.frames > 2 * self.fps and self.emu_fps < 0.95 * self.fps:
+                        self.panel_dt = max(self.panel_dt, 1.0 / 30)
                 if self.paused:
                     time.sleep(0.05)
                     next_t = time.monotonic()

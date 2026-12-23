@@ -44,7 +44,8 @@ UDP_MAGIC = b"PPG1"
 HOLD_EXPIRE_S = 3.0
 MAX_UPLOAD = 64 * 1024 * 1024
 MAX_PACK_FILES = 2000
-PANEL_FPS = 30
+PANEL_FPS = 30                  # what a head with older firmware can keep up with
+PANEL_FPS_FAST = 60             # firmware pp-20261222a: only what changed is sent, the link sets the pace
 FRAME_BYTES = 64 * 32 * 3
 
 
@@ -249,6 +250,7 @@ class PiGames:
         self.cur = None                          # what is running (dict), see running()
         self.mask = 0
         self.latch = 0
+        self.head_mask = 0                       # what the head's own games were last told
         self.keys_t = 0.0
         self.in_lock = threading.Lock()
         self.last_rgb = None
@@ -384,7 +386,8 @@ class PiGames:
     def state(self):
         systems = self.systems()
         return {"systems": systems, "games": self.games(), "running": self.running(),
-                "view": self.settings["view"], "cores_hint": self.cores_hint(systems)}
+                "view": self.settings["view"], "cores_hint": self.cores_hint(systems),
+                "head_pad": True}                     # the pad also plays the head's own games
 
     # ── uploads ──
     def upload(self, name, stream, length):
@@ -507,6 +510,13 @@ class PiGames:
             return False, None, None, "no game.py or ROM file in the zip"
 
     # ── start / stop ──
+    def _fast_link(self):
+        m = getattr(self.bridge, "media", None)
+        try:
+            return bool(m is not None and m.delta_ok())
+        except Exception:
+            return False
+
     def _take_panels(self):
         """Games take the panels like any live source: clips from the Pi and the radio's picture stop."""
         m = getattr(self.bridge, "media", None)
@@ -560,7 +570,8 @@ class PiGames:
                 enhance = bool(m.settings.get("enhance", True)) if m is not None and hasattr(m, "settings") else True
                 conf = {"core": core_path, "rom": g["path"], "save_dir": self.dirs["saves"],
                         "system_dir": self.dirs["system"], "save_name": os.path.splitext(os.path.basename(g["path"]))[0],
-                        "view": self.settings["view"], "enhance": enhance, "panel_fps": PANEL_FPS}
+                        "view": self.settings["view"], "enhance": enhance,
+                        "panel_fps": PANEL_FPS_FAST if self._fast_link() else PANEL_FPS}
                 cur["core"] = core
                 self.cur = cur
                 self._take_panels()
@@ -757,6 +768,28 @@ class PiGames:
         c = self.cur
         if c and c["kind"] == "rom" and c.get("session"):
             c["session"].set_mask(mask)
+        elif not self.active():
+            self._head_pad(mask)
+
+    # ── the same pad for the head's own games (Snake, Breakout, Blocks, Slots) ──
+    HEAD_BUTTONS = (("up", "up"), ("down", "down"), ("left", "left"), ("right", "right"), ("a", "ok"), ("b", "ok"),
+                    ("start", "ok"), ("select", "back"))
+
+    def _head_pad(self, mask, again=False):
+        """Pass the held buttons on to the head. Older firmware only knows single presses."""
+        status = getattr(self.bridge, "status", None) or {}
+        send = getattr(self.bridge, "send", None)
+        if send is None:
+            return
+        fw = str(status.get("fw") or "")
+        pressed = mask & ~self.head_mask
+        self.head_mask = mask
+        if fw[3:4].isdigit() and fw >= "pp-20261222a":
+            send({"cmd": "pad", "m": mask})
+        elif status.get("game") and not again:
+            for name, button in self.HEAD_BUTTONS:
+                if pressed >> BUTTONS.index(name) & 1:
+                    send({"cmd": "button", "b": button})
 
     def set_keys(self, names):
         self.set_mask(names_to_mask(names))
@@ -801,6 +834,8 @@ class PiGames:
             self.set_mask(0)                         # the phone went quiet: let go of everything
         c = self.cur
         if not c or c.get("error"):
+            if self.mask:
+                self._head_pad(self.mask, again=True)    # still held (the head lets go after 1.5 s)
             return
         m = getattr(self.bridge, "media", None)
         if m is not None and not c["paused"]:

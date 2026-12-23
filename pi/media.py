@@ -77,6 +77,111 @@ def encode_frame(rgb):
     return b"\x02" + struct.pack("<%dH" % n, *px)
 
 
+class FrameEncoder:
+    """Live frames for heads that take "only what changed" frames (MediaCodec code 4, firmware pp-20261222a).
+
+    A raw 64x32 frame is 4 KB, about 44 ms on the serial link, so games were stuck near 20 frames a second.
+    Most of a game's picture stays the same from one frame to the next: sending just the difference is
+    usually well under 1 KB. When a lot moves at once, pixels that are off by a hair wait for a calmer
+    frame. `shown` is what the head has on its panels; anything unexpected and the next frame is whole."""
+
+    BUDGET = 2200          # bytes, about 24 ms at 921600 baud
+
+    def __init__(self):
+        self.shown = None          # uint16 RGB565 pixels on the head
+        self.hash = 0
+        self._next = None
+
+    def reset(self):
+        self.shown = self._next = None
+        self.hash = 0
+
+    @staticmethod
+    def pixels(rgb):
+        a = np.frombuffer(rgb, np.uint8).reshape(-1, 3).astype(np.uint16)
+        return ((a[:, 0] & 0xF8) << 8) | ((a[:, 1] & 0xFC) << 3) | (a[:, 2] >> 3)
+
+    def encode(self, rgb):
+        """Payload for one frame, checksum included. Call sent() with the head's answer."""
+        if np is None:
+            body = encode_frame(rgb)
+            return body + struct.pack("<I", fnv1a(body))
+        px = self.pixels(rgb)
+        body = None
+        if self.shown is not None and self.hash:
+            old = self.shown
+            exact = px != old
+            mask = exact
+            if int(np.count_nonzero(exact)) * 2 > self.BUDGET:
+                a, b = px.astype(np.int32), old.astype(np.int32)
+                diff = np.maximum(np.maximum(np.abs((a >> 11) - (b >> 11)), np.abs((a >> 6 & 31) - (b >> 6 & 31))),
+                                  np.abs((a & 31) - (b & 31)))
+                for tol in (1, 2, 3):
+                    mask = diff > tol
+                    if int(np.count_nonzero(mask)) * 2 <= self.BUDGET:
+                        break
+            mask = mask.copy()
+            mask[1:-1] |= mask[:-2] & mask[2:]          # a gap of one costs as much as sending it
+            body = b"\x04" + struct.pack("<I", self.hash) + self._tokens(px, mask)
+            nxt = np.where(mask, px, old)
+        if body is None or len(body) > 3000:
+            whole = encode_frame(rgb)
+            if body is None or len(whole) <= len(body):
+                body, nxt = whole, px
+        h = fnv1a(body)
+        self._next = (nxt, h)
+        return body + struct.pack("<I", h)
+
+    def sent(self, ok):
+        if ok and self._next is not None:
+            self.shown, self.hash = self._next
+            self._next = None
+        else:
+            self.reset()
+
+    @staticmethod
+    def _tokens(px, mask):
+        """Skips, runs of one colour and stretches of pixels, over the whole frame."""
+        n = len(px)
+        out = bytearray()
+        # borders between pieces: changed/unchanged, and colour changes inside the changed parts
+        cut = np.empty(n, bool)
+        cut[0] = True
+        cut[1:] = (mask[1:] != mask[:-1]) | (mask[1:] & (px[1:] != px[:-1]))
+        starts = np.flatnonzero(cut)
+        ends = np.append(starts[1:], n)
+        raw = px.astype("<u2").tobytes()
+        lit = -1                                       # start of a stretch of single pixels not written yet
+
+        def flush(upto):
+            i = lit
+            while i < upto:
+                k = min(64, upto - i)
+                out.append(0x80 | (k - 1))
+                out.extend(raw[i * 2:(i + k) * 2])
+                i += k
+
+        for s, e, m in zip(starts.tolist(), ends.tolist(), mask[starts].tolist()):
+            if m and e - s < 3:
+                if lit < 0:
+                    lit = s
+                continue
+            if lit >= 0:
+                flush(s)
+                lit = -1
+            top, base = (64, 0xC0) if m else (128, 0)
+            i = s
+            while i < e:
+                k = min(top, e - i)
+                out.append(base | (k - 1))
+                if m:
+                    out.extend(raw[s * 2:s * 2 + 2])
+                i += k
+        if lit >= 0:
+            flush(n)
+        return bytes(out)
+
+
 def packet(kind, payload):
     return b"\x02PK" + bytes((kind,)) + struct.pack("<H", len(payload)) + payload
 
@@ -355,6 +460,7 @@ class Media:
         self.replies = {}
         self.reply_cv = threading.Condition()
         self.acks = queue.Queue()
+        self.encoder = FrameEncoder()
         self.rid = 0
         self.req_lock = threading.Lock()
         self.sync_lock = threading.Lock()        # one media request/transfer at a time
@@ -693,6 +799,11 @@ class Media:
         fw = str((getattr(self.bridge, "status", None) or {}).get("fw") or "")
         return fw[3:4].isdigit() and fw >= "pp-20261213a"
 
+    def delta_ok(self):
+        """The head takes frames that only hold what changed (pp-20261222a and later)."""
+        fw = str((getattr(self.bridge, "status", None) or {}).get("fw") or "")
+        return np is not None and fw[3:4].isdigit() and fw >= "pp-20261222a"
+
     def _send_right(self, rgb):
         """Right-panel picture (packet kind 5). No answer comes back; it just follows the frame."""
         try:
@@ -761,6 +872,7 @@ class Media:
             self.streaming = True
             self.stream_name = name
             self.stream_started = time.time()
+            self.encoder.reset()
             self._drain_acks()
             return True
         self.bridge.add_log(f"[media] stream refused: {r.get('error')}")
@@ -774,10 +886,15 @@ class Media:
         if not self._ensure_stream(name):
             time.sleep(0.5)
             return False
-        payload = encode_frame(rgb)
-        payload += struct.pack("<I", fnv1a(payload))
+        if self.delta_ok():
+            payload = self.encoder.encode(rgb)
+        else:
+            payload = encode_frame(rgb)
+            payload += struct.pack("<I", fnv1a(payload))
         with self.req_lock:
+            self._drain_acks()             # an answer that came too late belongs to an older frame
             ack = self.send_packet(1, payload)
+        self.encoder.sent(bool(ack and ack.get("ok")))
         if ack is None or not ack.get("ok"):
             if ack is not None and ack.get("error") == "not_open":
                 self.streaming = False   # the head left stream mode; reopen next frame
@@ -807,6 +924,7 @@ class Media:
         last_sent = 0.0
         last_live = None
         last_right = None
+        right_at = 0.0
         sent = 0
         fps_t = time.time()
         while True:
@@ -823,8 +941,10 @@ class Media:
                 if frame is not last_live or right is not last_right or now - last_sent > KEEPALIVE_S:
                     if self._send_frame(frame, "Live feed"):
                         sent += 1
-                        if right is not None and self.split_ok():
+                        # the head keeps the right picture for 3 s: send it when it changed, or now and then
+                        if right is not None and (right != last_right or now - right_at > 1.2) and self.split_ok():
                             self._send_right(right)
+                            right_at = now
                     last_live = frame
                     last_right = right
                     last_sent = time.time()

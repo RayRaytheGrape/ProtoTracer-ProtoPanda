@@ -163,7 +163,11 @@ The Pi can run games itself and show them on the visor at 64x32 (`pigames/`, ful
   `/var/lib/protopanda/pigames/saves`.
 - Controls come from the phone (page, app, or a Bluetooth/USB controller paired with the phone): `POST
   /api/pigames/input` or UDP port 5007. The emulator runs in its own process, on its own CPU core.
-- Check it with `python3 pi/tests/test_pigames.py`.
+- The on-screen **game pad** fills the screen with its buttons at the bottom; the gear sets size and height, and the
+  d-pad moves to wherever your left thumb lands. The same pad plays the head's own games.
+- With head firmware pp-20261222a or later only the changed parts of each picture are sent to the head, so games
+  can run at up to 60 pictures a second instead of about 20.
+- Check it with `python3 pi/tests/test_pigames.py` (and `test_delta.py`, `test_radio.py`, `test_decoders.py`).
 
 ## Updates (one click)
 Open the page, go to **Update**:
@@ -219,7 +223,14 @@ Open **Radio** on the page:
 - **Views on the panels:** spectrum and waterfall together, waterfall only, bars, or a planes radar.
   Colours: rainbow, fire, ice, cyan. You can also set zoom, contrast and scroll speed, or choose *Page only* to keep the face on.
 - **OLED:** while the radio runs, the Home screen shows the frequency, mode, signal strength and a mini spectrum.
-- **Listen:** FM, NFM or AM audio plays in the phone's browser, with a volume slider.
+- **Listen:** FM, NFM, AM, USB, LSB or CW (Morse) plays in the phone's browser, with a volume slider.
+- **Station name and song text** (RDS) show by themselves on FM, on the page and the right panel.
+- **Pagers:** reads POCSAG (512/1200/2400) and FLEX (1600 to 6400 bit/s) as text into a message list. It keeps reading
+  while nobody listens. Messages are only kept in memory (the last 200). "Newest on the right panel" is off by
+  default. Pager texts can be about real people, and receiving ones that aren't meant for you is restricted in some
+  countries, including the US; the ham network DAPNET (439.9875 MHz, mostly Europe) is a good one to try.
+- **Weather alerts** (US/Canada): tuned to a weather radio channel (162.4 to 162.55 MHz, NFM), alert headers show
+  up in the message list and blink on the right panel. Don't rely on it for your safety.
 - **Waterfall on the page:** a sharp 256-column waterfall with an S-meter. Tap a signal to tune to it.
 - **Gain:** *Auto* or *Manual*. Manual uses the dongle's real gain steps (0 to ~50 dB). Start around 30 dB, go up
   for weak signals and down if strong stations smear across the waterfall.
@@ -230,7 +241,7 @@ Open **Radio** on the page:
 - **Bookmarks and scan:** ★ saves the frequency and sound mode. *Scan* steps through your bookmarks (or the presets),
   stops on anything above the squelch (or 12 dB), stays 2.5 s after it goes quiet, then moves on. Each channel
   plays in its own sound mode. *Skip* moves on straight away.
-- **Presets:** FM radio, airband, NOAA weather, 2 m ham, 433 MHz, PMR446 and ADS-B planes.
+- **Presets:** FM radio, airband, NOAA weather, marine, ham bands, the space station, ham pagers, CB, shortwave, 433 MHz, PMR446 and ADS-B planes.
 - Radio settings and bookmarks are kept in `/var/lib/protopanda/sdr.json`.
 - With no dongle plugged in, it shows demo signals so you can try the views.
 
@@ -244,6 +255,12 @@ The radar needs to know where the head is. On the phone page (Radio → Planes r
 - Or paste coordinates or a maps link ("42.67, -83.21" or a Google/Apple Maps link) and press Set.
 - The native iPhone app gives the location itself. A browser only shares location over https, so on
   `http://proto.local` use the app or paste coordinates.
+- **Find me by Wi-Fi** (off by default) works like on phones: the Pi sends the addresses and strengths of the Wi-Fi
+  routers around it (not their names) to [beaconDB](https://beacondb.net) and gets a position back, usually within a
+  street or so. It looks every 3 minutes while the planes radar is on and asks again only when the networks around
+  you changed. It needs internet, so it can't work while the Pi is its own hotspot; the last position stays then. A
+  position from your phone (last 15 minutes) or typed in wins. A Google Geolocation API key is optional and is
+  never shown again after saving.
 - Changing the position doesn't restart the radio or the plane decoder. It is saved in `sdr.json`.
 
 ### Station details on the right panel

@@ -2,7 +2,7 @@
 
 A real iPhone app for the head. It finds the Pi by itself (the address you typed, the last one that
 worked, `proto.local` on home Wi-Fi, `10.42.0.1` on the Pi's "ProtoPanda" hotspot) and has five tabs:
-Face, Remote, Live, Games and More. It talks plain http to the Pi on the local network, so no HTTPS or
+Face (with the remote), Live, Radio, Games and More. It talks plain http to the Pi on the local network, so no HTTPS or
 certificates are needed.
 
 ## Look

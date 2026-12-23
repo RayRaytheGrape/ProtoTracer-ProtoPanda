@@ -15,7 +15,7 @@ Keeps the Pi reachable whatever the signal does:
 
 The bridge (normal user) talks to it over a unix socket (/run/protopanda/wifi.sock), one JSON
 request per connection: {"op": "status" | "scan" | "add" | "delete" | "connect" | "priority" |
-"hotspot" | "home" | "power"}. Passwords are never sent back. "power" ({"action": "reboot" | "poweroff"})
+"hotspot" | "home" | "power" | "aps"}. Passwords are never sent back. "power" ({"action": "reboot" | "poweroff"})
 reboots or shuts the Pi down for the page's buttons, since the bridge itself runs without root.
 """
 
@@ -108,6 +108,7 @@ class Wifi:
         self.last_roam = 0.0
         self.scan_cache = []
         self.scan_at = 0.0
+        self.aps_cache, self.aps_at = [], 0.0
         self.busy = ""
         self.saved_cache = None
         self.reload_conf()
@@ -225,6 +226,25 @@ class Wifi:
         if res:
             self.scan_cache, self.scan_at = res, time.time()
         return res
+
+    def aps(self):
+        """Every access point around with its address, for finding the position (see wifi_location.py).
+        Never drops the hotspot for it: with one adapter and the hotspot on, only a recent look counts."""
+        ap_if, sta_if = self.ifaces()
+        if self.mode == "hotspot" and ap_if == sta_if:
+            if self.aps_cache and time.monotonic() - self.aps_at < 600:
+                return {"ok": True, "aps": self.aps_cache, "own": self.ap_ssid}
+            return {"ok": False, "error": "can't look around while the Pi is its own hotspot"}
+        rc, out = nm("-t", "-f", "BSSID,SSID,SIGNAL,CHAN", "dev", "wifi", "list", "ifname", sta_if, "--rescan", "auto", timeout=30)
+        res = []
+        for l in out.splitlines():
+            f = split_terse(l)
+            if len(f) == 4 and f[2].isdigit():
+                res.append({"bssid": f[0], "ssid": f[1], "dbm": int(f[2]) // 2 - 100, "chan": int(f[3]) if f[3].isdigit() else None})
+        if rc != 0:
+            return {"ok": False, "error": "the Wi-Fi look didn't work"}
+        self.aps_cache, self.aps_at = res, time.monotonic()
+        return {"ok": True, "aps": res, "own": self.ap_ssid}
 
     def known_visible(self, seen):
         by_ssid = {}
@@ -448,6 +468,9 @@ class Wifi:
             with self.lock:
                 self.scan(sta_if, rescan=True)
             return {"ok": True, **self.status()}
+        if op == "aps":
+            with self.lock:
+                return self.aps()
         if op == "add":
             return self.add(req)
         if op == "delete":

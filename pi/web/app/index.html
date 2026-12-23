@@ -12,7 +12,7 @@
 <link rel="manifest" href="/app/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/app/icon-180.png">
 <link rel="icon" type="image/png" href="/app/icon-192.png">
-<link rel="stylesheet" href="/app/style.css?v=4">
+<link rel="stylesheet" href="/app/style.css?v=5">
 <title>ProtoPanda</title>
 <style>
   :root { --tabh:60px; }
@@ -72,6 +72,15 @@
   .smeter { display:flex; gap:2px; height:12px; }
   .smeter i { flex:1; border-radius:2px; background:var(--well); border:1px solid var(--line); }
   .smeter i.on { background:var(--blue); border-color:var(--blue); } .smeter i.hot { background:var(--purple); border-color:var(--purple); }
+
+  .embed .apphead, .embed #tabs, .embed .view > .vt h1 { display:none; }
+  .embed main { padding-top:10px; padding-bottom:24px; }
+  .embed { --tabh:0px; }
+
+  .pagers { max-height:380px; overflow-y:auto; }
+  .pagers > div { padding:8px 0; border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:pre-wrap; }
+  .pagers small { display:block; color:var(--dim); font-variant-numeric:tabular-nums; }
+  .pagers .al { color:var(--warn); font-weight:700; }
 
   .stats { display:grid; grid-template-columns:repeat(3, 1fr); gap:8px; }
   .stat { background:var(--well); border:1px solid var(--line); border-radius:8px; padding:8px 10px; }
@@ -284,12 +293,20 @@
       <div class="g4"><button data-a="step" data-v="-0.1">−100k</button><button data-a="step" data-v="-0.0125">−12.5k</button><button data-a="step" data-v="0.0125">+12.5k</button><button data-a="step" data-v="0.1">+100k</button></div>
       <div class="row"><input id="sdrMhz" type="number" step="0.0125" inputmode="decimal" placeholder="MHz"><button data-a="tune" class="blu" style="padding:9px 16px">Go</button></div>
       <div class="row"><label>Sound</label><div class="seg"><button data-a="sset" data-k="audio" data-v="wfm">FM</button><button data-a="sset" data-k="audio" data-v="nfm">NFM</button><button data-a="sset" data-k="audio" data-v="am">AM</button></div></div>
+      <div class="row"><label></label><div class="seg"><button data-a="sset" data-k="audio" data-v="usb">USB</button><button data-a="sset" data-k="audio" data-v="lsb">LSB</button><button data-a="sset" data-k="audio" data-v="cw">CW</button><button data-a="sset" data-k="audio" data-v="pager">Pagers</button></div></div>
+      <div class="small">FM names the station by itself. Pagers reads POCSAG and FLEX as text. USB and LSB are for ham voice, CW for Morse.</div>
       <h3>Presets</h3>
       <div class="chips" id="sdrPresets"></div>
       <h3>Bookmarks</h3>
       <div class="chips" id="sdrMarks"></div>
       <div class="g2" style="margin-top:8px"><button data-a="mark">★ Bookmark this</button><button data-a="scan" id="scanBtn">Scan bookmarks</button></div>
       <div class="sub hidden" id="scanInfo" style="margin-top:8px"></div>
+    </div>
+    <div class="card hidden" id="pagerCard">
+      <h2>Messages <span class="r"><button data-a="pgclear" style="padding:5px 12px">Clear</button></span></h2>
+      <div id="pagerList" class="pagers"></div>
+      <div class="switch"><span>Newest on the right panel<small>off is wise: pager texts can be about real people</small></span><button class="tog" data-a="stog" data-k="pager_panel" aria-label="Newest message on the right panel"></button></div>
+      <div class="small">Messages stay on the Pi's memory only and are gone after a restart. Reading pagers that aren't yours is restricted in some countries (the US too); ham pagers (DAPNET) are fine.</div>
     </div>
   </div>
   <div>
@@ -320,6 +337,10 @@
       <div class="small" id="locInfo" style="margin-top:0">Where the head is, so the radar is centred on you.</div>
       <div class="g2" style="margin-top:8px"><button data-a="locHere" class="pri">Use this phone</button><button data-a="locClear">Guess from planes</button></div>
       <div class="switch" id="locFollowRow"><span>Follow me<small>keeps the radar centred on you as you walk around (while the app is open)</small></span><button class="tog" data-a="locFollow" aria-label="Follow me"></button></div>
+      <div class="switch"><span>Find me by Wi-Fi<small id="wifiLoc"></small></span><button class="tog" data-a="stog" data-k="wifi_loc" aria-label="Find me by Wi-Fi"></button></div>
+      <details class="small"><summary>How that works, and the Google key</summary>
+        <div style="margin:6px 0">The Pi sends the addresses of the Wi-Fi routers around you (not their names) to beacondb.net, which knows where many of them are. It needs internet, so it doesn't work while the Pi is its own hotspot. A Google Geolocation key finds more places; it stays on the Pi and is never shown again.</div>
+        <div class="row"><input id="gKey" type="password" placeholder="Google key (optional)" style="flex:1" autocomplete="off"><button data-a="gkey" style="flex:0 0 auto">Save</button></div></details>
       <div class="row"><input id="locText" placeholder="40.7128, -74.0060 or a maps link" style="flex:1" autocomplete="off"><button data-a="locSet" style="flex:0 0 auto">Set</button></div>
       <div class="row"><label>Top is</label><div class="seg"><button data-a="sset" data-k="radar_turn" data-v="1">Where I look</button><button data-a="sset" data-k="radar_turn" data-v="0">North</button></div></div>
       <div class="row"><label>Range</label><div class="seg"><button data-a="sset" data-k="radar_km" data-v="10">10 km</button><button data-a="sset" data-k="radar_km" data-v="25">25</button><button data-a="sset" data-k="radar_km" data-v="50">50</button><button data-a="sset" data-k="radar_km" data-v="100">100</button></div></div>
@@ -398,6 +419,8 @@
   <button data-tab="more"><svg viewBox="0 0 24 24"><ellipse class="f" cx="12" cy="16" rx="4.8" ry="4"/><ellipse class="f" cx="5.6" cy="10.6" rx="2" ry="2.6"/><ellipse class="f" cx="18.4" cy="10.6" rx="2" ry="2.6"/><ellipse class="f" cx="9.2" cy="6.4" rx="1.9" ry="2.5"/><ellipse class="f" cx="14.8" cy="6.4" rx="1.9" ry="2.5"/></svg>More</button>
 </div></nav>
 
+<script src="/app/sliders.js"></script>
+<script src="/app/pigames.js"></script>
 <script>
 "use strict";
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -405,6 +428,9 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":
 let S = {}, faces = [], media = {library:[], head:{clips:[], builtins:[]}}, sdr = null, upd = null, online = false;
 let looks = [], shuf = {every:0, faces:[]}, shufPicking = false, pi = null;
 let fit = localStorage.getItem("fit") || "fit", ledSide = "both", favSlot = -1, tab = localStorage.getItem("tab") || "face";
+// the iPhone app shows single tabs of this page in its own screens: /app/?embed=radio
+const EMBED = new URLSearchParams(location.search).get("embed");
+if (EMBED) { tab = EMBED; document.documentElement.classList.add("embed"); }
 let oledOn = localStorage.getItem("oled") !== "0";
 const MODES = ["off","pride","solid","breathe","audio"];
 const HUES = [0,20,30,40,50,60,80,120,140,160,180,195,210,225,240,260,275,290,310,330,360];
@@ -505,7 +531,7 @@ const A = {
   boop: () => { S.boop = !S.boop; renderStatus(); return cmd({cmd:"boop", on: S.boop}); },
   imu: () => { const on = S.imu !== "on"; S.imu = on ? "on" : "off"; renderStatus(); return cmd({cmd:"imu", on}); },
   recenter: () => cmd({cmd:"imu", recenter:true}).then(j => j._ok && toast("Looking straight ahead is now centre")),
-  game: v => cmd({cmd:"game", name:v}),
+  game: v => cmd({cmd:"game", name:v}).then(j => { if (j._ok) PiPad.head(v, () => cmd({cmd:"game", stop:true})); return j; }),
   gstop: () => cmd({cmd:"game", stop:true}),
   btn: v => api("/api/cmd", {cmd:"button", b:v}, {key:false}),     // every press counts (games, menus)
   side: v => { ledSide = v; renderStatus(); },
@@ -566,6 +592,8 @@ const A = {
   locClear: () => api("/api/sdr", {lat: null, lon: null}).then(gotSdr),
   sset: (v, b) => { const k = b.dataset.k, val = SBOOL.includes(k) ? v === "1" : SNUM.includes(k) ? +v : v;
     if (sdr) { sdr.conf[k] = val; renderSdr(); } return api("/api/sdr", {[k]: val}).then(gotSdr); },
+  pgclear: () => api("/api/sdr", {action:"clear_messages"}).then(j => { pagerMsgs = []; renderPagers(); return gotSdr(j); }),
+  gkey: () => { const k = $("#gKey").value.trim(); $("#gKey").value = ""; return api("/api/sdr", {google_key: k}).then(j => { gotSdr(j); toast(j && j.google_key ? "Key saved" : "No key: using BeaconDB"); }); },
   stog: (v, b) => { if (!sdr) return; const k = b.dataset.k, val = !sdr.conf[k];
     if (k === "bias_tee" && val && !confirm("Turn on the bias tee? Only with an LNA or active antenna: it puts 4.5 V on the antenna socket.")) return;
     sdr.conf[k] = val; renderSdr(); return api("/api/sdr", {[k]: val}).then(gotSdr); },
@@ -608,7 +636,7 @@ const A = {
 
 // ───────── rendering ─────────
 function showTab(t) {
-  tab = t; localStorage.setItem("tab", t);
+  tab = t; if (!EMBED) localStorage.setItem("tab", t);
   $$(".view").forEach(v => v.classList.toggle("on", v.id === "v-" + t));
   $$("[data-tab]").forEach(b => b.classList.toggle("on", b.dataset.tab === t));
   window.scrollTo(0, 0);
@@ -643,7 +671,7 @@ function renderStatus() {
   $("#helloSub").textContent = online ? (s.faceName ? `wearing ${s.faceName}` : "the Pi is up, waiting for the head") : "connecting to your head…";
   if (!shufPicking) $$("#faces button").forEach(b => b.classList.toggle("sel", +b.dataset.v === s.face));
   (s.fav || []).forEach((f, k) => { const b = $(`[data-a=fav][data-v="${k}"]`); if (b) { b.textContent = faces[f] || `#${f + 1}`; b.classList.toggle("sel", f === s.face); } });
-  const setR = (id, v) => { const el = $(id); if (v !== undefined && Date.now() - (el._drag || 0) > 1500) el.value = v; };
+  const setR = (id, v) => { const el = $(id); if (v !== undefined && !ppDragging(el)) el.value = v; };
   setR("#bright", s.bright); setR("#fan", s.fan); setR("#ledBright", s.ledBright);
   $("#brightV").textContent = pct($("#bright").value);
   $("#ledBrightV").textContent = pct($("#ledBright").value);
@@ -661,7 +689,8 @@ function renderStatus() {
   $$(".layoutOld").forEach(el => el.classList.toggle("hidden", !(s.fw && s.layout === undefined)));
   drawPanels(lay);
   $("#gameInfo").textContent = s.game ? `${s.game}: score ${s.score}${s.gameOver ? " · game over (OK = again)" : ""}` : "Not playing";
-  $$("[data-a=game]").forEach(b => b.classList.toggle("sel", b.dataset.v === s.game));
+  $$("[data-a=game]").forEach(b => b.classList.toggle("sel", b.dataset.v === String(s.game || "").toLowerCase()));
+  PiPad.headStatus(s);
   if (s.uptime !== undefined) $("#sysInfo").textContent = `Firmware ${s.fw} · up ${Math.floor(s.uptime / 3600)}h${String(Math.floor(s.uptime / 60) % 60).padStart(2, "0")}m · RAM ${(s.ram / 1024).toFixed(1)} KB free` + (s.card ? " · SD card" : "");
   paintBusy();
 }
@@ -801,14 +830,24 @@ function parseLoc(t) {
 function ago(t) { const s = Math.max(0, Date.now() / 1000 - t); return s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`; }
 function renderLoc() {
   if (!sdr) return;
-  const c = sdr.conf, src = {iphone: "from this iPhone", browser: "from a browser", typed: "typed in"}[c.loc_src] || "set";
+  const c = sdr.conf, src = {iphone: "from this iPhone", browser: "from a browser", typed: "typed in", wifi: "from Wi-Fi around you"}[c.loc_src] || "set";
   $("#locInfo").textContent = c.lat != null
     ? `${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} · ${src}${c.loc_acc ? ` (±${c.loc_acc} m)` : ""}${c.loc_t ? " · " + ago(c.loc_t) : ""}`
     : "Not set: the radar guesses from the planes it hears, which is rough. Tap Use this phone.";
+  const w = sdr.wifi;
+  $("#wifiLoc").textContent = !w ? "needs the Pi's Wi-Fi manager" : !c.wifi_loc ? "like phones do, when no phone is telling it" : w.busy ? "looking…" : w.note || "on";
+  $("#gKey").placeholder = sdr.google_key ? "Google key saved (type a new one, or save empty to remove)" : "Google key (optional)";
   $("[data-a=locFollow]").classList.toggle("sel", loc.follow);
 }
 if (loc.follow) setTimeout(() => askLocation("follow"), 1500);
 
+let pagerMsgs = [];
+function renderPagers() {
+  const pg = sdr && sdr.conf.audio === "pager" && sdr.conf.view !== "radar";
+  $("#pagerCard").classList.toggle("hidden", !pg && !pagerMsgs.length);
+  $("#pagerList").innerHTML = pagerMsgs.length ? pagerMsgs.map(m => `<div><small>${new Date(m.t * 1000).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit"})} · ${m.proto === "ALERT" ? "weather alert from" : esc(m.proto) + " " + m.baud} · ${esc(m.addr)}${m.proto === "ALERT" ? "" : " " + esc(m.func)}</small><span${m.proto === "ALERT" ? ' class="al"' : ""}>${esc(m.text) || "(just a beep)"}</span></div>`).join("")
+    : `<div>${sdr && sdr.running ? "Listening. Messages show up here as they come in." : "Press Start and tune to a pager channel."}</div>`;
+}
 function gotSdr(j) { if (j && j.conf) { sdr = j; renderSdr(); } return j; }
 function fmtMHz(f) { return (f / 1e6).toFixed(f % 1000 ? 4 : 3); }
 function renderSdr() {
@@ -819,24 +858,25 @@ function renderSdr() {
   $("#sdrState").textContent = sdr.running ? (sdr.source === "demo" ? "demo" : sdr.source || "on") : "off";
   $("#sdrState").className = "pill" + (sdr.running ? (sdr.source === "demo" ? " pur" : " on") : "") + (sdr.error ? " bad" : "");
   $("#sdrDongle").textContent = sdr.dongle ? sdr.dongle : "RTL-SDR on the Pi";
+  const r = sdr.rds && c.audio === "wfm" ? [sdr.rds.ps, sdr.rds.rt].filter(Boolean).join(": ") : "";
   $("#sdrSub").textContent = sdr.error || (sdr.running
-    ? `${(sdr.rate / 1000).toFixed(0)} kHz wide` + (sdr.hf_direct ? " · HF direct" : "") + (sdr.squelched ? " · squelched" : "") + (sdr.dropped ? ` · ${sdr.dropped} blocks dropped` : "")
+    ? (r ? r + " · " : "") + `${(sdr.rate / 1000).toFixed(0)} kHz wide` + (sdr.hf_direct ? " · HF direct" : "") + (sdr.squelched ? " · squelched" : "") + (sdr.dropped ? ` · ${sdr.dropped} blocks dropped` : "")
     : "Plug an RTL-SDR into the Pi, or it shows demo signals.");
   if (document.activeElement !== $("#sdrMhz")) $("#sdrMhz").value = fmtMHz(c.freq);
   $$("[data-a=sset]").forEach(b => { const k = b.dataset.k, v = c[k];
     b.classList.toggle("sel", SBOOL.includes(k) ? (b.dataset.v === "1") === !!v : SNUM.includes(k) ? +b.dataset.v === +v : b.dataset.v === v); });
-  renderLoc();
+  renderLoc(); renderPagers();
   $$("[data-a=stog]").forEach(b => b.classList.toggle("sel", !!c[b.dataset.k]));
   const auto = c.gain === "auto", gains = sdr.gains || [];
   $$("[data-a=gainauto]").forEach(b => b.classList.toggle("sel", (b.dataset.v === "1") === auto));
   const gi = $("#gain"); gi.max = Math.max(0, gains.length - 1); gi.disabled = auto;
-  if (!auto && Date.now() - (gi._drag || 0) > 1500) { let best = 0; gains.forEach((g, i) => { if (Math.abs(g - c.gain) < Math.abs(gains[best] - c.gain)) best = i; }); gi.value = best; }
+  if (!auto && !ppDragging(gi)) { let best = 0; gains.forEach((g, i) => { if (Math.abs(g - c.gain) < Math.abs(gains[best] - c.gain)) best = i; }); gi.value = best; }
   $("#gainV").textContent = auto ? "auto" : `${(gains[+gi.value] ?? c.gain)} dB`;
-  const sq = $("#squelch"); if (Date.now() - (sq._drag || 0) > 1500) sq.value = c.squelch || 0;
+  const sq = $("#squelch"); if (!ppDragging(sq)) sq.value = c.squelch || 0;
   $("#squelchV").textContent = +sq.value ? `${sq.value} dB` : "open";
   $("#ppmV").textContent = (c.ppm > 0 ? "+" : "") + (c.ppm || 0);
   const rr = $("#sdrRange"), sp = $("#sdrSpeed");
-  if (Date.now() - (rr._drag || 0) > 1500) rr.value = c.range; if (Date.now() - (sp._drag || 0) > 1500) sp.value = c.speed;
+  if (!ppDragging(rr)) rr.value = c.range; if (!ppDragging(sp)) sp.value = c.speed;
   $("#sdrRangeV").textContent = rr.value + " dB"; $("#sdrSpeedV").textContent = sp.value + "/s";
   const p = $("#sdrPresets");
   if (!p.children.length && sdr.presets) p.innerHTML = sdr.presets.map((x, i) => `<button class="chip" data-a="preset" data-v="${i}">${esc(x.name)}</button>`).join("");
@@ -852,7 +892,10 @@ function renderSdr() {
   $("#listenBtn").classList.toggle("sel", !!audio);
   paintBusy();
 }
-async function loadSdr() { gotSdr(await api("/api/sdr", undefined, {quiet: true, key: "sdr-get"})); }
+async function loadSdr() {
+  gotSdr(await api("/api/sdr", undefined, {quiet: true, key: "sdr-get"}));
+  if (sdr && sdr.messages !== undefined) { const j = await api("/api/sdr/messages", undefined, {quiet: true, key: "sdr-msg"}); if (j && j.messages) { pagerMsgs = j.messages; renderPagers(); } }
+}
 slider($("#gain"), v => { if (!sdr || sdr.conf.gain === "auto") return Promise.resolve(); const g = sdr.gains[v]; sdr.conf.gain = g; return api("/api/sdr", {gain:g}, {key:"sdr-gain"}).then(gotSdr); },
   () => { if (sdr) $("#gainV").textContent = `${sdr.gains[+$("#gain").value]} dB`; });
 slider($("#squelch"), v => api("/api/sdr", {squelch:v}, {key:"sdr-sq"}).then(gotSdr), () => $("#squelchV").textContent = +$("#squelch").value ? `${$("#squelch").value} dB` : "open");
@@ -900,6 +943,7 @@ $("#wf").addEventListener("pointerdown", e => {
 // audio: raw 16-bit 25 kHz PCM, scheduled with Web Audio behind a small cushion so network hiccups don't click
 let audio = null;
 async function startAudio() {
+  try { if (navigator.audioSession) navigator.audioSession.type = "playback"; } catch (e) {}    // iOS: heard with the ring switch on silent too
   const Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx) return toast("This browser can't play audio");
   const ctx = new Ctx(), gain = ctx.createGain(), ctrl = new AbortController();
   gain.gain.value = +$("#vol").value / 100; gain.connect(ctx.destination);
@@ -1061,6 +1105,9 @@ function connect(now) {
     on("update", d => { upd = d; renderUpd(); });
     on("oled", d => { if (oledOn && tab === "face") drawOled(d); });
     on("sdr", d => { if (tab !== "radio") return; drawSdr(d.frame); if (sdr && d.planes != null) { sdr.planes = d.planes; renderSdr(); } });
+    on("pager", d => { pagerMsgs.unshift(d); pagerMsgs.length = Math.min(200, pagerMsgs.length); if (tab === "radio") renderPagers(); if (d.proto === "ALERT") toast("Weather radio: " + d.text); });
+    on("sdrrds", d => { if (sdr) { sdr.rds = d; if (tab === "radio") renderSdr(); } });
+    on("sdrloc", d => { if (sdr) { sdr.wifi = d.wifi; Object.assign(sdr.conf, d.conf); if (tab === "radio") renderLoc(); } });
     on("sdrrow", d => { if (tab === "radio" && !document.hidden) drawRow(d); });
     es.onerror = () => { setOnline(false, "Lost the head, reconnecting…"); es.close(); es = null; retryT = setTimeout(connect, 2500); };
   });

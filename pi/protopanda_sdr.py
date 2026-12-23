@@ -39,8 +39,12 @@ import subprocess
 import tempfile
 import threading
 import time
+from collections import deque
 
 import numpy as np
+
+from radio_decoders import PagerDecoder, RdsDecoder, SameDecoder
+from wifi_location import WifiLocation
 
 W, H = 64, 32
 CONF_PATH = "/etc/protopanda-sdr.json"
@@ -57,15 +61,26 @@ PRESETS = [
     ("FM radio", 101_100_000, "wfm"),
     ("Airband", 121_500_000, "am"),
     ("NOAA weather", 162_550_000, "nfm"),
+    ("Marine 16", 156_800_000, "nfm"),
     ("2 m ham", 146_520_000, "nfm"),
+    ("Space station", 145_800_000, "nfm"),
+    ("Ham pagers (DAPNET)", 439_987_500, "pager"),
     ("433 MHz ISM", 433_920_000, "nfm"),
     ("PMR446", 446_006_250, "nfm"),
+    ("CB 19", 27_185_000, "am"),
+    ("20 m ham", 14_250_000, "usb"),
+    ("40 m ham", 7_200_000, "lsb"),
+    ("Shortwave", 9_600_000, "am"),
     ("ADS-B planes", 1_090_000_000, "adsb"),
 ]
 
+MODES = ("wfm", "nfm", "am", "usb", "lsb", "cw", "pager")     # everything that makes sound; "pager" also reads the text
+CW_TONE = 700                  # Hz: Morse is received this far off, so it is heard as this tone
+WEATHER = (162_390_000, 162_560_000)     # US/Canada weather radio: alerts are read while tuned here
+
 DEFAULTS = {
     "freq": 101_100_000,
-    "audio": "wfm",          # wfm / nfm / am / off
+    "audio": "wfm",          # wfm / nfm / am / usb / lsb / cw / pager / off
     "view": "both",          # waterfall / spectrum / both / radar
     "theme": "turbo",        # turbo / fire / ice / mono
     "gain": "auto",          # "auto" (tuner AGC) or dB, snapped to the dongle's own gain steps
@@ -84,6 +99,9 @@ DEFAULTS = {
     "radar_turn": True,      # planes radar turns with the head (MPU6050 heading from the ESP)
     "radar_info": True,      # radar on the left panel, details of the nearest planes on the right
                              # (head firmware pp-20261213a and later; older firmware shows the radar on both)
+    "pager_panel": False,    # show the last pager message on the right panel (off: they can be private)
+    "wifi_loc": False,       # find the position from the Wi-Fi networks around (wifi_location.py)
+    "google_key": "",        # optional, for that; never sent back to the page
     "north": 0.0,            # degrees added to the ESP heading so 0 = north (set with "I'm facing north"), gyro only
     "mag_trim": 0.0,         # degrees added to the compass heading (MPU9250): magnetic declination + mounting,
                              # also set with "I'm facing north" while the compass is calibrated
@@ -193,13 +211,25 @@ class Demod:
         self.prev = np.complex64(0)
         self.dec1 = 5                                  # 250k -> 50k
         self.dec2 = 2                                  # 50k  -> 25k
-        bw = {"wfm": 100_000, "nfm": 8_000, "am": 5_000}.get(mode, 8_000)
-        self.taps_rf = lowpass_taps(bw, RATE_AUDIO, 63 if mode == "wfm" else 127)
-        self.taps_af = lowpass_taps(11_000 if mode == "wfm" else 4_000, 50_000, 63)
-        self.tail_rf = np.zeros(len(self.taps_rf) - 1, np.complex64)
+        bw = {"nfm": 8_000, "am": 5_000, "usb": 5_000, "lsb": 5_000, "cw": 5_000}.get(mode, 8_000)
+        self.fm = FmMultiplex() if mode == "wfm" else None
+        self.mpx = None                        # everything the FM station sends, at 250 kHz, for RDS
+        # wfm: the sound part of the demodulated station; else: the channel, before demodulation
+        self.taps_rf = lowpass_taps(15_000 if mode == "wfm" else bw, RATE_AUDIO, 127)
+        self.taps_af = lowpass_taps(11_000 if mode in ("wfm", "pager") else 4_000, 50_000, 63)
+        self.ssb = None
+        if mode in ("usb", "lsb", "cw"):       # one side only: a low-pass moved up (or down) in frequency
+            mid, half = {"usb": (1500, 1250), "lsb": (-1500, 1250), "cw": (CW_TONE, 250)}[mode]
+            m = np.arange(255) - 127
+            self.ssb = (lowpass_taps(half, 50_000, 255) * np.exp(2j * np.pi * mid / 50_000 * m)).astype(np.complex64)
+            self.tail_ssb = np.zeros(254, np.complex64)
+        self.sound = np.zeros(0, np.float32)   # the last block of sound as numbers, for the weather alerts
+        self.data = np.zeros(0, np.float32)    # and unfiltered at 25 kHz ("pager")
+        self.tail_rf = np.zeros(len(self.taps_rf) - 1, np.float32 if mode == "wfm" else np.complex64)
         self.tail_af = np.zeros(len(self.taps_af) - 1, np.float32)
-        self.deemph = 0.0
-        self.alpha = 1 - math.exp(-1 / (50_000 * 75e-6))   # 75 us de-emphasis (Americas)
+        k = math.exp(-1 / (50_000 * 75e-6))                # 75 us de-emphasis (Americas)
+        self.taps_de = ((1 - k) * k ** np.arange(48)).astype(np.float32)
+        self.tail_de = np.zeros(47, np.float32)
         self.agc = 0.1
         self.dc = 0.0
 
@@ -210,22 +240,33 @@ class Demod:
         return y, buf[-(len(taps) - 1):]
 
     def process(self, iq):
+        if self.fm:
+            # A station is about 200 kHz wide: demodulate first, then make it narrower. The other way
+            # round it folds over itself and sounds jumbled.
+            self.mpx = self.fm.process(iq).astype(np.float32)
+            a, self.tail_rf = self._fir(self.mpx, self.taps_rf, self.tail_rf, self.dec1)
+            a, self.tail_de = self._fir(a, self.taps_de, self.tail_de, 1)
+            a = a * 0.45                                   # full deviation just under full volume
+            y, self.tail_af = self._fir(a, self.taps_af, self.tail_af, self.dec2)
+            self.sound = y
+            return (np.clip(y, -1, 1) * 30000).astype("<i2").tobytes()
         x, self.tail_rf = self._fir(iq.astype(np.complex64), self.taps_rf, self.tail_rf, self.dec1)
-        if self.mode in ("wfm", "nfm"):
+        if self.mode in ("nfm", "pager"):
             d = np.concatenate([[self.prev], x])
             self.prev = x[-1]
             a = np.angle(d[1:] * np.conj(d[:-1])).astype(np.float32)
-            if self.mode == "wfm":            # de-emphasis, one pole
-                out = np.empty_like(a)
-                y = self.deemph
-                k = self.alpha
-                for i in range(len(a)):        # 10k samples per block: fast enough
-                    y += k * (a[i] - y)
-                    out[i] = y
-                self.deemph = y
-                a = out * 1.5
+            if self.mode == "pager":
+                n = len(a) // 2
+                self.data = (a[0:2 * n:2] + a[1:2 * n:2]).astype(np.float32)
+                a = a * 1.2
             else:
                 a = a * 3.0
+        elif self.ssb is not None:
+            z, self.tail_ssb = self._fir(x, self.ssb, self.tail_ssb, 1)
+            a = z.real.astype(np.float32)
+            peak = max(1e-4, float(np.abs(a).max()))
+            self.agc = peak if peak > self.agc else 0.97 * self.agc + 0.03 * peak     # up at once, down slowly
+            a = a / self.agc * 0.6
         else:                                   # AM: envelope, remove DC, AGC
             env = np.abs(x).astype(np.float32)
             self.dc = 0.95 * self.dc + 0.05 * float(env.mean())
@@ -233,7 +274,20 @@ class Demod:
             self.agc = 0.9 * self.agc + 0.1 * max(1e-4, float(np.abs(a).max()))
             a = a / self.agc * 0.5
         y, self.tail_af = self._fir(a, self.taps_af, self.tail_af, self.dec2)
+        self.sound = y
         return (np.clip(y, -1, 1) * 30000).astype("<i2").tobytes()
+
+
+class FmMultiplex:
+    """Everything an FM station sends (sound, pilot, RDS): plain FM demodulation of the full 250 kHz."""
+
+    def __init__(self):
+        self.prev = np.complex64(1)
+
+    def process(self, iq):
+        d = np.concatenate([[self.prev], iq])
+        self.prev = iq[-1]
+        return np.angle(d[1:] * np.conj(d[:-1]))
 
 
 class Spectrum:
@@ -579,12 +633,15 @@ class Adsb:
 # ───────────────────────── service ─────────────────────────
 
 LIVE_KEYS = {"lat", "lon", "loc_src", "loc_t", "loc_acc", "bookmarks", "squelch", "radar_km",
-             "radar_turn", "north", "mag_trim", "radar_info"}
+             "radar_turn", "north", "mag_trim", "radar_info", "pager_panel", "wifi_loc", "google_key"}
 
 
 class SdrService:
-    def __init__(self, bridge=None, conf_path=CONF_PATH):
+    def __init__(self, bridge=None, conf_path=CONF_PATH, wifi_scan=None):
         self.bridge = bridge
+        self.messages = deque(maxlen=200)        # pager texts and weather alerts; only in memory
+        self.rds = None                          # {"ps": station name, "rt": text}
+        self.alert = None                        # (until, text): a weather alert, shown on the right panel
         self.conf_path = conf_path
         self.conf = dict(DEFAULTS)
         self._load()
@@ -615,6 +672,9 @@ class SdrService:
         self.gains = list(DemoSource.gains)     # the last dongle's gain steps, kept for the page while stopped
         self.dongle = None
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.wifi = WifiLocation(self, wifi_scan) if wifi_scan else None
+        if self.wifi:
+            self.wifi.kick()
 
     # ── settings ──
     def _load(self):
@@ -629,8 +689,9 @@ class SdrService:
 
     def _save(self):
         try:
-            with open(self.conf_path, "w") as f:
+            with open(self.conf_path, "w", opener=lambda p, fl: os.open(p, fl, 0o600)) as f:
                 json.dump(self.conf, f)
+            os.chmod(self.conf_path, 0o600)          # position and key: nobody else's business
         except OSError:
             pass
 
@@ -641,7 +702,10 @@ class SdrService:
             print(line, flush=True)
 
     def state(self):
-        return {"running": self.running, "error": self.error, "conf": self.conf, "rate": self.rate,
+        conf = {k: v for k, v in self.conf.items() if k != "google_key"}
+        return {"running": self.running, "error": self.error, "conf": conf, "rate": self.rate,
+                "google_key": bool(self.conf.get("google_key")), "wifi": self.wifi.info() if self.wifi else None,
+                "rds": self.rds if self.running else None, "messages": len(self.messages), "modes": MODES,
                 "usb": self.speed, "source": self.source.name if self.source else None,
                 "level": round(self.level_db, 1), "planes": self.planes_n,
                 "presets": [{"name": n, "freq": f, "audio": a} for n, f, a in PRESETS],
@@ -698,16 +762,29 @@ class SdrService:
             allowed["ppm"] = int(min(200, max(-200, int(allowed["ppm"] or 0))))
         if "squelch" in allowed:
             allowed["squelch"] = int(min(60, max(0, int(allowed["squelch"] or 0))))
-        for k in ("agc", "bias_tee", "hf", "panels", "radar_turn"):
+        for k in ("agc", "bias_tee", "hf", "panels", "radar_turn", "radar_info", "pager_panel", "wifi_loc"):
             if k in allowed:
                 allowed[k] = bool(allowed[k])
+        for k, choices in (("audio", MODES + ("adsb", "off")), ("view", ("waterfall", "spectrum", "both", "radar")),
+                           ("theme", ("turbo", "fire", "ice", "mono")), ("source", ("auto", "rtl", "demo"))):
+            if k in allowed and allowed[k] not in choices:
+                del allowed[k]
+        for k, lo, hi in (("range", 10, 90), ("speed", 1, 30), ("radar_km", 1, 500), ("north", -360, 360), ("mag_trim", -360, 360)):
+            if k in allowed:
+                try:
+                    allowed[k] = type(DEFAULTS[k])(min(hi, max(lo, float(allowed[k]))))
+                except (TypeError, ValueError):
+                    del allowed[k]
+        if "google_key" in allowed:
+            key = str(allowed["google_key"] or "").strip()
+            allowed["google_key"] = key if all(ch.isalnum() or ch in "-_" for ch in key) and len(key) <= 100 else ""
         if "bookmarks" in allowed:
             marks = []
             for b in allowed["bookmarks"] if isinstance(allowed["bookmarks"], list) else []:
                 try:
                     marks.append({"name": str(b.get("name") or "")[:24] or f"{int(b['freq']) / 1e6:.3f}",
                                   "freq": int(min(1_766_000_000, max(500_000, int(b["freq"])))),
-                                  "audio": b.get("audio") if b.get("audio") in ("wfm", "nfm", "am") else "nfm"})
+                                  "audio": b.get("audio") if b.get("audio") in MODES else "nfm"})
                 except (KeyError, TypeError, ValueError, AttributeError):
                     continue
             allowed["bookmarks"] = marks[:40]
@@ -740,6 +817,8 @@ class SdrService:
         # would drop the sound and restart the plane decoder every time the phone sends a position.
         if set(allowed) - LIVE_KEYS:
             self.changed.set()
+        if self.wifi and ({"wifi_loc", "google_key"} & set(allowed) or ("lat" in allowed and allowed["lat"] is None)):
+            self.wifi.kick(now=True)
         return self.state()
 
     # ── scanner ──
@@ -747,15 +826,15 @@ class SdrService:
         if which == "bookmarks" and self.conf.get("bookmarks"):
             items = [(b["name"], b["freq"], b.get("audio") or self.conf["audio"]) for b in self.conf["bookmarks"]]
         else:
-            items = [(n, f, a) for n, f, a in PRESETS if a != "adsb"]
+            items = [(n, f, a) for n, f, a in PRESETS if a not in ("adsb", "pager") and f > 24_000_000]
         if not items:
             return
-        modes = [a if a in ("wfm", "nfm", "am") else "nfm" for _, _, a in items]
+        modes = [a if a in MODES else "nfm" for _, _, a in items]
         self.scan = {"freqs": [f for _, f, _ in items], "names": [n for n, _, _ in items], "modes": modes,
                      "i": 0, "hold": 0.0, "settle": 0.0, "moved": True}
         if self.conf.get("view") == "radar":
             self.conf["view"] = "both"
-        if self.conf.get("audio") not in ("wfm", "nfm", "am"):
+        if self.conf.get("audio") not in MODES:
             self.conf["audio"] = modes[0]              # off the planes decoder, back to sound
         self.changed.set()
         self.start()
@@ -831,17 +910,23 @@ class SdrService:
     def _run_spectrum(self):
         src = self.source
         c = self.conf
-        audio = c["audio"] in ("wfm", "nfm", "am") and self.audio_clients
+        mode = self.scan["modes"][self.scan["i"]] if self.scan else c["audio"]
+        listening = c["audio"] in MODES and bool(self.audio_clients)
+        weather = mode == "nfm" and not self.scan and WEATHER[0] <= c["freq"] <= WEATHER[1]
+        audio = listening or weather or (mode == "pager" and not self.scan)     # those two are read without a listener too
         hs = self.speed is not None and self.speed >= 480
         self.rate = RATE_AUDIO if (audio or not hs or self.scan) else RATE_HIGH_SPEED
         if not hs and src.name == "rtl":
             self.rate = RATE_FULL_SPEED
         src.set_rate(self.rate)
         src.configure(c)
-        src.set_freq(self.scan["freqs"][self.scan["i"]] if self.scan else c["freq"])
+        self._tune(src, self.scan["freqs"][self.scan["i"]] if self.scan else c["freq"], mode)
         src.set_gain(c["gain"])
-        mode = self.scan["modes"][self.scan["i"]] if self.scan else c["audio"]
         demod = Demod(mode) if audio else None
+        pagers = PagerDecoder(AUDIO_OUT) if mode == "pager" and not self.scan else None
+        same = SameDecoder(AUDIO_OUT) if weather else None
+        rds = (FmMultiplex(), RdsDecoder(self.rate)) if mode == "wfm" and not self.scan and self.rate == RATE_AUDIO else None
+        self.rds = None
         block = self.rate // 20                     # 50 ms of samples
         lut = theme_lut(c["theme"])
         row_every = 1.0 / max(1, min(30, int(c["speed"])))
@@ -867,8 +952,19 @@ class SdrService:
                 if demod is not None:
                     pcm = demod.process(iq)
                     self._push_audio(silence[:len(pcm)] if (self.squelched or (self.scan and now < self.scan["settle"])) else pcm)
-                    if not self.audio_clients:
+                    if pagers:
+                        for m in pagers.feed(demod.data):
+                            self._message(m)
+                    if same:
+                        for m in same.feed(demod.sound):
+                            self._message(m)
+                    if listening and not self.audio_clients:
                         self.changed.set()           # nobody listening: back to the wide view
+                if rds and self.level_db > 12 and reader.q.qsize() < 3:       # only with time to spare
+                    if rds[1].feed(demod.mpx if demod is not None else rds[0].process(iq)):
+                        self.rds = {"ps": rds[1].ps, "rt": rds[1].rt_text}
+                        if self.bridge:
+                            self.bridge.publish("sdrrds", self.rds)
                 if self.scan and self._scan_step(src, reader, now, sq):
                     if demod is not None and demod.mode != self.scan["modes"][self.scan["i"]]:
                         demod = Demod(self.scan["modes"][self.scan["i"]])    # each channel in its own sound mode
@@ -883,12 +979,58 @@ class SdrService:
                     self.water[0] = norm
                 self.peaks = np.maximum(self.peaks - 0.02, norm)
                 self.frame = self._render(norm, lut)
-                self.info_frame = self._render_tuner() if c.get("radar_info", True) else None
+                self.info_frame = self._right_panel() if c.get("radar_info", True) else None
                 self._output(cols, norm, floor)
                 self.info_frame = None
                 self._page_row(db, floor - 3, top)
         finally:
             reader.close()
+
+    def _tune(self, src, freq, mode):
+        src.set_freq(freq - CW_TONE if mode == "cw" else freq)
+
+    def _message(self, m):
+        """A pager text or weather alert: into the list, out to the pages."""
+        self.messages.appendleft(m)
+        if m["proto"] == "ALERT":
+            self.alert = (time.time() + (20 if m.get("test") else 120), m["text"])
+        if self.bridge:
+            self.bridge.publish("pager", m)
+
+    def _right_panel(self):
+        now = time.time()
+        if self.alert and now < self.alert[0]:
+            blink = (255, 60, 40) if int(now * 2) % 2 else (255, 190, 0)
+            return self._render_text("WEATHER ALERT", self.alert[1], blink)
+        if self.conf.get("audio") == "pager" and self.conf.get("pager_panel") and self.messages:
+            m = self.messages[0]
+            return self._render_text(f"{m['proto']} {m['addr']}", m["text"] or "(BEEP)", (200, 150, 255))
+        return self._render_tuner()
+
+    @staticmethod
+    def _render_text(title, text, color):
+        """A heading and up to four lines; longer texts turn the page every 3 s."""
+        img = np.zeros((H, W, 3), np.uint8)
+        draw_text(img, 0, 0, title.upper()[:16], color)
+        lines, line = [], ""
+        for word in "".join(ch if ch in FONT else " " for ch in text.upper()).split():
+            while len(word) > 16:
+                if line:
+                    lines.append(line)
+                    line = ""
+                lines.append(word[:16])
+                word = word[16:]
+            if line and len(line) + 1 + len(word) > 16:
+                lines.append(line)
+                line = word
+            else:
+                line = f"{line} {word}".strip()
+        lines.append(line)
+        pages = -(-len(lines) // 4)
+        first = int(time.time() / 3) % pages * 4
+        for k, l in enumerate(lines[first:first + 4]):
+            draw_text(img, 0, 7 + 6 * k, l, (230, 230, 230))
+        return img
 
     def _scan_step(self, src, reader, now, sq):
         """One block of scanning. Returns True while settling after a hop (the block is skipped)."""
@@ -901,7 +1043,7 @@ class SdrService:
             sc["hold"] = now + 2.5                    # signal: stay, and for 2.5 s after it goes quiet
         elif skip or now >= sc["hold"]:
             sc["i"] = (sc["i"] + 1) % len(sc["freqs"])
-            src.set_freq(sc["freqs"][sc["i"]])
+            self._tune(src, sc["freqs"][sc["i"]], sc["modes"][sc["i"]])
             reader.flush()
             self.spec.avg = None
             sc["settle"] = now + 0.12
@@ -1074,6 +1216,8 @@ class SdrService:
                 if abs(int(b.get("freq", 0)) - int(freq)) < 5000:
                     label = str(b.get("name") or "").upper()
                     break
+            if self.rds and self.rds["ps"]:
+                label = self.rds["ps"].upper()
         if self.squelched:
             label = "MUTED"
         if label:
@@ -1197,7 +1341,7 @@ class SdrService:
             lv = min(100, len(planes) * 10)
         else:
             mhz = c["freq"] / 1e6
-            mode = {"wfm": "FM", "nfm": "NFM", "am": "AM"}.get(c["audio"], "")
+            mode = "FM" if c["audio"] == "wfm" else c["audio"].upper() if c["audio"] in MODES else ""
             l1 = f"{mhz:.3f}".rstrip("0").rstrip(".") + " MHz"
             l2 = f"{mode} +{max(0, self.level_db):.0f}dB".strip()
             small = bins(norm, 32) if norm is not None else np.zeros(32)
@@ -1217,6 +1361,9 @@ class SdrService:
         """Returns True if the path was ours."""
         if path == "/api/sdr" and method == "GET":
             h._send(200, self.state())
+            return True
+        if path == "/api/sdr/messages" and method == "GET":
+            h._send(200, {"messages": list(self.messages)})
             return True
         if path == "/api/sdr" and method == "POST":
             try:
@@ -1259,6 +1406,10 @@ class SdrService:
                 self.stop_scan()
             elif action == "scan_skip" and self.scan:
                 self.scan["skip"] = True
+            elif action == "clear_messages":
+                self.messages.clear()
+            elif action == "wifi_look" and self.wifi:
+                self.wifi.kick(now=True)
             h._send(200, self.state())
             return True
         if path == "/sdr/audio" and method == "GET":

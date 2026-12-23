@@ -116,9 +116,13 @@ final class PiGamesModel: ObservableObject {
         self.store = store
         let sender = PiPadSender(api: store.api)
         pad = sender
-        let controllers = GameControllers.shared
-        controllers.onMask = { [weak sender] mask in sender?.set(mask, from: .controller) }
-        controllers.start()
+        takeControllers()
+        GameControllers.shared.start()
+    }
+
+    /// Bluetooth controllers drive the Pi game (again), after the head's own games borrowed them.
+    func takeControllers() {
+        GameControllers.shared.onMask = { [weak pad] mask in pad?.set(mask, from: .controller) }
     }
 
     func systemName(_ id: String) -> String {

@@ -36,6 +36,7 @@ final class HeadBLE: NSObject, ObservableObject {
     private var inbox = Data()
     private var queue: [Data] = []
     private var lastAsk = Date.distantPast
+    private var asksLeft = 0
     private let savedKey = "blePeripheral"
 
     var connected: Bool { state == .connected && rx != nil }
@@ -48,6 +49,7 @@ final class HeadBLE: NSObject, ObservableObject {
     /// Call once at launch. Asks for Bluetooth permission the first time.
     func start() {
         guard enabled else { return }
+        if state == .connected { return }
         if central == nil {
             central = CBCentralManager(delegate: self, queue: .main,
                                        options: [CBCentralManagerOptionShowPowerAlertKey: false])
@@ -121,6 +123,11 @@ final class HeadBLE: NSObject, ObservableObject {
         if let s = UserDefaults.standard.string(forKey: savedKey), let id = UUID(uuidString: s),
            let known = c.retrievePeripherals(withIdentifiers: [id]).first {
             use(known)
+            // Not there? It may be a different head (or the board was replaced): look around as well.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+                guard let self = self, self.enabled, self.state == .connecting, c.state == .poweredOn else { return }
+                c.scanForPeripherals(withServices: [HeadBLE.service], options: nil)
+            }
             return
         }
         // Already connected by the system (another app)?
@@ -155,12 +162,17 @@ extension HeadBLE: CBCentralManagerDelegate {
 
     func centralManager(_ central: CBCentralManager, didDiscover peripheral: CBPeripheral,
                                     advertisementData: [String: Any], rssi RSSI: NSNumber) {
-        guard self.peripheral == nil else { return }
+        if let old = self.peripheral {
+            guard self.state == .connecting, old.identifier != peripheral.identifier else { return }
+            central.cancelPeripheralConnection(old)      // the saved head isn't here, this one is
+            self.peripheral = nil
+        }
         central.stopScan()
         self.use(peripheral)
     }
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
+        central.stopScan()
         UserDefaults.standard.set(peripheral.identifier.uuidString, forKey: self.savedKey)
         self.name = peripheral.name ?? self.name
         peripheral.discoverServices([HeadBLE.service])
@@ -175,6 +187,7 @@ extension HeadBLE: CBCentralManagerDelegate {
     }
 
     private func lost(_ central: CBCentralManager, _ p: CBPeripheral) {
+        guard p.identifier == peripheral?.identifier else { return }      // one we already let go of
         rx = nil; tx = nil; queue.removeAll(); inbox.removeAll()
         guard enabled, central.state == .poweredOn else { state = .off; return }
         // Reconnect: a pending connect has no timeout, so this finishes as soon as the head is back in range.
@@ -205,8 +218,23 @@ extension HeadBLE: CBPeripheralDelegate {
         if self.rx != nil {
             self.state = .connected
             self.lastAsk = .distantPast
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.refresh() }
+            self.asksLeft = 6
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.askUntilAnswered() }
         }
+    }
+
+    /// The first question can get lost while the link is still settling: ask again until faces arrive.
+    private func askUntilAnswered() {
+        guard connected, asksLeft > 0, faces.isEmpty || status.isEmpty else { return }
+        asksLeft -= 1
+        lastAsk = .distantPast
+        refresh()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in self?.askUntilAnswered() }
+    }
+
+    /// Replies are on: from here the head's answers reach us, so ask straight away.
+    func peripheral(_ peripheral: CBPeripheral, didUpdateNotificationStateFor characteristic: CBCharacteristic, error: Error?) {
+        if characteristic.isNotifying { lastAsk = .distantPast; refresh() }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didUpdateValueFor characteristic: CBCharacteristic, error: Error?) {

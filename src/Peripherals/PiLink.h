@@ -6,6 +6,8 @@
 //   {"cmd":"face","i":3}  / {"cmd":"face","name":"Happy"}
 //   {"cmd":"bright","v":150}              (10..255)
 //   {"cmd":"button","b":"up"}             up/down/left/right/ok/back, same as the remote
+//   {"cmd":"pad","m":20}                 everything held on the game pad (Games::PadBit), while a game is open;
+//                                        repeat at least once a second while held (silent: no reply)
 //   {"cmd":"led","side":"both","mode":"solid","hue":200,"bright":48}   side both/left/right, hue 0..359 or "white"
 //   {"cmd":"mic","on":true}
 //   {"cmd":"boop","on":true}
@@ -264,7 +266,7 @@ namespace PiLink
         inline bool Allowed(const char *cmd)
         {
             static const char *const ok[] = {"face", "faces", "status", "bright", "led", "fan", "mic", "boop",
-                                             "fav", "button", "game", "imu", "layout"};
+                                             "fav", "button", "game", "imu", "layout", "pad"};
             for (const char *c : ok)
                 if (!strcmp(cmd, c)) return true;
             return false;
@@ -378,7 +380,7 @@ namespace PiLink
             "\"led\":[{\"mode\":\"%s\",\"hue\":%u},{\"mode\":\"%s\",\"hue\":%u}],\"ledBright\":%u,\"ledLink\":%s,"
             "\"mic\":%s,\"micLevel\":%.2f,\"boop\":%s,\"booped\":%s,\"remote\":%s,\"fan\":%u,"
             "\"fav\":[%u,%u,%u,%u],\"game\":\"%s\",\"score\":%lu,\"gameOver\":%s,"
-            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s,\"colorOrder\":\"%s\",\"imu\":%s,\"layout\":\"%s\",\"io0\":%d}",
+            "\"fps\":%.1f,\"ram\":%u,\"uptime\":%lu,\"fw\":\"%s\",\"media\":\"%s\",\"mediaName\":\"%s\",\"card\":%s,\"colorOrder\":\"%s\",\"imu\":%s,\"layout\":\"%s\",\"phone\":%s,\"io0\":%d}",
             unsigned(Menu::GetFaceState()), name, unsigned(OledMenu::FaceCount()), unsigned(Menu::GetBrightness()),
             ModeKey(LedStrips::GetMode(0)), unsigned(LedStrips::GetHue(0)), ModeKey(LedStrips::GetMode(1)), unsigned(LedStrips::GetHue(1)),
             unsigned(LedStrips::GetBrightness()), OledMenu::ledLink ? "true" : "false",
@@ -393,6 +395,7 @@ namespace PiLink
             MediaService::ModeName(), mediaName, MediaService::OnCard() ? "true" : "false", gHub75ColorOrder.c_str(),
             !HeadMotion::found ? "null" : HeadMotion::enabled ? "\"on\"" : "\"off\"",
             OledMenu::panelsReadable ? "copy" : "mirror",
+            BleCmd::PhoneConnected() ? "true" : "false",   // the iPhone app's Bluetooth link
             digitalRead(0));   // BOOT pin: lets the Pi check its IO0 wire really pulls it low
         Send(n);
         lastStatusMs = millis();
@@ -480,6 +483,13 @@ namespace PiLink
         using A = BleRemote::Action;
 
         if (!strcmp(cmd, "sdr")) { OledMenu::SdrUpdate(doc["off"] | false, doc["l1"] | "", doc["l2"] | "", doc["s"] | "", doc["lv"] | 0); return; }
+        if (!strcmp(cmd, "pad"))
+        {
+            const bool playing = Games::Active();
+            if (!Games::Pad(uint16_t(doc["m"] | 0))) OledMenu::Go(OledMenu::Screen::Games, OledMenu::gameSel);
+            if (playing) OledMenu::lastInputMs = millis();
+            return;
+        }
         if (!strcmp(cmd, "status")) { SendStatus(); return; }
         if (!strcmp(cmd, "oled"))
         {
@@ -688,7 +698,7 @@ namespace PiLink
 #if SERIAL_DEBUG_ENABLED
         SerialDebug::lineHook = OnLine;
 #endif
-        Serial.printf("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\",\"media\":1,\"ota\":2,\"split\":1,\"bootMs\":%lu}\n", static_cast<unsigned long>(millis()));
+        Serial.printf("#PP {\"type\":\"hello\",\"fw\":\"" OLED_MENU_VERSION "\",\"media\":1,\"ota\":2,\"split\":1,\"delta\":1,\"pad\":1,\"bootMs\":%lu}\n", static_cast<unsigned long>(millis()));
     }
 
     // Call every loop: pushes a status line when something visible changed (at most 2x a second),
@@ -726,7 +736,7 @@ namespace PiLink
         const uint32_t now = millis();
         const uint32_t sig = (uint32_t(Menu::GetFaceState()) << 24) ^ (uint32_t(Menu::GetBrightness()) << 16) ^
                              (uint32_t(static_cast<uint8_t>(Games::Current())) << 12) ^ (Games::Score() << 2) ^
-                             (BleRemote::Connected() ? 1u : 0u) ^ (Games::IsOver() ? 2u : 0u) ^
+                             (BleRemote::Connected() ? 1u : 0u) ^ (BleCmd::PhoneConnected() ? 8u : 0u) ^ (Games::IsOver() ? 2u : 0u) ^
                              (uint32_t(static_cast<uint8_t>(LedStrips::GetMode(0))) << 8) ^ (uint32_t(LedStrips::GetHue(0)) << 4) ^
                              (uint32_t(static_cast<uint8_t>(MediaService::mode)) << 28) ^ uint32_t(MediaService::currentName[0]) << 20;
         if ((sig != lastSignature && now - lastStatusMs > 500) || now - lastStatusMs > 10000)

@@ -1725,9 +1725,9 @@ public:
         // Throttling to 5 Hz recovers frame rate on the main HUB75 output.
         static uint32_t sLastDisplayUpdateMs = 0;
         const uint32_t nowMs = millis();
-        const uint32_t displayIntervalMs = gDisplayIsRelayMc
+        const uint32_t displayIntervalMs = std::max<uint32_t>(displayFloorMs, gDisplayIsRelayMc
             ? std::max<uint32_t>(200, MENU_DISPLAY_INTERVAL_MS)
-            : MENU_DISPLAY_INTERVAL_MS;
+            : MENU_DISPLAY_INTERVAL_MS);
         // Wake for user input, never for continuously changing animation/audio.
         static bool sWasNear = false;
         if (didBegin && sProximityFresh)
@@ -2066,6 +2066,7 @@ public:
     }
 
     // Setters for the Proto Panda OLED menu.
+    static inline uint32_t displayFloorMs = 0;  // slower OLED redraws while a game or stream needs the time
     static inline void (*drawHook)(int dx, int dy) = nullptr;  // replaces the stock OLED screen when set
     static inline bool boopEnabled = true;
     static uint8_t GetFaceCount() { return faceCount; }

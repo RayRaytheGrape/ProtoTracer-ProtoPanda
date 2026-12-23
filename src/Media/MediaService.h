@@ -30,6 +30,7 @@ inline uint8_t packetKind = 0;
 inline uint32_t packetId = 0, packetSize = 0, packetOffset = 0;
 inline uint32_t lastRxMs = 0, lastStreamMs = 0, framesShown = 0;
 inline uint16_t chunkBytes = 20;
+inline uint32_t streamHash = 0;   // hash of the stream frame now in `front`; 0 = none, so no "only what changed" frame fits
 inline File upload, playback;
 inline uint32_t uploadSize = 0, uploadOffset = 0, uploadHash = 2166136261u, expectedHash = 0;
 inline uint32_t uploadTouched = 0;
@@ -258,7 +259,7 @@ inline void Poll(Reply reply) {
         const char* error = "invalid_request";
         if (ok && op == "media.stop") { AbortUpload(); Stop(); ok = true; }
         else if (ok && op == "media.stream") {
-            AbortUpload(); Stop(); memset(front, 0, MediaCodec::Pixels * sizeof(ProtoRGBColor));
+            AbortUpload(); Stop(); streamHash = 0; memset(front, 0, MediaCodec::Pixels * sizeof(ProtoRGBColor));
             mode = Mode::Stream; lastStreamMs = now; SetName(cmd["name"] | "Pi stream");
             portENTER_CRITICAL(&mux); acceptedKind = 1; portEXIT_CRITICAL(&mux);
         } else if (ok && op == "media.play") {
@@ -349,8 +350,16 @@ inline void Poll(Reply reply) {
         bool ok = false;
         if (packetKind == 1 && mode == Mode::Stream && !upload && packetSize >= 6) {
             const size_t n = packetSize - 4;
-            ok = MediaCodec::Hash(packet, n) == MediaCodec::U32(packet + n) && MediaCodec::Decode(packet, n, scratch);
-            if (ok) { PublishFrame(); lastStreamMs = now; }
+            const uint32_t hash = MediaCodec::U32(packet + n);
+            ok = MediaCodec::Hash(packet, n) == hash;
+            if (ok && packet[0] == MediaCodec::DeltaCode) {
+                ok = n >= 6 && streamHash && MediaCodec::U32(packet + 1) == streamHash;
+                if (ok) {
+                    memcpy(scratch, front, MediaCodec::Pixels * sizeof(ProtoRGBColor));
+                    ok = MediaCodec::DecodeDelta(packet, n, scratch);
+                }
+            } else if (ok) ok = MediaCodec::Decode(packet, n, scratch);
+            if (ok) { PublishFrame(); lastStreamMs = now; streamHash = hash; }
         } else if (packetKind == 2 && upload && packetSize <= 4096 && packetSize <= uploadSize - uploadOffset) {
             ok = upload.write(packet, packetSize) == packetSize;
             if (ok) { uploadHash = MediaCodec::Hash(packet, packetSize, uploadHash); uploadOffset += packetSize; uploadTouched = now; }

@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#1D1B22" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="/app/icon-180.png">
 <link rel="icon" type="image/png" href="/app/icon-192.png">
-<link rel="stylesheet" href="/app/style.css?v=4">
+<link rel="stylesheet" href="/app/style.css?v=5">
 <title>ProtoPanda games</title>
 <style>
   * { -webkit-user-select:none; user-select:none; }
@@ -84,6 +84,7 @@
     </div></div>
 </section>
 
+<script src="/app/sliders.js"></script>
 <script src="/app/pigames.js"></script>
 <script>
 "use strict";
@@ -832,13 +833,14 @@ const espCmd = o => fetch("/api/cmd", {method: "POST", headers: {"Content-Type":
 $("#t-head").onclick = e => {
   const b = e.target.closest("button"); if (!b) return;
   haptic("light");
-  if (b.dataset.hg) espCmd({cmd: "game", name: b.dataset.hg});
+  if (b.dataset.hg) { espCmd({cmd: "game", name: b.dataset.hg}); PiPad.head(b.dataset.hg, () => espCmd({cmd: "game", stop: true})); }
   else if (b.dataset.hb) espCmd({cmd: "button", b: b.dataset.hb});
   else if ("hstop" in b.dataset) espCmd({cmd: "game", stop: true});
 };
 onEv("status", s => {
+  PiPad.headStatus(s);
   $("#gameInfo").textContent = s.game ? `${s.game}: score ${s.score}${s.gameOver ? " · game over (OK = again)" : ""}` : "Not playing";
-  $$("[data-hg]").forEach(b => b.classList.toggle("sel", b.dataset.hg === s.game));
+  $$("[data-hg]").forEach(b => b.classList.toggle("sel", b.dataset.hg === String(s.game || "").toLowerCase()));
 });
 showGTab(["phone", "pi", "head"].includes(gtab) ? gtab : "phone");
 </script>

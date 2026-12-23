@@ -105,7 +105,7 @@ step "App files in $APP"
 mkdir -p "$APP"
 cp -r "$SRC/protopanda_bridge.py" "$SRC/protopanda_wifi.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/updater.py" "$SRC/web" "$APP/" || die "copying app files"
 # The radio module is optional (needs numpy from install-sdr.sh); keep it in step with the bridge.
-[[ -f "$SRC/protopanda_sdr.py" ]] && cp "$SRC/protopanda_sdr.py" "$APP/"
+[[ -f "$SRC/protopanda_sdr.py" ]] && cp "$SRC/protopanda_sdr.py" "$SRC/radio_decoders.py" "$SRC/wifi_location.py" "$APP/"
 # Pi games (ROMs through emulator cores, Python game packs): a package folder, replaced whole.
 if [[ -d "$SRC/pigames" ]]; then
   rm -rf "$APP/pigames" && cp -r "$SRC/pigames" "$APP/" || die "copying app files (pigames)"

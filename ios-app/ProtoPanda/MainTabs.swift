@@ -1,3 +1,4 @@
+import AVFoundation
 import SwiftUI
 
 /// The app once the head is found: native screens, plus every other control from the Pi's page.
@@ -8,6 +9,7 @@ struct MainTabs: View {
     @StateObject private var store: HeadStore
     @StateObject private var motion = PhoneMotion()
     @AppStorage("tab") private var tab = "face"
+    @AppStorage("faceSection") private var faceSection = "faces"
 
     init(base: URL) {
         self.base = base
@@ -16,9 +18,10 @@ struct MainTabs: View {
 
     var body: some View {
         TabView(selection: $tab) {
-            screen("Face", FaceView()).tabItem { Label("Face", systemImage: "face.smiling") }.tag("face")
-            screen("Remote", RemoteView()).tabItem { Label("Remote", systemImage: "hand.tap") }.tag("remote")
+            screen(faceSection == "remote" ? "Remote" : "Face", FaceAndRemote(section: $faceSection))
+                .tabItem { Label("Face", systemImage: "face.smiling") }.tag("face")
             screen("Live", LiveView()).tabItem { Label("Live", systemImage: "paintbrush") }.tag("live")
+            RadioTab(base: base).tabItem { Label("Radio", systemImage: "dot.radiowaves.left.and.right") }.tag("radio")
             GamesTab(base: base).tabItem { Label("Games", systemImage: "gamecontroller") }.tag("games")
             screen("More", MoreView(base: base)).tabItem { Label("More", systemImage: "ellipsis.circle") }.tag("more")
         }
@@ -31,7 +34,10 @@ struct MainTabs: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: store.toast)
-        .onAppear { store.start() }
+        .onAppear {
+            store.start()
+            if tab == "remote" { tab = "face"; faceSection = "remote" }      // the remote had its own tab before
+        }
         .onDisappear { store.stop() }
         .onChange(of: phase) { p in
             if p == .active { Task { await store.refresh() } }
@@ -58,6 +64,43 @@ struct MainTabs: View {
                 }
         }
         .navigationViewStyle(.stack)
+    }
+}
+
+/// First tab: the faces, and the remote for the head's menu, one tap apart.
+struct FaceAndRemote: View {
+    @Binding var section: String
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Section", selection: $section) {
+                Text("Faces").tag("faces")
+                Text("Remote").tag("remote")
+            }
+            .pickerStyle(.segmented)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 8)
+            if section == "remote" { RemoteView() } else { FaceView() }
+        }
+    }
+}
+
+/// The radio (RTL-SDR on the Pi): the Pi's own radio page without its header and tab bar, so everything
+/// is here: waterfall, listening, pagers, planes, location. Sound plays with the ring switch on silent too.
+struct RadioTab: View {
+    let base: URL
+    @EnvironmentObject var head: HeadFinder
+
+    var body: some View {
+        NavigationView {
+            HeadWebView(base: base, path: "/app/?embed=radio",
+                        onLost: { head.search() }, onSearch: { head.search() }, onChangeAddress: { head.state = .notFound })
+                .background(Color.ppBackground.ignoresSafeArea())
+                .navigationTitle("Radio")
+                .navigationBarTitleDisplayMode(.inline)
+        }
+        .navigationViewStyle(.stack)
+        .onAppear { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [.mixWithOthers]) }
     }
 }
 
@@ -95,7 +138,7 @@ struct MoreView: View {
                     Label("All controls", systemImage: "slider.horizontal.3")
                 }
             } footer: {
-                Text("Bluetooth works without Wi-Fi. All controls is the Pi's own page: media library, radio, lights and more.")
+                Text("Bluetooth works without Wi-Fi. All controls is the Pi's own page: media library, lights and more.")
             }
             Section {
                 LayoutPicker()

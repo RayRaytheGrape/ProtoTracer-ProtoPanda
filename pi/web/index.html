@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#FFF8EE" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1D1B22" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/png" href="/app/icon-192.png">
-<link rel="stylesheet" href="/app/style.css?v=4">
+<link rel="stylesheet" href="/app/style.css?v=5">
 <title>ProtoPanda</title>
 <style>
   body { font-size:15px; }
@@ -189,7 +189,11 @@
   <div class="row"><label>Tune (MHz)</label><input id="sdrMhz" type="number" step="0.025" inputmode="decimal"></div>
   <div class="seg"><button data-step="-0.2">−200k</button><button data-step="-0.025">−25k</button><button data-step="0.025">+25k</button><button data-step="0.2">+200k</button></div>
   <div class="row"><label>View</label><div class="seg" style="flex:1"><button data-view="both">Both</button><button data-view="waterfall">Waterfall</button><button data-view="spectrum">Bars</button><button data-view="radar">Planes</button></div></div>
-  <div class="row"><label>Sound</label><div class="seg" style="flex:1"><button data-audio="wfm">FM</button><button data-audio="nfm">NFM</button><button data-audio="am">AM</button></div></div>
+  <div class="row"><label>Sound</label><div class="seg" style="flex:1"><button data-audio="wfm">FM</button><button data-audio="nfm">NFM</button><button data-audio="am">AM</button><button data-audio="usb">USB</button><button data-audio="lsb">LSB</button><button data-audio="cw">CW</button><button data-audio="pager">Pagers</button></div></div>
+  <div id="pagerBox" class="hidden"><div class="row"><label>Messages</label><button id="pagerClear">Clear</button></div>
+    <div id="pagerList" style="max-height:320px;overflow-y:auto;overflow-wrap:anywhere;white-space:pre-wrap"></div>
+    <div class="seg" style="margin-top:6px"><button data-stog="pager_panel">Newest on the right panel</button></div>
+    <div class="small">POCSAG and FLEX, kept in memory only. Pager texts can be about real people, and reading ones that aren't yours is restricted in some countries (the US too).</div></div>
   <div class="row"><label>Colours</label><div class="seg" style="flex:1"><button data-theme="turbo">Rainbow</button><button data-theme="fire">Fire</button><button data-theme="ice">Ice</button><button data-theme="mono">Cyan</button></div></div>
   <div class="row"><label>Zoom</label><div class="seg" style="flex:1"><button data-zoom="1">1×</button><button data-zoom="2">2×</button><button data-zoom="4">4×</button></div></div>
   <div class="row"><label>Contrast</label><input id="sdrRange" type="range" min="15" max="70"><span class="val" id="sdrRangeV"></span></div>
@@ -207,6 +211,10 @@
     <div class="small" id="sdrLocInfo">The radar is centred on you.</div>
     <div class="seg" style="margin-top:6px"><button id="sdrHere">Use my location</button><button id="sdrLocClear">Guess from planes</button></div>
     <div class="row"><input id="sdrLocText" placeholder="40.7128, -74.0060 or a maps link"><button id="sdrLocSet">Set</button></div>
+    <div class="row"><label>Wi-Fi</label><div class="seg" style="flex:1"><button data-stog="wifi_loc">Find me by Wi-Fi</button></div></div>
+    <div class="small" id="sdrWifi"></div>
+    <div class="row"><input id="sdrGkey" type="password" placeholder="Google key (optional)" autocomplete="off"><button id="sdrGkeySet">Save</button></div>
+    <div class="small">Sends the addresses of nearby Wi-Fi routers (not their names) to beacondb.net to look up where you are.</div>
     <div class="small">Browsers only share your location with https pages, so on http://proto.local the button may not work: the iPhone app can do it (and follow you), or type/paste the position.</div>
     <div class="row"><label>Head turn</label><div class="seg" style="flex:1"><button data-turn="1">Turns with me</button><button data-turn="0">North up</button></div></div>
     <div class="row"><label>Right panel</label><div class="seg" style="flex:1"><button data-info="1">Plane details</button><button data-info="0">Radar too</button></div></div>
@@ -263,6 +271,7 @@
 <div class="small" id="sys" style="padding:4px 2px">–</div>
 </div>
 
+<script src="/app/sliders.js"></script>
 <script src="/app/pigames.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -347,17 +356,18 @@ function renderFaces() {
 
 function renderStatus() {
   const s = status;
+  PiPad.headStatus(s);
   if (s.faceName !== undefined) {
     $("#faceName").textContent = s.faceName;
     $("#nowSub").textContent = `Face ${s.face+1}/${s.faces} · ${s.fps?.toFixed?.(0) ?? "?"} fps`;
   }
   $$("#faces button").forEach(b => b.classList.toggle("sel", +b.dataset.face === s.face));
   (s.fav || []).forEach((f, k) => { const b = $(`[data-fav="${k}"]`); if (b) { b.textContent = faces[f] || `#${f+1}`; b.classList.toggle("sel", f === s.face); } });
-  if (document.activeElement !== $("#bright") && s.bright !== undefined) { $("#bright").value = s.bright; }
+  if (!ppDragging($("#bright")) && s.bright !== undefined) { $("#bright").value = s.bright; }
   $("#brightV").textContent = Math.round(($("#bright").value / 255) * 100) + "%";
-  if (document.activeElement !== $("#fan") && s.fan !== undefined) $("#fan").value = s.fan;
+  if (!ppDragging($("#fan")) && s.fan !== undefined) $("#fan").value = s.fan;
   $("#fanV").textContent = $("#fan").value == 0 ? "off" : $("#fan").value * 10 + "%";
-  if (document.activeElement !== $("#ledBright") && s.ledBright !== undefined) $("#ledBright").value = s.ledBright;
+  if (!ppDragging($("#ledBright")) && s.ledBright !== undefined) $("#ledBright").value = s.ledBright;
   $("#ledBrightV").textContent = Math.round(($("#ledBright").value / 255) * 100) + "%";
   $$("[data-mic]").forEach(b => b.classList.toggle("sel", (b.dataset.mic === "1") === !!s.mic));
   $$("[data-boop]").forEach(b => b.classList.toggle("sel", (b.dataset.boop === "1") === !!s.boop));
@@ -410,7 +420,7 @@ $$("[data-favslot]").forEach(b => b.onclick = () => { favSlot = +b.dataset.favsl
 $("#randomFace").onclick = () => faces.length && cmd({cmd:"face", i:Math.floor(Math.random()*faces.length)});
 $$("[data-mic]").forEach(b => b.onclick = () => cmd({cmd:"mic", on: b.dataset.mic === "1"}));
 $$("[data-boop]").forEach(b => b.onclick = () => cmd({cmd:"boop", on: b.dataset.boop === "1"}));
-$$("[data-game]").forEach(b => b.onclick = () => cmd({cmd:"game", name:b.dataset.game}));
+$$("[data-game]").forEach(b => b.onclick = () => { PiPad.head(b.dataset.game, () => cmd({cmd:"game", stop:true})); return cmd({cmd:"game", name:b.dataset.game}); });
 $$("[data-btn]").forEach(b => b.onclick = () => cmd({cmd:"button", b:b.dataset.btn}));
 $("#stopGame").onclick = () => cmd({cmd:"game", stop:true});
 // which way round pictures/text/games are on the right panel (the face stays mirrored)
@@ -425,7 +435,7 @@ function slider(el, fn) {
     busy = false;
     if (next !== null) { const n = next; next = null; go(n); }
   };
-  el.oninput = () => { renderStatus(); clearTimeout(t); t = setTimeout(() => go(+el.value), 120); };
+  el.oninput = () => { el._drag = Date.now(); renderStatus(); clearTimeout(t); t = setTimeout(() => go(+el.value), 120); };
 }
 slider($("#bright"), v => cmd({cmd:"bright", v}));
 slider($("#fan"), v => cmd({cmd:"fan", level:v}));
@@ -643,17 +653,31 @@ PiGames($("#piGames"), {toast, subscribe: (n, fn) => onEvent(n, e => fn(JSON.par
     if (r.ok) { sdr = await r.json(); render(); }
   };
   const set = o => api(o);
+  let msgs = [];
+  function renderPagers() {
+    $("#pagerBox").classList.toggle("hidden", !msgs.length && sdr.conf.audio !== "pager");
+    const box = $("#pagerList"); box.textContent = msgs.length ? "" : "Nothing yet.";
+    msgs.forEach(m => { const d = document.createElement("div"); d.style.padding = "6px 0"; d.style.borderBottom = "1px solid var(--line)";
+      const s = document.createElement("div"); s.className = "small"; s.textContent = `${new Date(m.t * 1000).toLocaleTimeString()} · ${m.proto} ${m.baud} · ${m.addr} ${m.func}`;
+      d.append(s, m.text || "(just a beep)"); box.appendChild(d); });
+  }
+  fetch("/api/sdr/messages").then(r => r.ok ? r.json() : null).then(j => { if (j) { msgs = j.messages; if (sdr) renderPagers(); } }).catch(() => {});
+  $("#pagerClear").onclick = () => { msgs = []; return api({action:"clear_messages"}); };
+  $("#sdrGkeySet").onclick = () => { const k = $("#sdrGkey").value.trim(); $("#sdrGkey").value = ""; return api({google_key: k}); };
+  onEvent("pager", e => { msgs.unshift(JSON.parse(e.data)); msgs.length = Math.min(200, msgs.length); if (sdr) renderPagers(); });
+  onEvent("sdrrds", e => { if (sdr) { sdr.rds = JSON.parse(e.data); render(); } });
+  onEvent("sdrloc", e => { if (sdr) { const d = JSON.parse(e.data); sdr.wifi = d.wifi; Object.assign(sdr.conf, d.conf); render(); } });
   function render() {
     if (!sdr) return;
     const c = sdr.conf;
     $("#sdrLocInfo").textContent = c.lat != null
-      ? `Radar centre ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} (${({iphone: "from the iPhone app", browser: "from a browser", typed: "typed in"})[c.loc_src] || "set"}${c.loc_acc ? `, ±${c.loc_acc} m` : ""}).`
+      ? `Radar centre ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} (${({iphone: "from the iPhone app", browser: "from a browser", typed: "typed in", wifi: "from Wi-Fi around you"})[c.loc_src] || "set"}${c.loc_acc ? `, ±${c.loc_acc} m` : ""}).`
       : "No position yet: the radar guesses from the planes it hears.";
     $("#sdrFreq").textContent = c.view === "radar" ? `${sdr.planes} planes` : `${(c.freq/1e6).toFixed(3)} MHz`;
     $("#sdrState").textContent = sdr.running ? (sdr.source || "on") : "off";
     $("#sdrState").className = "pill" + (sdr.running ? " on" : "") + (sdr.error ? " bad" : "");
     $("#sdrSub").textContent = sdr.error ? sdr.error :
-      sdr.running ? `USB ${sdr.usb ? sdr.usb + " Mbit/s" : "?"} · ${(sdr.rate/1000).toFixed(0)} kHz wide` + (sdr.usb && sdr.usb < 480 ? " · slow USB: no planes" : "")
+      sdr.running ? (sdr.rds && c.audio === "wfm" ? [sdr.rds.ps, sdr.rds.rt].filter(Boolean).join(": ") + " · " : "") + `USB ${sdr.usb ? sdr.usb + " Mbit/s" : "?"} · ${(sdr.rate/1000).toFixed(0)} kHz wide` + (sdr.usb && sdr.usb < 480 ? " · slow USB: no planes" : "")
                   : "Plug an RTL-SDR into the hub, or it shows demo signals.";
     if (document.activeElement !== $("#sdrMhz")) $("#sdrMhz").value = (c.freq/1e6).toFixed(3);
     $$("[data-view]").forEach(b => b.classList.toggle("sel", b.dataset.view === c.view));
@@ -663,16 +687,19 @@ PiGames($("#piGames"), {toast, subscribe: (n, fn) => onEvent(n, e => fn(JSON.par
     $$("[data-panels]").forEach(b => b.classList.toggle("sel", (b.dataset.panels === "1") === !!c.panels));
     $$("[data-turn]").forEach(b => b.classList.toggle("sel", (b.dataset.turn === "1") === (c.radar_turn !== false)));
     $$("[data-info]").forEach(b => b.classList.toggle("sel", (b.dataset.info === "1") === (c.radar_info !== false)));
-    renderCompass();
-    $("#sdrRange").value = c.range; $("#sdrRangeV").textContent = c.range + " dB";
-    $("#sdrSpeed").value = c.speed; $("#sdrSpeedV").textContent = c.speed + "/s";
+    renderCompass(); renderPagers();
+    $("#sdrWifi").textContent = !sdr.wifi ? "Needs the Pi's Wi-Fi manager." : c.wifi_loc ? (sdr.wifi.busy ? "Looking…" : sdr.wifi.note || "On.") : "";
+    $("#sdrGkey").placeholder = sdr.google_key ? "Google key saved" : "Google key (optional)";
+    if (!ppDragging($("#sdrRange"))) $("#sdrRange").value = c.range;
+    if (!ppDragging($("#sdrSpeed"))) $("#sdrSpeed").value = c.speed;
+    $("#sdrRangeV").textContent = $("#sdrRange").value + " dB"; $("#sdrSpeedV").textContent = $("#sdrSpeed").value + "/s";
     $("#sdrListen").textContent = audio ? "Mute" : "Listen";
     const auto = c.gain === "auto", gains = sdr.gains || [], gi = $("#sdrGain");
     $("#gainAuto").classList.toggle("sel", auto); $("#gainMan").classList.toggle("sel", !auto);
     gi.max = Math.max(0, gains.length - 1); gi.disabled = auto;
-    if (!auto && Date.now() - (gi._drag || 0) > 1500) { let b = 0; gains.forEach((g, i) => { if (Math.abs(g - c.gain) < Math.abs(gains[b] - c.gain)) b = i; }); gi.value = b; }
+    if (!auto && !ppDragging(gi)) { let b = 0; gains.forEach((g, i) => { if (Math.abs(g - c.gain) < Math.abs(gains[b] - c.gain)) b = i; }); gi.value = b; }
     $("#sdrGainV").textContent = auto ? "auto" : (gains[+gi.value] ?? c.gain) + " dB";
-    const sq = $("#sdrSq"); if (Date.now() - (sq._drag || 0) > 1500) sq.value = c.squelch || 0;
+    const sq = $("#sdrSq"); if (!ppDragging(sq)) sq.value = c.squelch || 0;
     $("#sdrSqV").textContent = +sq.value ? sq.value + " dB" : "open";
     if (document.activeElement !== $("#sdrPpm")) $("#sdrPpm").value = c.ppm || 0;
     $$("[data-stog]").forEach(b => b.classList.toggle("sel", !!c[b.dataset.stog]));

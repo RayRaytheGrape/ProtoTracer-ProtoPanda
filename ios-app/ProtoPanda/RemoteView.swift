@@ -8,6 +8,7 @@ struct RemoteView: View {
     @AppStorage("remoteStyle") private var style = "pad"
     @State private var tiltSteer = false
     @State private var tiltTask: Task<Void, Never>?
+    @State private var headPlaying = false
 
     var body: some View {
         ScrollView {
@@ -45,13 +46,16 @@ struct RemoteView: View {
 
                 Card(title: "Games on the head") {
                     HStack(spacing: 8) { game("snake", "Snake"); game("breakout", "Breakout") }
-                    HStack(spacing: 8) { game("tetris", "Tetris"); game("slots", "Slots") }
+                    HStack(spacing: 8) { game("tetris", "Blocks"); game("slots", "Slots") }
                     HStack {
-                        Text(store.game.isEmpty ? "Not playing" : "\(store.game.capitalized): score \(store.score)").font(.subheadline).foregroundColor(.ppDim)
+                        Text(store.game.isEmpty ? "Not playing" : "\(store.game == "Tetris" ? "Blocks" : store.game): score \(store.score)").font(.subheadline).foregroundColor(.ppDim)
                         Spacer()
                         if !store.game.isEmpty {
                             Button("Stop") { Task { await store.send(["cmd": "game", "stop": true]) } }.foregroundColor(.red)
                         }
+                    }
+                    if !store.game.isEmpty {
+                        TapButton(prominent: true, action: { headPlaying = true }) { Label("Open the game pad", systemImage: "gamecontroller") }
                     }
                     Toggle("Tilt the phone to steer", isOn: $tiltSteer).font(.subheadline).disabled(!motion.available)
                     Text("The arrows also work the head's own menu. Pi games and phone games are in the Games tab.")
@@ -63,6 +67,7 @@ struct RemoteView: View {
         .onChange(of: tiltSteer) { on in if on { motion.start() } else { motion.stop(); tiltTask?.cancel() } }
         .onChange(of: motion.tilt) { t in steer(t) }
         .onDisappear { if tiltSteer { tiltSteer = false } }
+        .fullScreenCover(isPresented: $headPlaying) { HeadPlayView().environmentObject(store) }
     }
 
     private var nowStrip: some View {
@@ -113,7 +118,10 @@ struct RemoteView: View {
     }
 
     private func game(_ id: String, _ title: String) -> some View {
-        TapButton(selected: store.game == id, height: 44, action: { await store.send(["cmd": "game", "name": id]) }) { Text(title) }
+        TapButton(selected: store.game.lowercased() == id, height: 44, action: {
+            await store.send(["cmd": "game", "name": id])
+            headPlaying = true
+        }) { Text(title) }
     }
 }
 

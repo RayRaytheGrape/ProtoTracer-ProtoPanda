@@ -62,7 +62,7 @@ namespace Games
         // Snake: 32x16 grid of 2x2 cells, body kept in a ring buffer
         static constexpr int kGW = 32, kGH = 16, kRing = 512;
         uint8_t sx[kRing], sy[kRing];
-        int head, len, dir, nextDir;
+        int head, len, dir, turns[2], turnCount;   // the next two turns wait here, so a quick U-turn works
         uint8_t fx, fy;
         // Breakout
         float bx, by, vx, vy, paddle, paddleTarget, speed;
@@ -122,6 +122,16 @@ namespace Games
     {
         for (int j = 0; j < h; ++j)
             for (int i = 0; i < w; ++i) Px(x + i, y + j, r, g, b);
+    }
+    // Adds light to a pixel, k = 0..1 (squared: the panels show dim values too bright otherwise)
+    inline void Glow(int x, int y, uint8_t r, uint8_t g, uint8_t b, float k)
+    {
+        if (x < 0 || y < 0 || x >= W || y >= H || k <= 0.02f) return;
+        k *= k;
+        uint8_t *p = s->fb[y][x];
+        p[0] = uint8_t(std::min(255.0f, p[0] + r * k));
+        p[1] = uint8_t(std::min(255.0f, p[1] + g * k));
+        p[2] = uint8_t(std::min(255.0f, p[2] + b * k));
     }
     // 3x5 digits, rows top to bottom, 3 bits per row.
     inline void Digit(int x, int y, int d, uint8_t r, uint8_t g, uint8_t b)
@@ -228,7 +238,8 @@ namespace Games
         s->head = 2;
         s->len = 3;
         for (int i = 0; i < 3; ++i) { s->sx[i] = 6 + i; s->sy[i] = 8; }
-        s->dir = s->nextDir = 1;
+        s->dir = 1;
+        s->turnCount = 0;
         SnakeFood();
     }
     inline void SnakeInput(BleRemote::Action a)
@@ -239,12 +250,14 @@ namespace Games
         else if (a == A::Right) d = 1;
         else if (a == A::Down) d = 2;
         else if (a == A::Left) d = 3;
-        if (d >= 0 && (d + 2) % 4 != s->dir) s->nextDir = d;
+        if (d < 0 || s->turnCount >= 2) return;
+        const int from = s->turnCount ? s->turns[s->turnCount - 1] : s->dir;
+        if (d != from && (d + 2) % 4 != from) s->turns[s->turnCount++] = d;
     }
     inline void SnakeStep()
     {
         static const int dx[4] = {0, 1, 0, -1}, dy[4] = {-1, 0, 1, 0};
-        s->dir = s->nextDir;
+        if (s->turnCount) { s->dir = s->turns[0]; s->turns[0] = s->turns[1]; --s->turnCount; }
         const int nx = (s->sx[s->head] + dx[s->dir] + State::kGW) % State::kGW;  // walls wrap around
         const int ny = (s->sy[s->head] + dy[s->dir] + State::kGH) % State::kGH;
         const bool eat = nx == s->fx && ny == s->fy;
@@ -388,8 +401,18 @@ namespace Games
             for (int c = 0; c < 8; ++c)
                 if (s->bricks[r][c]) Box(c * 8, 2 + r * 3, 7, 2, cr, cg, cb);
         }
-        Box(int(s->paddle + 0.5f), 30, 12, 1, 200, 200, 255);
-        Px(int(s->bx), int(s->by), 255, 255, 255);
+        // paddle and ball are drawn between pixels too (edge pixels dimmed), so they glide instead of stepping
+        const int p0 = int(s->paddle);
+        const float pf = s->paddle - p0;
+        Box(p0 + 1, 30, 11, 1, 200, 200, 255);
+        Glow(p0, 30, 200, 200, 255, 1.0f - pf);
+        Glow(p0 + 12, 30, 200, 200, 255, pf);
+        const int x0 = int(s->bx), y0 = int(s->by);
+        const float fx = s->bx - x0, fy = s->by - y0;
+        Glow(x0, y0, 255, 255, 255, (1 - fx) * (1 - fy));
+        Glow(x0 + 1, y0, 255, 255, 255, fx * (1 - fy));
+        Glow(x0, y0 + 1, 255, 255, 255, (1 - fx) * fy);
+        Glow(x0 + 1, y0 + 1, 255, 255, 255, fx * fy);
         for (int i = 0; i < s->lives - 1; ++i) Px(W - 2 - i * 2, 0, 255, 0, 80);
     }
 
@@ -470,18 +493,19 @@ namespace Games
         s->dropMs = uint32_t(std::max(120, 650 - (s->lines / 5) * 50));
         SpawnPiece();
     }
+    // rotate, nudging off the walls if needed
+    inline void TetrisTurn(int by)
+    {
+        const int nr = (s->rot + by) & 3;
+        for (int kick : {0, -1, 1, -2, 2})
+            if (Fits(s->piece, nr, s->px + kick, s->py)) { s->rot = nr; s->px += kick; break; }
+    }
     inline void TetrisInput(BleRemote::Action a)
     {
         using A = BleRemote::Action;
         if (a == A::Left && Fits(s->piece, s->rot, s->px - 1, s->py)) --s->px;
         else if (a == A::Right && Fits(s->piece, s->rot, s->px + 1, s->py)) ++s->px;
-        else if (a == A::Up || a == A::Ok)
-        {
-            const int nr = (s->rot + 1) & 3;
-            // rotate, nudging off the walls if needed
-            for (int kick : {0, -1, 1, -2, 2})
-                if (Fits(s->piece, nr, s->px + kick, s->py)) { s->rot = nr; s->px += kick; break; }
-        }
+        else if (a == A::Up || a == A::Ok) TetrisTurn(1);
         else if (a == A::Down)
         {
             while (Fits(s->piece, s->rot, s->px, s->py + 1)) ++s->py;  // hard drop
@@ -532,6 +556,12 @@ namespace Games
     inline volatile bool nodPending = false;
     inline void OnNod() { if (game == Id::Slots) nodPending = true; }
 
+    // ── Held buttons (game pad on the phone, page or a controller, through the Pi) ──
+    // Same bits as the Pi's pad: up, down, left, right, a, b, x, y, l, r, start, select.
+    enum PadBit : uint16_t { PUp = 1, PDown = 2, PLeft = 4, PRight = 8, PA = 16, PB = 32, PX = 64, PY = 128, PL = 256, PR = 512, PStart = 1024, PSelect = 2048 };
+    inline uint16_t held = 0;
+    inline uint32_t heldMs = 0, repeatMs = 0, softMs = 0;
+
     // ── Control ──
     inline bool freshStart = false;
     inline void Restart()
@@ -559,6 +589,7 @@ namespace Games
         Best(g);
         freshStart = true;
         nodPending = false;
+        held = 0;
         if (boopPulse) boopPulse();  // drop a boop from before the game
         Restart();
         Serial.printf("[GAME] %s started\n", Name(g));
@@ -591,6 +622,68 @@ namespace Games
         return true;
     }
 
+    // Everything held on the pad right now. Returns false when Select (= Back) closed the game.
+    inline bool Pad(uint16_t m)
+    {
+        using A = BleRemote::Action;
+        if (!Active()) { held = 0; return true; }
+        const uint32_t now = millis();
+        const uint16_t e = m & ~held;     // just pressed
+        held = m;
+        heldMs = now;
+        if (e & PSelect) { held = 0; Stop(); return false; }
+        if (over) { if (e & (PA | PStart)) Restart(); return true; }
+        switch (game)
+        {
+        case Id::Snake:
+            if (e & PUp) SnakeInput(A::Up);
+            if (e & PDown) SnakeInput(A::Down);
+            if (e & PLeft) SnakeInput(A::Left);
+            if (e & PRight) SnakeInput(A::Right);
+            break;
+        case Id::Breakout:                // left/right: HeldTick slides the paddle while they are down
+            if (e & (PA | PB | PUp | PStart)) BreakoutLaunch();
+            break;
+        case Id::Tetris:
+            if (e & (PLeft | PRight)) { TetrisInput(e & PLeft ? A::Left : A::Right); repeatMs = now + 180; }
+            if (e & (PUp | PA)) TetrisTurn(1);
+            if (e & PB) TetrisTurn(-1);
+            if (e & PDown) softMs = now;
+            if (e & (PX | PY)) TetrisInput(A::Down);   // all the way down
+            break;
+        case Id::Slots:
+            if (e & (PA | PStart)) Slots::Input(A::Ok, now);
+            if (e & PUp) Slots::Input(A::Up, now);
+            if (e & PDown) Slots::Input(A::Down, now);
+            if (e & (PLeft | PRight | PY)) Slots::Input(A::Left, now);   // auto spin on/off
+            break;
+        default: break;
+        }
+        return true;
+    }
+    inline void HeldTick(uint32_t now, float dt)
+    {
+        if (!held) return;
+        if (now - heldMs > 1500) { held = 0; return; }   // the Pi repeats it twice a second: it went away
+        const int side = ((held & PRight) ? 1 : 0) - ((held & PLeft) ? 1 : 0);
+        if (game == Id::Breakout && side)
+        {
+            s->paddle = constrain(s->paddle + side * 62.0f * dt, 0.0f, 52.0f);
+            s->paddleTarget = s->paddle;
+        }
+        else if (game == Id::Tetris)
+        {
+            if (side && int32_t(now - repeatMs) >= 0) { TetrisInput(side < 0 ? BleRemote::Action::Left : BleRemote::Action::Right); repeatMs = now + 50; }
+            if ((held & PDown) && int32_t(now - softMs) >= 0)
+            {
+                softMs = now + 45;
+                lastStepMs = now;
+                if (Fits(s->piece, s->rot, s->px, s->py + 1)) ++s->py;
+                else { held &= ~PDown; LockPiece(); }      // the next piece doesn't rush down too
+            }
+        }
+    }
+
     // Called once per frame instead of the face renderer. colors is the 64x32 render buffer,
     // which is stored bottom-up (the panel fill flips it back), so rows are written flipped.
     inline void Frame(ProtoRGBColor *colors)
@@ -610,6 +703,7 @@ namespace Games
             else if (booped && game == Id::Breakout) BreakoutInput(BleRemote::Action::Ok);
             else if (booped && game == Id::Tetris) TetrisInput(BleRemote::Action::Ok);
         }
+        if (!over) HeldTick(now, dt);
         if (!over)
         {
             switch (game)

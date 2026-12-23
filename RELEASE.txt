@@ -1,2 +1,2 @@
-pp-20261213a
-Plainer look with the cat on the page and app, text and pictures read the right way on both panels, games on the Pi (NES/Game Boy/Mega Drive... with your own ROM files, plus game packs), safer flashing over the Pi's wires without a reset wire, resumable firmware updates.
+pp-20261222a
+Radio tab in the iPhone app, pager reading (POCSAG and FLEX), station names, weather alerts, USB/LSB/CW, clean FM sound, position from nearby Wi-Fi, sliders that work by touch, a bigger game pad within reach that also plays the games on the head, and smoother games.

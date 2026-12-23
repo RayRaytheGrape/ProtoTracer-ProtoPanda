@@ -90,7 +90,7 @@ input[type=text], input[type=number], input[type=search], input[type=password], 
   font:inherit; color:var(--text); background:var(--field); border:1px solid var(--line2); border-radius:8px;
   padding:9px 10px; min-height:44px; min-width:0; flex:1; }
 input:focus, select:focus, textarea:focus { outline:2px solid var(--blue); outline-offset:-1px; }
-input[type=range] { flex:1; min-width:0; accent-color:var(--purple); height:32px; }
+input[type=range] { flex:1; min-width:0; accent-color:var(--purple); height:44px; margin:0; touch-action:none; }
 input[type=checkbox] { accent-color:var(--purple); width:18px; height:18px; vertical-align:-3px; }
 input[type=file] { font:inherit; font-size:14px; max-width:100%; color:var(--dim); }
 input[type=color] { width:46px; height:44px; padding:2px; border:1px solid var(--line2); border-radius:8px; background:var(--field); flex:0 0 46px; }
@@ -165,22 +165,34 @@ details summary { cursor:pointer; color:var(--link); font-size:14px; padding:6px
 .pg-now { border:1px solid var(--tag-on-line); background:var(--tag-on-bg); border-radius:8px; padding:10px 12px; margin-bottom:10px; }
 .pg-now b { font-size:17px; }
 .pg-pad { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:none;
-  background:var(--well); border:1px solid var(--line); border-radius:10px; padding:10px; margin:10px 0; --pk:min(38vw, 168px); }
+  background:var(--well); border:1px solid var(--line); border-radius:10px; padding:10px; margin:10px 0; --pk:min(42vw, 190px); --lift:0px; }
 .pg-pad * { -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; }
-.pg-row { display:flex; justify-content:space-between; align-items:center; gap:10px; }
+.pg-row { display:flex; justify-content:space-between; align-items:center; gap:8px; }
 .pg-key { display:flex; align-items:center; justify-content:center; font-weight:700; font-size:17px; color:var(--text);
   background:var(--btn); border:1px solid var(--line2); border-radius:8px; cursor:pointer; }
 .pg-key.on { background:var(--blue); border-color:#1FAEE8; color:var(--on-acc); }
-.pg-sh { width:32%; height:46px; }
+.pg-top .pg-key { flex:1; height:48px; font-size:15px; border-radius:12px; }
 .pg-dpad { width:var(--pk); height:var(--pk); display:grid; grid-template-columns:repeat(3, 1fr); grid-template-rows:repeat(3, 1fr); flex:0 0 auto; }
 .pg-dpad .pg-key { border-radius:6px; font-size:15px; }
 .pg-dpad .u { grid-area:1/2; } .pg-dpad .l { grid-area:2/1; } .pg-dpad .r { grid-area:2/3; } .pg-dpad .d { grid-area:3/2; }
 .pg-dpad .c { grid-area:2/2; background:var(--btn); border-top:1px solid var(--line2); border-bottom:1px solid var(--line2); }
 .pg-face { width:var(--pk); height:var(--pk); position:relative; flex:0 0 auto; }
-.pg-face .pg-key { position:absolute; width:37%; height:37%; border-radius:50%; }
-.pg-face .x { left:31.5%; top:0; } .pg-face .y { left:0; top:31.5%; } .pg-face .a { right:0; top:31.5%; } .pg-face .b { left:31.5%; bottom:0; }
+.pg-face .pg-key { position:absolute; width:38%; height:38%; border-radius:50%; }
+.pg-face .x { left:31%; top:0; } .pg-face .y { left:0; top:31%; } .pg-face .a { right:0; top:31%; } .pg-face .b { left:31%; bottom:0; }
 .pg-face .a:not(.on), .pg-face .b:not(.on) { border-color:var(--purple); color:var(--pur-text); }
-.pg-mid { margin:10px 0; }
-.pg-ss { display:flex; justify-content:center; gap:14px; }
-.pg-ss .pg-key { width:96px; height:44px; font-size:14px; border-radius:22px; }
+.pg-mid { margin:12px 0 2px; }
+.pg-full { position:fixed; inset:0; z-index:40; background:var(--bg); display:flex; flex-direction:column;
+  padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 10px); }
+.pg-full .pg-head { display:flex; align-items:center; gap:8px; }
+.pg-full .pg-head .t { flex:1; min-width:0; }
+.pg-full .pg-head .t b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.pg-full .pg-head button { min-width:44px; padding:8px 12px; }
+.pg-full .pg-set { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:4px 12px; margin-top:8px; }
+/* the pad fills the rest of the screen, its buttons at the bottom under the thumbs */
+.pg-full .pg-pad { flex:1; min-height:0; margin:8px 0 0; background:none; border:0; padding:0 0 var(--lift); display:flex; flex-direction:column; justify-content:flex-end; }
+@media (orientation:landscape) and (max-height:560px) {
+  .pg-full .pg-pad { --pk:min(27vw, 58vh) !important; position:relative; }
+  .pg-full .pg-top .pg-key { flex:0 0 22%; }
+  .pg-full > [data-p=help] { display:none; }
+}
 @media (hover:none) and (pointer:coarse) { .pg-keyshelp { display:none; } }   /* phones: no keyboard to explain */

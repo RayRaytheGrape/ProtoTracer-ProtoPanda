@@ -23,6 +23,200 @@
   const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
   const size = b => b == null ? "" : b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB";
 
+  // ───────── the game pad: full screen, buttons at the bottom under the thumbs ─────────
+  // One for the whole page. Everything held goes to the Pi (POST /api/pigames/input), which gives it to the
+  // Pi game that is running, or to the head's own game (Snake, Breakout, Blocks, Slots) when there is none.
+  //   PiPad.open({title, sub, help, stop})   show it for a head game
+  //   PiPad.game(info | null, {pause, stop}) the Pi game that is running (PiGames calls this)
+  const PiPad = window.PiPad = (() => {
+    const isNative = !!window.PROTOPANDA_NATIVE;
+    const haptic = () => { if (isNative) { try { window.webkit.messageHandlers.native.postMessage({haptic: "light"}); } catch (e) {} }
+      else if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {} };
+    const el = document.createElement("div");
+    el.className = "pg-full hidden";
+    el.innerHTML = `
+      <div class="pg-head"><button data-p="close" data-nobusy aria-label="Close the pad">✕</button>
+        <div class="t"><b data-p="title"></b><span class="small" data-p="sub"></span></div>
+        <button data-p="pause" data-nobusy>Pause</button><button data-p="stop" data-nobusy class="dang">Stop</button>
+        <button data-p="cog" data-nobusy aria-label="Pad size and height">⚙</button></div>
+      <div class="pg-set hidden" data-p="set">
+        <div class="row"><label>Size</label><input type="range" data-p="size" min="70" max="115"></div>
+        <div class="row"><label>Height</label><input type="range" data-p="lift" min="0" max="260"></div></div>
+      <div class="small" data-p="help" style="margin-top:8px"></div>
+      <div class="pg-pad" data-p="pad">
+        <div class="pg-row pg-top"><div class="pg-key" data-pk="l">L</div><div class="pg-key" data-pk="select">Select</div>
+          <div class="pg-key" data-pk="start">Start</div><div class="pg-key" data-pk="r">R</div></div>
+        <div class="pg-row pg-mid">
+          <div class="pg-dpad" data-pk="dpad">
+            <div class="pg-key u" data-dir="up" aria-label="Up">&#9650;</div><div class="pg-key l" data-dir="left" aria-label="Left">&#9664;</div>
+            <div class="c"></div>
+            <div class="pg-key r" data-dir="right" aria-label="Right">&#9654;</div><div class="pg-key d" data-dir="down" aria-label="Down">&#9660;</div>
+          </div>
+          <div class="pg-face">
+            <div class="pg-key x" data-pk="x">X</div><div class="pg-key y" data-pk="y">Y</div>
+            <div class="pg-key a" data-pk="a">A</div><div class="pg-key b" data-pk="b">B</div>
+          </div>
+        </div>
+      </div>`;
+    const q = n => el.querySelector(`[data-p="${n}"]`), pad = q("pad"), dpad = el.querySelector(".pg-dpad");
+    let info = null, acts = {}, head = null, shown = false;
+
+    // size and height, remembered on this phone
+    const load = (k, d) => { const v = parseFloat(localStorage.getItem(k)); return isFinite(v) ? v : d; };
+    let size = load("padSize", 100), lift = load("padLift", 24);
+    function fit() { pad.style.setProperty("--pk", `min(${(42 * size / 100).toFixed(1)}vw, ${Math.round(190 * size / 100)}px)`); pad.style.setProperty("--lift", lift + "px"); }
+    q("size").value = size; q("lift").value = lift; fit();
+    q("size").oninput = () => { size = +q("size").value; localStorage.setItem("padSize", size); fit(); };
+    q("lift").oninput = () => { lift = +q("lift").value; localStorage.setItem("padLift", lift); fit(); };
+
+    const touch = new Map();          // pointerId -> {steer: bool, keys: Set}
+    const kb = new Set();             // keyboard
+    let gp = new Set(), held = "", rafOn = false, seq = 0;
+    const live = () => !!info || !!head;
+    function dirKeys(x, y) {          // finger position -> d-pad buttons (diagonals allowed), however far it slides
+      const r = dpad.getBoundingClientRect(), dx = (x - r.left) / r.width - 0.5, dy = (y - r.top) / r.height - 0.5;
+      const ax = Math.abs(dx), ay = Math.abs(dy), k = new Set();
+      if (Math.max(ax, ay) < 0.1) return k;
+      if (ax > ay * 0.45) k.add(dx > 0 ? "right" : "left");
+      if (ay > ax * 0.45) k.add(dy > 0 ? "down" : "up");
+      return k;
+    }
+    const steering = () => [...touch.values()].some(t => t.steer);
+    function bringDpad(x, y) {        // a thumb came down beside the d-pad: the d-pad comes to it
+      dpad.style.transform = "";
+      const r = dpad.getBoundingClientRect(), p = pad.getBoundingClientRect(), h = r.width / 2;
+      const cx = Math.min(Math.max(x, p.left + h), Math.max(p.left + h, p.left + p.width / 2 - h)), cy = Math.min(y, innerHeight - h);
+      dpad.style.transform = `translate(${cx - r.left - h}px, ${cy - r.top - h}px)`;
+    }
+    function track(e, first) {
+      let t = touch.get(e.pointerId);
+      const at = document.elementFromPoint(e.clientX, e.clientY), key = at && at.closest && at.closest("[data-pk]");
+      if (!t) {
+        if (!first) return;
+        t = {steer: false, keys: new Set()};
+        if (!steering()) {
+          const p = pad.getBoundingClientRect();
+          if (key && key.dataset.pk === "dpad") t.steer = true;
+          else if (!key && e.clientX < p.left + p.width / 2) { bringDpad(e.clientX, e.clientY); t.steer = true; }
+        }
+        touch.set(e.pointerId, t);
+      }
+      const keys = t.steer ? dirKeys(e.clientX, e.clientY)
+        : new Set(key && pad.contains(key) && key.dataset.pk !== "dpad" ? [key.dataset.pk] : []);
+      const fresh = [...keys].some(k => !t.keys.has(k));
+      t.keys = keys;
+      if (fresh) haptic();
+      update();
+    }
+    pad.addEventListener("pointerdown", e => { e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (x) {} track(e, true); });
+    pad.addEventListener("pointermove", e => { if (touch.has(e.pointerId)) { e.preventDefault(); track(e); } });
+    const lifted = e => { if (touch.delete(e.pointerId)) { if (!steering()) dpad.style.transform = ""; update(); } };
+    pad.addEventListener("pointerup", lifted); pad.addEventListener("pointercancel", lifted); pad.addEventListener("lostpointercapture", lifted);
+    pad.addEventListener("contextmenu", e => e.preventDefault());
+    pad.addEventListener("touchstart", e => e.preventDefault(), {passive: false});    // no double-tap zoom / long-press menus
+
+    const typing = () => { const a = document.activeElement; return a && ((a.tagName === "INPUT" && a.type !== "range") || /^(TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable); };
+    addEventListener("keydown", e => {
+      const k = KEYS[e.code]; if (!k || !live() || typing() || e.ctrlKey || e.metaKey || e.altKey) return;
+      e.preventDefault(); if (!kb.has(k)) { kb.add(k); update(); }
+    });
+    addEventListener("keyup", e => { const k = KEYS[e.code]; if (k && kb.delete(k)) update(); });
+    addEventListener("blur", () => { if (kb.size) { kb.clear(); update(); } });
+    document.addEventListener("visibilitychange", () => { if (document.hidden) release(); });
+
+    function pollPads() {
+      if (!live()) { rafOn = false; return; }
+      const now = new Set();
+      let any = false;
+      for (const p of (navigator.getGamepads ? navigator.getGamepads() : [])) {
+        if (!p || !p.connected) continue;
+        any = true;
+        p.buttons.forEach((b, i) => { if (PADMAP[i] && (b.pressed || b.value > 0.5)) now.add(PADMAP[i]); });
+        const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
+        if (ax < -0.5) now.add("left"); if (ax > 0.5) now.add("right");
+        if (ay < -0.5) now.add("up"); if (ay > 0.5) now.add("down");
+      }
+      if ([...now].sort().join() !== [...gp].sort().join()) { gp = now; update(); }
+      if (!any) { rafOn = false; return; }     // starts again when a controller is plugged in
+      requestAnimationFrame(pollPads);
+    }
+    function startPads() { if (live() && !rafOn) { rafOn = true; requestAnimationFrame(pollPads); } }
+    addEventListener("gamepadconnected", startPads);
+
+    // the full set of held buttons goes to the Pi on every change, and again twice a second while held
+    // (it lets go by itself without news). Sent in order, so a quick tap is never lost.
+    let sending = false; const queue = [];
+    function heldNow() { const s = new Set([...kb, ...gp]); touch.forEach(t => t.keys.forEach(k => s.add(k))); return [...s].sort(); }
+    function update() {
+      const keys = live() ? heldNow() : [];
+      pad.querySelectorAll("[data-pk], [data-dir]").forEach(x => x.classList.toggle("on", keys.includes(x.dataset.pk || x.dataset.dir)));
+      const k = keys.join();
+      if (k === held) return;
+      held = k; send(keys);
+    }
+    function send(keys) {
+      if (queue.length >= 2) queue[queue.length - 1] = keys; else queue.push(keys);
+      if (sending) return;
+      sending = true;
+      (async () => {
+        while (queue.length) {
+          const ks = queue.shift();
+          try { await fetch("/api/pigames/input", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({keys: ks, seq: ++seq})}); }
+          catch (e) {}
+        }
+        sending = false;
+      })();
+    }
+    setInterval(() => { if (live() && held && !sending) send(held.split(",")); }, 500);
+    function release() { touch.clear(); kb.clear(); gp = new Set(); dpad.style.transform = ""; if (held) { held = ""; send([]); } update(); }
+
+    function draw() {
+      const g = head || info || {};
+      q("title").textContent = g.title || "Game pad";
+      q("sub").textContent = g.error || g.sub || "";
+      q("help").textContent = head ? head.help || "" : "";
+      q("pause").classList.toggle("hidden", !!head || !info);
+      q("pause").textContent = info && info.paused ? "Resume" : "Pause";
+    }
+    function open(g) {
+      head = g || null; shown = true;
+      if (!el.isConnected) document.body.appendChild(el);
+      el.classList.remove("hidden"); document.documentElement.style.overflow = "hidden";
+      draw(); startPads();
+    }
+    function close() {
+      release();                        // while the game is still known, so the Pi hears it
+      head = null; shown = false; el.classList.add("hidden"); document.documentElement.style.overflow = "";
+    }
+    el.addEventListener("click", e => {
+      const b = e.target.closest("button"); if (!b) return;
+      e.stopPropagation(); haptic();
+      const a = b.dataset.p;
+      if (a === "close") close();
+      else if (a === "cog") q("set").classList.toggle("hidden");
+      else if (a === "pause" && acts.pause) acts.pause();
+      else if (a === "stop") { const stop = head ? head.stop : acts.stop; close(); if (stop) stop(); }
+    });
+    return {
+      open, close, release,
+      headInfo(sub) { if (head) { head.sub = sub; draw(); } },
+      isHead: () => shown && !!head,
+      game(g, a) {
+        const was = !!info; info = g; if (a) acts = a;
+        if (was && !g && !head) { release(); if (shown) close(); }
+        else if (!was && g) startPads();
+        if (shown) draw();
+      },
+    };
+  })();
+
+  // what to press in the head's own games
+  const HEAD_HELP = {snake: "Steer with the d-pad.", breakout: "Hold left or right to slide, A launches the ball.",
+    tetris: "Left and right move, up or A turns, hold down to drop faster, X drops it all the way.",
+    slots: "A spins, up and down change the bet, right keeps spinning."};
+  PiPad.head = (id, stop) => PiPad.open({title: id === "tetris" ? "Blocks" : id[0].toUpperCase() + id.slice(1), sub: "On the head", help: HEAD_HELP[id] || "", stop});
+  PiPad.headStatus = s => PiPad.isHead() && PiPad.headInfo(s.game ? (s.gameOver ? `Game over at ${s.score}: A plays again` : `Score ${s.score}`) : "Not playing");
+
   window.PiGames = function (root, opt) {
     opt = opt || {};
     const isNative = !!window.PROTOPANDA_NATIVE;
@@ -40,21 +234,7 @@
           <div class="row" style="margin:0"><div style="flex:1;min-width:0"><b data-pg="nowName"></b><div class="small" data-pg="nowSub"></div></div>
             <span class="pill on" data-pg="nowTag">Playing</span></div>
           <div class="small hidden" data-pg="nowErr" style="color:var(--warn);margin-top:6px"></div>
-          <div class="pg-pad" data-pg="pad">
-            <div class="pg-row"><div class="pg-key pg-sh" data-pk="l">L</div><div class="pg-key pg-sh" data-pk="r">R</div></div>
-            <div class="pg-row pg-mid">
-              <div class="pg-dpad" data-pk="dpad">
-                <div class="pg-key u" data-dir="up" aria-label="Up">&#9650;</div><div class="pg-key l" data-dir="left" aria-label="Left">&#9664;</div>
-                <div class="c"></div>
-                <div class="pg-key r" data-dir="right" aria-label="Right">&#9654;</div><div class="pg-key d" data-dir="down" aria-label="Down">&#9660;</div>
-              </div>
-              <div class="pg-face">
-                <div class="pg-key x" data-pk="x">X</div><div class="pg-key y" data-pk="y">Y</div>
-                <div class="pg-key a" data-pk="a">A</div><div class="pg-key b" data-pk="b">B</div>
-              </div>
-            </div>
-            <div class="pg-ss"><div class="pg-key" data-pk="select">Select</div><div class="pg-key" data-pk="start">Start</div></div>
-          </div>
+          <button class="pri" data-pga="pad" data-nobusy style="width:100%;margin:10px 0">Open the game pad</button>
           <div class="g3"><button data-pga="pause" data-nobusy>Pause</button><button data-pga="reset" data-nobusy>Reset</button><button data-pga="stop" class="dang" data-nobusy>Stop</button></div>
           <div class="small pg-keyshelp" style="margin-top:8px" data-pg="keysHelp">Keyboard: arrows, X = A, Z = B, S = X, A = Y, Q / W = L / R, Enter = Start, Shift = Select.
             A game controller works too.</div>
@@ -118,7 +298,7 @@
       q("missing").classList.toggle("hidden", !missing);
       q("offline").classList.toggle("hidden", !offline || missing || !!st);
       q("main").classList.toggle("hidden", !st);
-      if (!st) { setRunning(false); return; }
+      if (!st) { PiPad.game(null); return; }
       const run = st.running, sys = {};
       (st.systems || []).forEach(s => sys[s.id] = s);
       q("now").classList.toggle("hidden", !run);
@@ -130,7 +310,8 @@
         q("nowErr").textContent = run.error || ""; q("nowErr").classList.toggle("hidden", !run.error);
         root.querySelector('[data-pga="pause"]').textContent = run.paused ? "Resume" : "Pause";
       }
-      setRunning(!!run);
+      PiPad.game(run ? {title: run.name || run.id, sub: q("nowSub").textContent, paused: !!run.paused, error: run.error} : null,
+        {pause: () => act({action: "pause"}), stop: () => act({action: "stop"})});
       root.querySelectorAll("[data-pgview]").forEach(b => b.classList.toggle("sel", b.dataset.pgview === (st.view || "fit")));
       const games = (st.games || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
       q("list").innerHTML = games.length ? games.map(g => {
@@ -157,7 +338,7 @@
       if (b.dataset.pgplay) {
         busyId = b.dataset.pgplay; render();
         if (opt.onStart) opt.onStart();
-        return act({action: "start", id: b.dataset.pgplay}).finally(() => { busyId = ""; render(); });
+        return act({action: "start", id: b.dataset.pgplay}).then(j => { if (j._ok && j.ok !== false) PiPad.open(); }).finally(() => { busyId = ""; render(); });
       }
       if (b.dataset.pgdel) {
         if (!confirm(`Delete ${b.dataset.pgname} from the Pi?`)) return;
@@ -165,9 +346,10 @@
       }
       if (b.dataset.pgview) { st.view = b.dataset.pgview; render(); return act({action: "view", view: b.dataset.pgview}); }
       const a = b.dataset.pga;
+      if (a === "pad") return PiPad.open();
       if (a === "pause") { if (st.running) st.running.paused = !st.running.paused; render(); return act({action: "pause"}); }
       if (a === "reset") { if (!confirm("Restart this game from the beginning?")) return; return act({action: "reset"}); }
-      if (a === "stop") { release(); return act({action: "stop"}); }
+      if (a === "stop") { PiPad.release(); return act({action: "stop"}); }
     });
 
     // ───── adding games ─────
@@ -206,105 +388,6 @@
       load();
     });
 
-    // ───── controls: touch pad, keyboard, game controllers ─────
-    const touch = new Map();          // pointerId -> {dpad: bool, keys: Set}
-    const kb = new Set();             // keyboard
-    let gp = new Set(), held = "", running = false, rafOn = false, seq = 0;
-    const pad = q("pad"), dpad = pad.querySelector(".pg-dpad");
-    function dirKeys(x, y) {          // finger position -> d-pad buttons (diagonals allowed)
-      const r = dpad.getBoundingClientRect(), dx = (x - r.left) / r.width - 0.5, dy = (y - r.top) / r.height - 0.5;
-      const ax = Math.abs(dx), ay = Math.abs(dy), k = new Set();
-      if (Math.max(ax, ay) < 0.1 || Math.max(ax, ay) > 0.9) return k;     // dead centre / slid far away
-      if (ax > ay * 0.5) k.add(dx > 0 ? "right" : "left");
-      if (ay > ax * 0.5) k.add(dy > 0 ? "down" : "up");
-      return k;
-    }
-    function track(e, first) {
-      let t = touch.get(e.pointerId);
-      if (!t) {
-        if (!first) return;
-        const el = e.target.closest && e.target.closest("[data-pk]");
-        t = {dpad: !!el && el.dataset.pk === "dpad", keys: new Set()}; touch.set(e.pointerId, t);
-      }
-      let keys;
-      if (t.dpad) keys = dirKeys(e.clientX, e.clientY);
-      else {
-        const el = document.elementFromPoint(e.clientX, e.clientY), k = el && el.closest("[data-pk]");
-        keys = new Set(k && pad.contains(k) && k.dataset.pk !== "dpad" ? [k.dataset.pk] : []);
-      }
-      const fresh = [...keys].some(k => !t.keys.has(k));
-      t.keys = keys;
-      if (fresh) buzz();
-      update();
-    }
-    function buzz() { if (isNative) native({haptic: "light"}); else if (navigator.vibrate) try { navigator.vibrate(12); } catch (e) {} }
-    pad.addEventListener("pointerdown", e => { e.preventDefault(); try { pad.setPointerCapture(e.pointerId); } catch (x) {} track(e, true); });
-    pad.addEventListener("pointermove", e => { if (touch.has(e.pointerId)) { e.preventDefault(); track(e); } });
-    const lift = e => { if (touch.delete(e.pointerId)) update(); };
-    pad.addEventListener("pointerup", lift); pad.addEventListener("pointercancel", lift); pad.addEventListener("lostpointercapture", lift);
-    pad.addEventListener("contextmenu", e => e.preventDefault());
-    pad.addEventListener("touchstart", e => e.preventDefault(), {passive: false});    // no double-tap zoom / long-press menus
-
-    const typing = () => { const a = document.activeElement; return a && (/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable); };
-    addEventListener("keydown", e => {
-      const k = KEYS[e.code]; if (!k || !running || typing() || e.ctrlKey || e.metaKey || e.altKey) return;
-      e.preventDefault(); if (!kb.has(k)) { kb.add(k); update(); }
-    });
-    addEventListener("keyup", e => { const k = KEYS[e.code]; if (k && kb.delete(k)) update(); });
-    addEventListener("blur", () => { if (kb.size) { kb.clear(); update(); } });
-    document.addEventListener("visibilitychange", () => { if (document.hidden) release(); });
-
-    function pollPads() {
-      if (!running) { rafOn = false; return; }
-      const now = new Set();
-      let any = false;
-      for (const p of (navigator.getGamepads ? navigator.getGamepads() : [])) {
-        if (!p || !p.connected) continue;
-        any = true;
-        p.buttons.forEach((b, i) => { if (PADMAP[i] && (b.pressed || b.value > 0.5)) now.add(PADMAP[i]); });
-        const ax = p.axes[0] || 0, ay = p.axes[1] || 0;
-        if (ax < -0.5) now.add("left"); if (ax > 0.5) now.add("right");
-        if (ay < -0.5) now.add("up"); if (ay > 0.5) now.add("down");
-      }
-      if ([...now].sort().join() !== [...gp].sort().join()) { gp = now; update(); }
-      if (!any) { rafOn = false; return; }     // starts again when a controller is plugged in
-      requestAnimationFrame(pollPads);
-    }
-    function startPads() { if (running && !rafOn) { rafOn = true; requestAnimationFrame(pollPads); } }
-    addEventListener("gamepadconnected", e => { say(`Controller connected: ${String(e.gamepad.id).split("(")[0].trim() || "gamepad"}`); startPads(); });
-
-    // the full set of held buttons goes to the Pi on every change, and again every second while held
-    // (the Pi lets go of everything after 3 s without news). Sent in order, so a quick tap is never lost.
-    let sending = false; const queue = [];
-    function heldNow() { const s = new Set([...kb, ...gp]); touch.forEach(t => t.keys.forEach(k => s.add(k))); return [...s].sort(); }
-    function update() {
-      const keys = running ? heldNow() : [];
-      pad.querySelectorAll("[data-pk], [data-dir]").forEach(el => el.classList.toggle("on", keys.includes(el.dataset.pk || el.dataset.dir)));
-      const k = keys.join();
-      if (k === held) return;
-      held = k; send(keys);
-    }
-    function send(keys) {
-      if (queue.length >= 2) queue[queue.length - 1] = keys; else queue.push(keys);
-      if (sending) return;
-      sending = true;
-      (async () => {
-        while (queue.length) {
-          const ks = queue.shift();
-          try { await fetch("/api/pigames/input", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({keys: ks, seq: ++seq})}); }
-          catch (e) {}
-        }
-        sending = false;
-      })();
-    }
-    setInterval(() => { if (running && held) send(held.split(",")); }, 1000);
-    function release() { touch.clear(); kb.clear(); gp = new Set(); if (held) { held = ""; send([]); } update(); }
-    function setRunning(on) {
-      if (on === running) return;
-      running = on;
-      if (on) startPads(); else release();
-    }
-
     // ───── start ─────
     load();
     let tick = 0;
@@ -315,6 +398,6 @@
       if (missing) { if (shown && tick % 3 === 0) load(); return; }      // every 18 s: maybe the Pi got updated
       if (shown || (st && st.running)) load();
     }, 6000);
-    return {reload: load, isRunning: () => running, stopInput: release};
+    return {reload: load, isRunning: () => !!(st && st.running), stopInput: PiPad.release};
   };
 })();

@@ -41,6 +41,37 @@ bool Decode(const uint8_t* data, size_t size, Pixel* out) {
     }
     return written == Pixels;
 }
+// Code 4 = only what changed since the previous frame, which `out` must already hold.
+// After the code byte: uint32 hash of the frame it builds on (checked by the caller), then tokens:
+//   0x00..0x7F  leave (t + 1) pixels as they are
+//   0x80..0xBF  (t & 63) + 1 RGB565 pixels follow
+//   0xC0..0xFF  (t & 63) + 1 pixels of the one RGB565 colour that follows
+constexpr uint8_t DeltaCode = 4;
+template<class Pixel>
+bool DecodeDelta(const uint8_t* data, size_t size, Pixel* out) {
+    if (!data || !out || size < 6 || size > MaxFrame || data[0] != DeltaCode) return false;
+    data += 5; size -= 5;
+    size_t at = 0;
+    while (size) {
+        const uint8_t t = *data++;
+        --size;
+        size_t run = size_t(t & (t < 0x80 ? 127 : 63)) + 1;
+        if (at + run > Pixels) return false;
+        if (t < 0x80) { at += run; continue; }
+        const bool same = t >= 0xC0;
+        const size_t bytes = same ? 2 : run * 2;
+        if (size < bytes) return false;
+        for (size_t i = 0; i < run; ++i) {
+            const uint16_t c = U16(same ? data : data + i * 2);
+            out[at].R = uint8_t((c >> 11) * 255 / 31);
+            out[at].G = uint8_t(((c >> 5) & 63) * 255 / 63);
+            out[at].B = uint8_t((c & 31) * 255 / 31);
+            ++at;
+        }
+        data += bytes; size -= bytes;
+    }
+    return at == Pixels;
+}
 inline bool Header(const uint8_t* p, size_t n) {
     return n >= 12 && p[0] == 'P' && p[1] == 'T' && p[2] == 'M' && p[3] == '1'
         && p[4] == 64 && p[5] == 32 && U16(p + 6) > 0 && U16(p + 6) <= 1000

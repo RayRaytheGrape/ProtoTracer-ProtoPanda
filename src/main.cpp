@@ -1719,6 +1719,12 @@ void loop()
   // the animation task and written by MenuUpdate; on ESP32-S3 aligned
   // word accesses are hardware-atomic, so stale-read is the worst case.
 
+#ifdef PROTOPANDA
+  // Each OLED redraw holds the loop for a good part of a frame, which shows as a hitch in games and streams.
+  // Half a second between redraws is plenty then, unless someone is in the head's menu or watching the OLED.
+  Menu::displayFloorMs = (MediaService::Active() || Games::Active()) && !PiLink::Mirror::untilMs
+      && (OledMenu::screen == OledMenu::Screen::Home || OledMenu::screen == OledMenu::Screen::Playing) ? 500 : 0;
+#endif
   if (MediaService::Active() || PANEL_GAME_ACTIVE()) {
     animation.MenuUpdate();
   } else {

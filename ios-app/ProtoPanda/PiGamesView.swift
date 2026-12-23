@@ -43,6 +43,7 @@ struct PiGamesView: View {
     @StateObject private var model = PiGamesModel()
     @State private var picking = false
     @State private var playing = false
+    @State private var headPlaying = false
 
     var body: some View {
         List {
@@ -88,8 +89,12 @@ struct PiGamesView: View {
         .fullScreenCover(isPresented: $playing) {
             PlayView(model: model, controllers: controllers).environmentObject(store)
         }
+        .fullScreenCover(isPresented: $headPlaying, onDismiss: { model.takeControllers() }) {
+            HeadPlayView().environmentObject(store)
+        }
         .onAppear {
             model.attach(store)
+            model.takeControllers()
             model.pad?.begin()
             Task { await model.load() }
         }
@@ -143,6 +148,27 @@ struct PiGamesView: View {
             Text("Library")
         } footer: {
             Text("Add your own ROM files, or a game pack .zip, up to 64 MB. Swipe left on a game to delete it.")
+        }
+
+        Section {
+            ForEach(["snake", "breakout", "tetris", "slots"], id: \.self) { id in
+                Button {
+                    Task {
+                        await store.send(["cmd": "game", "name": id])
+                        headPlaying = true
+                    }
+                } label: {
+                    HStack {
+                        Text(id == "tetris" ? "Blocks" : id.capitalized).foregroundColor(.primary)
+                        Spacer()
+                        Image(systemName: "play.circle").font(.title2).foregroundColor(.ppTint)
+                    }
+                }
+            }
+        } header: {
+            Text("On the head itself")
+        } footer: {
+            Text("These run on the head, no files needed.")
         }
 
         Section {
@@ -237,7 +263,7 @@ struct PiGamesView: View {
     }
 }
 
-/// Full screen game pad while a game runs. Turns sideways with the phone.
+/// Full screen game pad while a game runs on the Pi.
 struct PlayView: View {
     @ObservedObject var model: PiGamesModel
     @ObservedObject var controllers: GameControllers
@@ -247,53 +273,28 @@ struct PlayView: View {
     private var running: PiRunning? { PiRunning(json: store.piGame) }
 
     var body: some View {
-        GeometryReader { geo in
-            let wide = geo.size.width > geo.size.height
-            VStack(spacing: 12) {
-                topBar
-                if !wide {
-                    info
-                    Spacer(minLength: 0)
-                }
-                GamepadPad(changed: { mask in model.pad?.set(mask, from: .touch) })
-                    .frame(maxWidth: .infinity)
-                    .frame(height: wide ? max(120, geo.size.height - 64) : min(geo.size.height * 0.55, 380))
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-        }
-        .background(Color.ppBackground.ignoresSafeArea())
-        .statusBar(hidden: true)
-        .onAppear {
-            model.pad?.begin()
-            ScreenRotation.allowLandscape(true)
-            UIApplication.shared.isIdleTimerDisabled = true
-        }
-        .onDisappear {
-            model.pad?.set(0, from: .touch)
-            model.pad?.end()
-            ScreenRotation.allowLandscape(false)
-            UIApplication.shared.isIdleTimerDisabled = false
-        }
-    }
-
-    private var topBar: some View {
-        HStack(spacing: 10) {
-            roundButton("chevron.down", "Close") { dismiss() }
+        PadScreen(changed: { mask in model.pad?.set(mask, from: .touch) }) {
+            PadBarButton(icon: "chevron.down", name: "Close") { dismiss() }
             VStack(alignment: .leading, spacing: 1) {
                 Text(running?.name ?? "No game running").font(.headline).lineLimit(1)
                 Text(subtitle).font(.caption).foregroundColor(.ppDim).lineLimit(1)
             }
             Spacer(minLength: 0)
             if let r = running {
-                roundButton(r.paused ? "play.fill" : "pause.fill", r.paused ? "Resume" : "Pause") {
+                PadBarButton(icon: r.paused ? "play.fill" : "pause.fill", name: r.paused ? "Resume" : "Pause") {
                     Task { await model.pause() }
                 }
-                roundButton("arrow.counterclockwise", "Restart") { Task { await model.reset() } }
-                roundButton("stop.fill", "Stop") {
+                PadBarButton(icon: "stop.fill", name: "Stop") {
                     Task { if await model.stop() { dismiss() } }
                 }
             }
+        } info: {
+            info
+        }
+        .onAppear { model.pad?.begin() }
+        .onDisappear {
+            model.pad?.set(0, from: .touch)
+            model.pad?.end()
         }
     }
 
@@ -303,7 +304,7 @@ struct PlayView: View {
                 Text(r.error).font(.subheadline).foregroundColor(.red)
             }
             if controllers.names.isEmpty {
-                Text("Turn the phone sideways for a bigger pad. A Bluetooth controller works too.")
+                Text("Turn the phone sideways for a wider pad. The button at the top right changes its size and height.")
                     .font(.caption).foregroundColor(.ppDim)
             } else {
                 Label(controllers.names.joined(separator: ", "), systemImage: "gamecontroller")
@@ -320,21 +321,6 @@ struct PlayView: View {
         if r.paused { parts.append("paused") } else if r.fps > 0 { parts.append("\(Int(r.fps.rounded())) fps") }
         if !controllers.names.isEmpty { parts.append("controller connected") }
         return parts.joined(separator: " · ")
-    }
-
-    private func roundButton(_ icon: String, _ name: String, action: @escaping () -> Void) -> some View {
-        Button {
-            Haptics.tap()
-            action()
-        } label: {
-            Image(systemName: icon)
-                .font(.system(size: 16, weight: .semibold))
-                .frame(width: 40, height: 40)
-                .background(Color.ppButton)
-                .foregroundColor(.primary)
-                .clipShape(Circle())
-        }
-        .accessibilityLabel(name)
     }
 }
 
