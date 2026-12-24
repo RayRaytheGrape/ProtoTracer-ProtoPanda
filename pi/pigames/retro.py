@@ -6,9 +6,9 @@ Battery saves (SRAM) are loaded at start and written on stop and every 30 s when
 
 The bridge runs this file as a child process (python retro.py '<json config>'), so the emulator
 gets a CPU core of its own and a crashing core can't take the bridge down. Protocol:
-  stdin   b"K" + u16 LE button mask | b"V" + view byte (0 fit, 1 fill, 2 zoom) | b"P" + 0/1 pause
+  stdin   b"K" + u16 LE button mask | b"V" + view byte (place in scale.VIEWS) | b"M" + 0/1 whole screen too | b"P" + 0/1 pause
           | b"R" reset | b"S" save state | b"L" load state | b"Q" quit (saves first)
-  stdout  b"F" + 6144 bytes (64x32 RGB24) | b"J" + u32 LE length + JSON status
+  stdout  b"F" + 6144 bytes (64x32 RGB24) | b"G" + the same, the whole screen for the right panel | b"J" + u32 LE length + JSON status
 RetroRunner can also be used in-process (tests do).
 """
 
@@ -24,9 +24,11 @@ import time
 
 if __package__ in (None, ""):                       # run as a script (child process)
     sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-    from pigames.scale import Scaler, VIEWS, FRAME_BYTES  # noqa: E402
+    from pigames.scale import Scaler, VIEWS, FOLLOW, FRAME_BYTES  # noqa: E402
+    from pigames import camera  # noqa: E402
 else:
-    from .scale import Scaler, VIEWS, FRAME_BYTES
+    from .scale import Scaler, VIEWS, FOLLOW, FRAME_BYTES
+    from . import camera
 
 # ── systems and cores ─────────────────────────────────────────────────────────
 # cores: libretro core names in order of preference (file <name>_libretro.so)
@@ -108,6 +110,7 @@ ENV = dict(SET_ROTATION=1, GET_OVERSCAN=2, GET_CAN_DUPE=3, SET_MESSAGE=6, SHUTDO
 RETRO_DEVICE_JOYPAD = 1
 RETRO_DEVICE_ID_JOYPAD_MASK = 256
 RETRO_MEMORY_SAVE_RAM = 0
+RETRO_MEMORY_SYSTEM_RAM = 2
 
 # our button order (bit 0 = up) -> libretro joypad ids
 BUTTONS = ["up", "down", "left", "right", "a", "b", "x", "y", "l", "r", "start", "select"]
@@ -214,7 +217,8 @@ class RetroRunner:
     SRAM_EVERY = 30.0
 
     def __init__(self, core_path, rom_path, save_dir, system_dir, save_name, on_frame, on_status=None,
-                 view="fit", enhance=True, panel_fps=30.0, use_numpy=True):
+                 view="fit", enhance=True, panel_fps=30.0, use_numpy=True,
+                 system="", on_map=None, show_map=False):
         self.core_path = core_path
         self.rom_path = rom_path
         self.save_dir = save_dir
@@ -223,6 +227,19 @@ class RetroRunner:
         self.on_frame = on_frame
         self.on_status = on_status or (lambda s: None)
         self.scaler = Scaler(view, enhance, use_numpy)
+        self.map_scaler = Scaler("fit", enhance, use_numpy)
+        self.on_map = on_map or (lambda rgb: None)
+        self.show_map = bool(show_map)        # with a close-up view: the whole screen as well, for the right panel
+        self.next_map = 0.0
+        self.system = system
+        self.where = None                     # reads the player's place from this game's memory, if it is known
+        self.ram = None
+        self.mask = 0                         # held buttons, our order
+        # Pictures are made on a thread of their own, so the emulator never waits for them. Only the newest
+        # screen is kept: when it can't keep up, pictures are skipped.
+        self.shot = None
+        self.shot_ready = threading.Condition()
+        self.painter_err = False
         self.panel_dt = 1.0 / max(1.0, float(panel_fps))
         self.held = 0                 # libretro joypad mask
         self.latched = 0              # pressed since the last frame (short taps still count)
@@ -257,6 +274,7 @@ class RetroRunner:
             self.thread.join(timeout)
 
     def set_mask(self, mask):
+        self.mask = mask
         r = mask_to_retro(mask)
         self.latched |= r & ~self.held
         self.held = r
@@ -354,9 +372,36 @@ class RetroRunner:
         late = now - self.next_panel
         self.next_panel = (self.next_panel if late < self.panel_dt else now) + self.panel_dt
         raw = ctypes.string_at(data, pitch * height)
-        rgb = self.scaler.convert(raw, width, height, pitch, self.fmt, self.aspect)
-        self.sent += 1
-        self.on_frame(rgb)
+        player = None
+        if self.where and self.ram and self.scaler.view in FOLLOW:
+            try:
+                player = self.where(self.ram)
+            except (IndexError, ValueError):
+                self.where = None
+        with self.shot_ready:
+            self.shot = (raw, width, height, pitch, self.fmt, self.aspect, self.mask, player)
+            self.shot_ready.notify()
+
+    def _painter(self):
+        while True:
+            with self.shot_ready:
+                while self.shot is None:
+                    if not self.running:
+                        return
+                    self.shot_ready.wait(0.2)
+                shot, self.shot = self.shot, None
+            try:
+                rgb = self.scaler.convert(*shot)
+                self.sent += 1
+                self.on_frame(rgb)
+                now = time.monotonic()
+                if self.show_map and self.scaler.view in FOLLOW and now >= self.next_map:
+                    self.next_map = now + 0.25               # a quarter second is plenty for an overview
+                    self.on_map(self.map_scaler.convert(*shot[:6]))
+            except Exception as e:                           # one odd picture must not end the game
+                if not self.painter_err:
+                    self.painter_err = True
+                    self.on_status({"message": f"picture problem: {e}"[:200]})
 
     def _audio(self, left, right):
         pass
@@ -471,6 +516,11 @@ class RetroRunner:
             self.info = {"core": (si.library_name or b"").decode(errors="replace"),
                          "core_version": (si.library_version or b"").decode(errors="replace")}
             path_b = os.path.abspath(self.rom_path).encode()
+            try:
+                with open(self.rom_path, "rb") as f:
+                    self.where = camera.known(self.system, f.read(1 << 17))
+            except (OSError, IndexError):
+                pass
             gi = GameInfo(path=path_b, data=None, size=0, meta=None)
             buf = None
             if not si.need_fullpath:
@@ -499,6 +549,11 @@ class RetroRunner:
 
     def _loop(self, lib):
         sram_hash = self._load_sram()
+        size = lib.retro_get_memory_size(RETRO_MEMORY_SYSTEM_RAM) if self.where else 0
+        ptr = lib.retro_get_memory_data(RETRO_MEMORY_SYSTEM_RAM) if size else None
+        self.ram = (ctypes.c_uint8 * size).from_address(ptr) if ptr else None
+        painter = threading.Thread(target=self._painter, daemon=True, name="painter")
+        painter.start()
         last_sram = time.monotonic()
         self.on_status({"started": True, "fps_target": round(self.fps, 2), **self.info})
         frame_dt = 1.0 / self.fps
@@ -545,6 +600,8 @@ class RetroRunner:
                     next_t = time.monotonic()
         finally:
             self._save_sram(sram_hash)
+            self.running = False
+            painter.join(2)
 
 
 # ── child process ─────────────────────────────────────────────────────────────
@@ -570,7 +627,8 @@ def child_main(conf):
 
     r = RetroRunner(conf["core"], conf["rom"], conf["save_dir"], conf["system_dir"], conf["save_name"],
                     on_frame, on_status, conf.get("view", "fit"), conf.get("enhance", True),
-                    conf.get("panel_fps", 30))
+                    conf.get("panel_fps", 30), system=conf.get("system", ""),
+                    on_map=lambda rgb: write(b"G" + rgb), show_map=conf.get("map", False))
     r.start()
     inp = sys.stdin.buffer
 
@@ -597,6 +655,11 @@ def child_main(conf):
             if v is None:
                 break
             r.set_view(VIEWS[min(len(VIEWS) - 1, v[0])])
+        elif k == b"M":
+            v = read(1)
+            if v is None:
+                break
+            r.show_map = bool(v[0])
         elif k == b"P":
             v = read(1)
             if v is None:

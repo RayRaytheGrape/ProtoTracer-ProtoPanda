@@ -27,7 +27,7 @@ from collections import deque
 
 from . import retro
 from .packs import PackRunner, is_pack, read_meta
-from .scale import VIEWS
+from .scale import FOLLOW, VIEWS
 
 try:
     from media import safe_name
@@ -99,8 +99,9 @@ def _pause_frame(rgb):
 class RomSession:
     """One emulator run: a child process (retro.py) by default, or an in-process thread."""
 
-    def __init__(self, conf, on_frame, on_status, isolate=True):
+    def __init__(self, conf, on_frame, on_status, isolate=True, on_map=None):
         self.on_frame = on_frame
+        self.on_map = on_map or (lambda rgb: None)
         self.on_status = on_status
         self.isolate = isolate
         self.ended = False
@@ -115,7 +116,8 @@ class RomSession:
         else:
             self.runner = retro.RetroRunner(conf["core"], conf["rom"], conf["save_dir"], conf["system_dir"],
                                             conf["save_name"], on_frame, self._status, conf.get("view", "fit"),
-                                            conf.get("enhance", True), conf.get("panel_fps", PANEL_FPS))
+                                            conf.get("enhance", True), conf.get("panel_fps", PANEL_FPS),
+                                            system=conf.get("system", ""), on_map=self.on_map, show_map=conf.get("map", False))
             self.runner.start()
 
     def _send(self, b):
@@ -136,6 +138,12 @@ class RomSession:
             self._send(b"V" + bytes((VIEWS.index(view),)))
         else:
             self.runner.set_view(view)
+
+    def set_map(self, on):
+        if self.isolate:
+            self._send(b"M" + (b"\x01" if on else b"\x00"))
+        else:
+            self.runner.show_map = on
 
     def set_paused(self, paused):
         if self.isolate:
@@ -187,11 +195,11 @@ class RomSession:
                 t = self._read_exact(1)
                 if t is None:
                     break
-                if t == b"F":
+                if t in (b"F", b"G"):
                     rgb = self._read_exact(FRAME_BYTES)
                     if rgb is None:
                         break
-                    self.on_frame(rgb)
+                    (self.on_frame if t == b"F" else self.on_map)(rgb)
                 elif t == b"J":
                     n = self._read_exact(4)
                     body = self._read_exact(struct.unpack("<I", n)[0]) if n else None
@@ -238,12 +246,13 @@ class PiGames:
         self.builtin_dir = BUILTIN_DIR
         self.isolate = isolate
         self.settings_path = os.path.join(self.root, "settings.json")
-        self.settings = {"view": "fit"}
+        self.settings = {"view": "near", "map": False}
         try:
             with open(self.settings_path) as f:
                 s = json.load(f)
             if s.get("view") in VIEWS:
                 self.settings["view"] = s["view"]
+            self.settings["map"] = s.get("map") is True
         except (OSError, ValueError, AttributeError):
             pass
         self.lock = threading.RLock()            # start/stop/delete one at a time
@@ -386,7 +395,7 @@ class PiGames:
     def state(self):
         systems = self.systems()
         return {"systems": systems, "games": self.games(), "running": self.running(),
-                "view": self.settings["view"], "cores_hint": self.cores_hint(systems),
+                "view": self.settings["view"], "map": self.settings["map"], "views": VIEWS, "cores_hint": self.cores_hint(systems),
                 "head_pad": True}                     # the pad also plays the head's own games
 
     # ── uploads ──
@@ -570,13 +579,14 @@ class PiGames:
                 enhance = bool(m.settings.get("enhance", True)) if m is not None and hasattr(m, "settings") else True
                 conf = {"core": core_path, "rom": g["path"], "save_dir": self.dirs["saves"],
                         "system_dir": self.dirs["system"], "save_name": os.path.splitext(os.path.basename(g["path"]))[0],
-                        "view": self.settings["view"], "enhance": enhance,
+                        "view": self.settings["view"], "map": self.settings["map"], "system": g["system"], "enhance": enhance,
                         "panel_fps": PANEL_FPS_FAST if self._fast_link() else PANEL_FPS}
                 cur["core"] = core
                 self.cur = cur
                 self._take_panels()
                 try:
-                    sess = RomSession(conf, lambda rgb, c=cur: self._frame(c, rgb), self._rom_status, self.isolate)
+                    sess = RomSession(conf, lambda rgb, c=cur: self._frame(c, rgb), self._rom_status, self.isolate,
+                                      on_map=lambda rgb, c=cur: c.__setitem__("map_rgb", rgb))
                 except Exception as e:
                     self.cur = None
                     self._give_back_panels()
@@ -663,7 +673,10 @@ class PiGames:
         m = getattr(self.bridge, "media", None)
         if m is not None:
             try:
-                m.show_frame(rgb)
+                if self.settings["map"] and self.settings["view"] in FOLLOW and c.get("map_rgb"):
+                    m.show_frame(rgb, right=c["map_rgb"])
+                else:
+                    m.show_frame(rgb)
             except Exception:
                 pass
 
@@ -722,15 +735,31 @@ class PiGames:
         self.log(f"[pigames] deleted {g['id']}")
         return True, None
 
-    def set_view(self, view):
-        if view not in VIEWS:
-            return False, "view must be fit, fill or zoom"
-        self.settings["view"] = view
+    def set_map(self, on):
+        """The whole screen on the right panel while the left one shows a close-up."""
+        self.settings["map"] = bool(on)
+        self._save_settings()
+        c = self.cur
+        if c and c["kind"] == "rom" and c.get("session"):
+            c["session"].set_map(bool(on))
+        return True, None
+
+    def _save_settings(self):
         try:
             with open(self.settings_path, "w") as f:
                 json.dump(self.settings, f)
         except OSError:
             pass
+
+    def set_view(self, view):
+        if view == "next":                       # the button on the game pad
+            order = ("near", "close", "fit")
+            v = self.settings["view"]
+            view = order[(order.index(v) + 1) % 3] if v in order else order[0]
+        if view not in VIEWS:
+            return False, "view must be one of " + ", ".join(VIEWS)
+        self.settings["view"] = view
+        self._save_settings()
         c = self.cur
         if c and c["kind"] == "rom" and c.get("session"):
             c["session"].set_view(view)
@@ -752,6 +781,8 @@ class PiGames:
             return self.delete(obj.get("id"))
         if a == "view":
             return self.set_view(obj.get("view"))
+        if a == "map":
+            return self.set_map(obj.get("on"))
         if a in ("save_state", "load_state"):
             return self.save_state(load=a == "load_state")
         return False, "unknown action"

@@ -1,2 +1,2 @@
-pp-20261222a
-Radio tab in the iPhone app, pager reading (POCSAG and FLEX), station names, weather alerts, USB/LSB/CW, clean FM sound, position from nearby Wi-Fi, sliders that work by touch, a bigger game pad within reach that also plays the games on the head, and smoother games.
+pp-20261224a
+Console games are readable now: a close-up that follows your character, sharper shrinking and a dimmed sky. iPhone screen mirroring rebuilt.

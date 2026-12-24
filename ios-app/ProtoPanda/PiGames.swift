@@ -103,6 +103,13 @@ final class PiGamesModel: ObservableObject {
     @Published var systems: [PiSystem] = []
     @Published var games: [PiGame] = []
     @Published var view = "fit"
+    @Published var views: [String] = ["fit", "fill", "zoom"]
+    @Published var map = false
+
+    static let viewNames = ["near": "Follow", "close": "Follow close", "fit": "Whole screen", "fill": "Fill", "zoom": "Middle"]
+    /// The ways this Pi can show a game, best first (an older Pi can't follow the character).
+    var viewChoices: [String] { ["near", "close", "fit", "fill", "zoom"].filter { views.contains($0) } }
+    var canFollow: Bool { views.contains("near") }
     @Published var coresHint = ""
     @Published var uploading: String?
     private(set) var pad: PiPadSender?
@@ -140,6 +147,8 @@ final class PiGamesModel: ObservableObject {
         systems = (r.json["systems"] as? [[String: Any]] ?? []).compactMap { PiSystem(json: $0) }
         games = (r.json["games"] as? [[String: Any]] ?? []).compactMap { PiGame(json: $0) }
         view = r.json["view"] as? String ?? "fit"
+        views = r.json["views"] as? [String] ?? ["fit", "fill", "zoom"]
+        map = r.json["map"] as? Bool ?? false
         coresHint = r.json["cores_hint"] as? String ?? ""
         store.piGame = r.json["running"] as? [String: Any]
         phase = .ready
@@ -199,6 +208,20 @@ final class PiGamesModel: ObservableObject {
         let old = view
         view = v
         if !(await action(["action": "view", "view": v])) { view = old }
+    }
+
+    /// The next useful view, for the button on the game pad.
+    func nextView() async {
+        let order = ["near", "close", "fit"]
+        let at = order.firstIndex(of: view) ?? 2
+        let next = order[(at + 1) % order.count]
+        await setView(next)
+        store?.show(Self.viewNames[view] ?? view)
+    }
+
+    func setMap(_ on: Bool) async {
+        map = on
+        if !(await action(["action": "map", "on": on])) { map = !on }
     }
 
     /// Sends a file picked in Files (a ROM or a game pack .zip) to the Pi.

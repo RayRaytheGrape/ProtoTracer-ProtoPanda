@@ -183,10 +183,12 @@ details summary { cursor:pointer; color:var(--link); font-size:14px; padding:6px
 .pg-mid { margin:12px 0 2px; }
 .pg-full { position:fixed; inset:0; z-index:40; background:var(--bg); display:flex; flex-direction:column;
   padding:calc(env(safe-area-inset-top) + 8px) calc(env(safe-area-inset-right) + 10px) calc(env(safe-area-inset-bottom) + 10px) calc(env(safe-area-inset-left) + 10px); }
-.pg-full .pg-head { display:flex; align-items:center; gap:8px; }
+.pg-full .pg-head { display:flex; align-items:center; gap:6px; }
 .pg-full .pg-head .t { flex:1; min-width:0; }
 .pg-full .pg-head .t b { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-.pg-full .pg-head button { min-width:44px; padding:8px 12px; }
+.pg-full .pg-head button { min-width:44px; min-height:44px; padding:8px 9px; font-size:15px; }
+.pg-full .pg-head .t span { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+#toast { z-index:60 !important; }
 .pg-full .pg-set { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:4px 12px; margin-top:8px; }
 /* the pad fills the rest of the screen, its buttons at the bottom under the thumbs */
 .pg-full .pg-pad { flex:1; min-height:0; margin:8px 0 0; background:none; border:0; padding:0 0 var(--lift); display:flex; flex-direction:column; justify-content:flex-end; }

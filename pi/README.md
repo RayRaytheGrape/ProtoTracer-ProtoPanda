@@ -159,7 +159,7 @@ The Pi can run games itself and show them on the visor at 64x32 (`pigames/`, ful
   are included: use your own cartridge dumps or homebrew.
 - **Game packs**: small Python games written for the visor (a folder or .zip with `game.py`). Three come built in.
   Packs run as Python code with the bridge's permissions, so only install packs you trust.
-- **Fit / Fill / Zoom** picks how a console screen fits the panels. Battery saves are kept in
+- **Fit / Fill / Zoom** picks how a console screen fits the panels (**Follow** keeps a close-up on your character). Battery saves are kept in
   `/var/lib/protopanda/pigames/saves`.
 - Controls come from the phone (page, app, or a Bluetooth/USB controller paired with the phone): `POST
   /api/pigames/input` or UDP port 5007. The emulator runs in its own process, on its own CPU core.

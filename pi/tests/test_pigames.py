@@ -65,7 +65,9 @@ class FakeMedia:
         self.settings = {"enhance": True}
         self.stopped = 0
 
-    def show_frame(self, rgb):
+    def show_frame(self, rgb, right=None):
+        if right is not None:
+            self.rights = getattr(self, "rights", []) + [bytes(right)]
         if len(rgb) != 6144:
             self.bad += 1
         self.frames.append(bytes(rgb))
@@ -400,6 +402,10 @@ def test_http(pg, bridge):
               and json.load(open(pg.settings_path))["view"] == "zoom")
         code, r = http(base, "POST", "/api/pigames", {"action": "view", "view": "huge"})
         check("view: bad value refused", code == 409 and r["ok"] is False and r["view"] == "zoom")
+        code, r = http(base, "POST", "/api/pigames", {"action": "view", "view": "next"})
+        check("view next", code == 200 and r["view"] == "near" and "close" in r["views"])
+        code, r = http(base, "POST", "/api/pigames", {"action": "map", "on": True})
+        check("whole screen on the right: saved", code == 200 and r["map"] is True and json.load(open(pg.settings_path))["map"] is True)
         code, r = http(base, "POST", "/api/pigames", {"action": "stop"})
         check("stop: running null", code == 200 and r["ok"] and r["running"] is None)
         check("SSE pigame null on stop", bridge.events and bridge.events[-1] == ("pigame", None), bridge.events[-1:])
@@ -697,6 +703,11 @@ def test_retro_child(core, tmp):
     wait_for(lambda: (pg.running() or {}).get("fps"), 3)
     r = pg.running()
     check("child: running has fps and speed", r and r["fps"] > 10 and r.get("speed"), r)
+    pg.action({"action": "view", "view": "close"})
+    pg.action({"action": "map", "on": True})
+    check("child: whole screen for the right panel", wait_for(lambda: len(getattr(bridge.media, "rights", [])) > 5, 4)
+          and all(len(f) == 6144 for f in bridge.media.rights))
+    pg.action({"action": "map", "on": False})
     pg.action({"action": "view", "view": "zoom"})
     pg.action({"action": "pause"})
     time.sleep(0.5)

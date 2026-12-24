@@ -68,13 +68,25 @@ Some cores want BIOS files. Most of the cores above don't. If one does, put the 
 
 A console screen is much bigger than the visor (the NES is 256x240), so it has to be shrunk. Pick a view:
 
-- **Fit**: the whole screen, with black bars at the sides. Nothing is cut off. This is the default.
+- **Follow** (`near`, the default): a 3:1 close-up (192x96 console pixels) that follows your character. On handhelds
+  (Game Boy, Game Gear) it is 2:1.
+- **Follow close** (`close`): the same at 2:1 (128x64 console pixels). Characters are biggest, you see less ahead.
+- **Whole screen** (`fit`): everything, with black bars at the sides.
 - **Fill**: fills the whole visor and cuts off the top and bottom.
-- **Zoom**: shows only the middle of the screen (about 128x64 console pixels), so everything is twice as big.
+- **Middle** (`zoom`): shows only the middle of the screen (about 128x64 console pixels), so everything is twice as big.
   Good for games where the action stays in the middle.
 
-The choice is remembered. The picture is averaged in linear light (like media), so small bright
-things stay visible. With **Enhance** on (the switch in Media) colours get a small boost and
+The **View** button (an eye in the app) on the game pad switches between Follow, Follow close and Whole screen while you
+play: use Whole screen for menus and text. "Whole screen on the right panel" shows the overview there while the left
+panel follows.
+
+How it finds your character: a few games are known by their title and their memory says where the player is (Super
+Mario World, Sonic 1 and 2). For all others the Pi watches the picture: what moves against the scrolling background
+while you hold buttons is taken to be you, and its colours are remembered. It can be fooled, for example by a crowd of
+moving things; then use another view.
+
+The choice is remembered. Pixels that stand out (eyes, outlines, shots) count more than plain ones when the picture
+is shrunk, in linear light, and with Enhance on a plain sky is dimmed so the things in front of it stand out. With **Enhance** on (the switch in Media) colours get a small boost and
 near-black becomes black. Rotate and mirror from Media apply to games too.
 
 ### Speed
@@ -236,7 +248,7 @@ Keep the state in `self`, move things by speed times `dt`, and the game runs the
 - `POST /api/pigames/upload?name=<file name>` with the file as the body
   (`application/octet-stream`). Answers `{"ok": true, "id", "name"}` or `{"ok": false, "error"}`.
 - `POST /api/pigames` with `{"action": "start", "id": ...}`, `stop`, `pause` (toggles), `reset`,
-  `{"action": "delete", "id": ...}`, `{"action": "view", "view": "fit"|"fill"|"zoom"}`. Answers `ok` and
+  `{"action": "delete", "id": ...}`, `{"action": "view", "view": "near"|"close"|"fit"|"fill"|"zoom"|"next"}`, `{"action": "map", "on": true}`. Answers `ok` and
   `error` plus the same fields as GET. Also `save_state` and `load_state` for console games.
 - `POST /api/pigames/input` with `{"keys": ["up", "a"]}`: everything held right now. Send it on every
   press and release, and again every second or so while something is held (held buttons are let go

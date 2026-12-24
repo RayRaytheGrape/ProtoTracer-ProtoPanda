@@ -14,7 +14,7 @@
   "use strict";
   const EXTS = [".nes", ".gb", ".gbc", ".gba", ".sms", ".gg", ".md", ".gen", ".sfc", ".smc", ".zip"];
   const MAX = 64 * 1024 * 1024;
-  const VIEWS = [["fit", "Whole screen"], ["fill", "Fill"], ["zoom", "Zoom"]];
+  const VIEWS = [["near", "Follow"], ["close", "Follow close"], ["fit", "Whole screen"], ["fill", "Fill"], ["zoom", "Middle"]];
   // keyboard (e.code) -> button
   const KEYS = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", KeyX: "a", KeyZ: "b", KeyS: "x", KeyA: "y",
                 KeyQ: "l", KeyW: "r", Enter: "start", NumpadEnter: "start", ShiftLeft: "select", ShiftRight: "select"};
@@ -37,7 +37,7 @@
     el.innerHTML = `
       <div class="pg-head"><button data-p="close" data-nobusy aria-label="Close the pad">✕</button>
         <div class="t"><b data-p="title"></b><span class="small" data-p="sub"></span></div>
-        <button data-p="pause" data-nobusy>Pause</button><button data-p="stop" data-nobusy class="dang">Stop</button>
+        <button data-p="view" data-nobusy aria-label="Change the view">View</button><button data-p="pause" data-nobusy>Pause</button><button data-p="stop" data-nobusy class="dang">Stop</button>
         <button data-p="cog" data-nobusy aria-label="Pad size and height">⚙</button></div>
       <div class="pg-set hidden" data-p="set">
         <div class="row"><label>Size</label><input type="range" data-p="size" min="70" max="115"></div>
@@ -176,6 +176,7 @@
       q("sub").textContent = g.error || g.sub || "";
       q("help").textContent = head ? head.help || "" : "";
       q("pause").classList.toggle("hidden", !!head || !info);
+      q("view").classList.toggle("hidden", !!head || !info || !acts.view);
       q("pause").textContent = info && info.paused ? "Resume" : "Pause";
     }
     function open(g) {
@@ -194,6 +195,7 @@
       const a = b.dataset.p;
       if (a === "close") close();
       else if (a === "cog") q("set").classList.toggle("hidden");
+      else if (a === "view" && acts.view) acts.view();
       else if (a === "pause" && acts.pause) acts.pause();
       else if (a === "stop") { const stop = head ? head.stop : acts.stop; close(); if (stop) stop(); }
     });
@@ -246,7 +248,9 @@
         <div class="bar hidden" data-pg="upBar"><i></i></div>
         <div class="small" data-pg="upInfo" style="margin-top:6px">Your own ROM files (.nes .gb .gbc .gba .sms .gg .md .sfc …) or a game pack .zip. Up to 64 MB.</div>
         <h3>Picture on the visor</h3>
-        <div class="seg" data-pg="views">${VIEWS.map(([v, t]) => `<button data-pgview="${v}" data-nobusy>${t}</button>`).join("")}</div>
+        <div class="g3" data-pg="views">${VIEWS.map(([v, t]) => `<button data-pgview="${v}" data-nobusy>${t}</button>`).join("")}</div>
+        <div class="small" style="margin-top:6px">Follow keeps a big view on your character. Whole screen shows everything, small.</div>
+        <div class="switch hidden" data-pg="mapRow"><span>Whole screen on the right panel<small>while the left one follows your character. A bit fewer pictures a second.</small></span><button class="tog" data-pga="map" data-nobusy aria-label="Whole screen on the right panel"></button></div>
         <h3>Systems</h3>
         <div class="pg-sys" data-pg="systems"></div>
         <div class="small hidden" data-pg="hint" style="margin-top:6px"></div>
@@ -311,8 +315,12 @@
         root.querySelector('[data-pga="pause"]').textContent = run.paused ? "Resume" : "Pause";
       }
       PiPad.game(run ? {title: run.name || run.id, sub: q("nowSub").textContent, paused: !!run.paused, error: run.error} : null,
-        {pause: () => act({action: "pause"}), stop: () => act({action: "stop"})});
+        {pause: () => act({action: "pause"}), stop: () => act({action: "stop"}),
+         view: st.views && run && run.system !== "pack" ? () => act({action: "view", view: "next"}).then(() => toastView()) : null});
       root.querySelectorAll("[data-pgview]").forEach(b => b.classList.toggle("sel", b.dataset.pgview === (st.view || "fit")));
+      root.querySelectorAll("[data-pgview]").forEach(b => b.classList.toggle("hidden", !(st.views || ["fit", "fill", "zoom"]).includes(b.dataset.pgview)));
+      q("mapRow").classList.toggle("hidden", !["near", "close"].includes(st.view));
+      root.querySelector("[data-pga=map]").classList.toggle("sel", !!st.map);
       const games = (st.games || []).slice().sort((a, b) => String(a.name).localeCompare(String(b.name)));
       q("list").innerHTML = games.length ? games.map(g => {
         const s = g.kind === "pack" ? "Game pack" : (sys[g.system] || {}).name || g.system || "";
@@ -332,6 +340,8 @@
       if (msg) { q("upInfo").textContent = msg; msg = ""; }
     }
 
+    const toastView = () => { const v = VIEWS.find(x => x[0] === (st && st.view)); if (v && opt.toast) opt.toast(v[1]); };
+
     // ───── buttons ─────
     root.addEventListener("click", e => {
       const b = e.target.closest("button"); if (!b || !root.contains(b)) return;
@@ -347,6 +357,7 @@
       if (b.dataset.pgview) { st.view = b.dataset.pgview; render(); return act({action: "view", view: b.dataset.pgview}); }
       const a = b.dataset.pga;
       if (a === "pad") return PiPad.open();
+      if (a === "map") { st.map = !st.map; render(); return act({action: "map", on: st.map}); }
       if (a === "pause") { if (st.running) st.running.paused = !st.running.paused; render(); return act({action: "pause"}); }
       if (a === "reset") { if (!confirm("Restart this game from the beginning?")) return; return act({action: "reset"}); }
       if (a === "stop") { PiPad.release(); return act({action: "stop"}); }

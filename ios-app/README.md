@@ -44,7 +44,9 @@ head" and More screens.
   or a friend on the same phone), Dodge, Reaction duel (party game) and Simon. The same page works on the Pi site
   at `/app/games.html`.
 - **Screen** (in Live): mirror the phone's screen onto the visor with the system broadcast button. That's the
-  ProtoPanda Screen extension, which shrinks every frame to 64×32 on the phone.
+  ProtoPanda Screen extension, which shrinks every frame to 64×32 on the phone. Start it from that page: the app
+  tells the extension where the head is, and the page shows how it is going. The extension must survive sideloading:
+  answer "Keep App Extensions" in SideStore/AltStore, and don't remove plug-ins in Sideloadly.
 - **Cut out people**: on-phone AI (Vision) removes the background, for the camera mirror and the converter.
 - **Updates** (More → Updates): the phone downloads the latest update bundle from GitHub with its own internet
   (mobile data still works on the ProtoPanda hotspot), keeps it, and installs it on the head. One file updates the

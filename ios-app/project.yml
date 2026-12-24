@@ -75,7 +75,6 @@ targets:
     platform: iOS
     sources:
       - path: ScreenBroadcast
-      - path: ProtoPanda/FrameKit.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.protopanda.remote.broadcast
@@ -93,6 +92,9 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSLocalNetworkUsageDescription: Sends your screen to the head's Raspberry Pi on the local network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
         NSExtension:
           NSExtensionPointIdentifier: com.apple.broadcast-services-upload
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SampleHandler

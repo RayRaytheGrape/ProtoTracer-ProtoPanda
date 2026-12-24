@@ -173,15 +173,18 @@ struct PiGamesView: View {
 
         Section {
             Picker("Picture", selection: Binding(get: { model.view }, set: { v in Task { await model.setView(v) } })) {
-                Text("Whole screen").tag("fit")
-                Text("Fill").tag("fill")
-                Text("Zoom").tag("zoom")
+                ForEach(model.viewChoices, id: \.self) { v in
+                    Text(PiGamesModel.viewNames[v] ?? v).tag(v)
+                }
             }
-            .pickerStyle(.segmented)
+            .pickerStyle(.menu)
+            if model.view == "near" || model.view == "close" {
+                Toggle("Whole screen on the right panel", isOn: Binding(get: { model.map }, set: { on in Task { await model.setMap(on) } }))
+            }
         } header: {
             Text("Picture on the visor")
         } footer: {
-            Text("Whole screen shows all of the game. Fill and Zoom make it bigger and cut off the edges.")
+            Text("Follow keeps a big view on your character. Whole screen shows everything, small. The eye button on the game pad switches while you play.")
         }
 
         if !model.systems.isEmpty {
@@ -281,6 +284,9 @@ struct PlayView: View {
             }
             Spacer(minLength: 0)
             if let r = running {
+                if model.canFollow && r.system != "pack" {
+                    PadBarButton(icon: "eye", name: "Change the view") { Task { await model.nextView() } }
+                }
                 PadBarButton(icon: r.paused ? "play.fill" : "pause.fill", name: r.paused ? "Resume" : "Pause") {
                     Task { await model.pause() }
                 }
@@ -318,6 +324,7 @@ struct PlayView: View {
         guard let r = running else { return "Pick a game in the library" }
         var parts: [String] = []
         if !r.system.isEmpty { parts.append(model.systemName(r.system)) }
+        if model.canFollow && r.system != "pack" { parts.append(PiGamesModel.viewNames[model.view] ?? model.view) }
         if r.paused { parts.append("paused") } else if r.fps > 0 { parts.append("\(Int(r.fps.rounded())) fps") }
         if !controllers.names.isEmpty { parts.append("controller connected") }
         return parts.joined(separator: " · ")
