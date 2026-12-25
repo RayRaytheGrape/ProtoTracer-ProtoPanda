@@ -191,6 +191,9 @@ class Bridge:
         self.oled = None            # last {"type":"oled"} frame (1-bit, base64), see /api/oled
         self.oled_at = 0.0
         self.oled_supported = None  # False once the firmware answers "unknown cmd"
+        self.rf = None              # last {"type":"rf"}: how quiet the head keeps its wires for the radio (radio_quiet.py)
+        self.rf_at = 0.0
+        self.rf_ok = None           # True/False once the firmware has answered
         self.data_dir = os.path.dirname(os.path.abspath(data_dir))
         self.pigames = None         # PiGames (pigames/), set in main()
         # Panel layout for media/games ({"cmd":"layout","media":"copy"|"mirror"}): the user's last
@@ -353,6 +356,9 @@ class Bridge:
                     self.imu_published = self.imu_at
                     self.publish("imu", msg)
                 return
+            if kind == "rf":                # every few seconds while the radio listens
+                self.rf, self.rf_at, self.rf_ok = msg, time.monotonic(), True
+                return
             if kind == "magcal":            # compass calibration: a few per second while it runs
                 self.magcal = msg
                 self.publish("magcal", msg)
@@ -371,6 +377,7 @@ class Bridge:
             if kind == "hello":
                 self.faces = []
                 self.layout_sent = False    # the ESP restarted: check its layout again
+                self.rf_ok = None           # and maybe with newer firmware
                 self.esp_ota = msg.get("ota") or 0
                 self.hello_t = time.time()
                 self.send({"cmd": "faces"})
@@ -390,8 +397,16 @@ class Bridge:
                     self.oled_supported = False
                 self.publish("reply", msg)
                 return                      # sent every few seconds while a page watches: keep it out of the log
+            if kind == "reply" and msg.get("cmd") == "rf":
+                self.rf_ok = False          # only older firmware answers this way
+                return
             self.publish("reply", msg)
         self.add_log(line)
+
+    def panels_taken(self):
+        """Something other than the face is on the panels: a game, a clip or a live picture."""
+        s = self.status or {}
+        return bool(s.get("game") or s.get("media") not in (None, "", "face") or (self.pigames and self.pigames.active()))
 
     # ── panel layout preference ──
     def _sync_layout(self, status):
@@ -874,9 +889,7 @@ class Shuffle:
                 continue
             self.next_at = time.time() + every
             s = b.status or {}
-            if s.get("game") or (s.get("media") not in (None, "", "face")) or (b.sdr and b.sdr.running and b.sdr.conf.get("panels")):
-                continue
-            if getattr(b, "pigames", None) and b.pigames.active():
+            if b.panels_taken() or (b.sdr and b.sdr.running and b.sdr.conf.get("panels")):
                 continue
             pool = [i for i in (self.conf["faces"] or range(len(b.faces))) if i < len(b.faces) and i != s.get("face")]
             if pool:

@@ -8,7 +8,7 @@
 <meta name="theme-color" content="#FFF8EE" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1D1B22" media="(prefers-color-scheme: dark)">
 <link rel="icon" type="image/png" href="/app/icon-192.png">
-<link rel="stylesheet" href="/app/style.css?v=6">
+<link rel="stylesheet" href="/app/style.css?v=7">
 <title>ProtoPanda</title>
 <style>
   body { font-size:15px; }
@@ -198,13 +198,16 @@
   <div class="row"><label>Zoom</label><div class="seg" style="flex:1"><button data-zoom="1">1×</button><button data-zoom="2">2×</button><button data-zoom="4">4×</button></div></div>
   <div class="row"><label>Contrast</label><input id="sdrRange" type="range" min="15" max="70"><span class="val" id="sdrRangeV"></span></div>
   <div class="row"><label>Speed</label><input id="sdrSpeed" type="range" min="1" max="30"><span class="val" id="sdrSpeedV"></span></div>
-  <div class="row"><label>On panels</label><div class="seg" style="flex:1"><button data-panels="1">Yes</button><button data-panels="0">Page only</button></div></div>
+  <div class="row"><label>Panels</label><div class="seg" style="flex:1"><button data-visor="radio">Radio</button><button data-visor="face">Face</button><button data-visor="dark">Dark</button></div></div>
+  <div class="small">Dark: no lights on the panels while you listen, the least noise. The face makes less than the radio picture.</div>
   <div class="row"><label>Gain</label><div class="seg" style="flex:1"><button id="gainAuto">Auto</button><button id="gainMan">Manual</button></div></div>
   <div class="row" id="gainRow"><label></label><input id="sdrGain" type="range" min="0" max="28"><span class="val" id="sdrGainV"></span></div>
   <div class="row"><label>Squelch</label><input id="sdrSq" type="range" min="0" max="40"><span class="val" id="sdrSqV"></span></div>
   <div class="row ppm-row"><label>PPM</label><input id="sdrPpm" type="number" step="1"></div>
   <div class="row"><label>Receiver</label><div class="seg" style="flex:1"><button data-stog="agc">Digital AGC</button><button data-stog="bias_tee">Bias tee</button><button data-stog="hf">HF &lt;24 MHz</button></div></div>
   <div class="small">Bias tee puts 4.5 V on the antenna socket: only with an LNA or active antenna. HF uses direct sampling on a V3; a V4 does HF by itself.</div>
+  <h3>Noise from the head</h3>
+  <div id="noiseBox"></div>
   <div class="row"><label>Bookmarks</label><div class="grid" style="flex:1" id="sdrMarks"></div></div>
   <div class="seg"><button id="sdrMark">★ Bookmark this</button><button id="sdrScan">Scan</button></div>
   <details><summary>Planes radar position and compass</summary>
@@ -214,8 +217,8 @@
     <div class="row"><label>Wi-Fi</label><div class="seg" style="flex:1"><button data-stog="wifi_loc">Find me by Wi-Fi</button></div></div>
     <div class="small" id="sdrWifi"></div>
     <div class="row"><input id="sdrGkey" type="password" placeholder="Google key (optional)" autocomplete="off"><button id="sdrGkeySet">Save</button></div>
-    <div class="small">Sends the addresses of nearby Wi-Fi routers (not their names) to beacondb.net to look up where you are.</div>
-    <div class="small">Browsers only share your location with https pages, so on http://proto.local the button may not work: the iPhone app can do it (and follow you), or type/paste the position.</div>
+    <div class="small">The backup for when no phone tells it. Sends the addresses of nearby Wi-Fi routers (not their names) to beacondb.net to look up where you are.</div>
+    <div class="small">Browsers only share your location with https pages, so on http://proto.local the button may not work: the iPhone app can do it (and with Follow me it carries on with the phone locked), or type/paste the position.</div>
     <div class="row"><label>Head turn</label><div class="seg" style="flex:1"><button data-turn="1">Turns with me</button><button data-turn="0">North up</button></div></div>
     <div class="row"><label>Right panel</label><div class="seg" style="flex:1"><button data-info="1">Plane details</button><button data-info="0">Radar too</button></div></div>
     <div class="small" id="sdrHdg">No head sensor (MPU6050/MPU9250) seen yet.</div>
@@ -273,6 +276,7 @@
 
 <script src="/app/sliders.js"></script>
 <script src="/app/pigames.js"></script>
+<script src="/app/noise.js"></script>
 <script>
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 
@@ -665,13 +669,15 @@ PiGames($("#piGames"), {toast, subscribe: (n, fn) => onEvent(n, e => fn(JSON.par
   $("#pagerClear").onclick = () => { msgs = []; return api({action:"clear_messages"}); };
   $("#sdrGkeySet").onclick = () => { const k = $("#sdrGkey").value.trim(); $("#sdrGkey").value = ""; return api({google_key: k}); };
   onEvent("pager", e => { msgs.unshift(JSON.parse(e.data)); msgs.length = Math.min(200, msgs.length); if (sdr) renderPagers(); });
+  PPNoise.init(o => api(o));
+  onEvent("sdrquiet", e => PPNoise.test(JSON.parse(e.data)));
   onEvent("sdrrds", e => { if (sdr) { sdr.rds = JSON.parse(e.data); render(); } });
   onEvent("sdrloc", e => { if (sdr) { const d = JSON.parse(e.data); sdr.wifi = d.wifi; Object.assign(sdr.conf, d.conf); render(); } });
   function render() {
     if (!sdr) return;
     const c = sdr.conf;
     $("#sdrLocInfo").textContent = c.lat != null
-      ? `Radar centre ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} (${({iphone: "from the iPhone app", browser: "from a browser", typed: "typed in", wifi: "from Wi-Fi around you"})[c.loc_src] || "set"}${c.loc_acc ? `, ±${c.loc_acc} m` : ""}).`
+      ? `Radar centre ${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} (${({iphone: "from the iPhone app", browser: "from a browser", typed: "typed in", wifi: "from Wi-Fi around you"})[c.loc_src] || "set"}${c.loc_acc ? `, ±${c.loc_acc} m` : ""}${c.loc_t ? `, ${new Date(c.loc_t * 1000).toLocaleString([], {weekday: "short", hour: "2-digit", minute: "2-digit"})}` : ""}).`
       : "No position yet: the radar guesses from the planes it hears.";
     $("#sdrFreq").textContent = c.view === "radar" ? `${sdr.planes} planes` : `${(c.freq/1e6).toFixed(3)} MHz`;
     $("#sdrState").textContent = sdr.running ? (sdr.source || "on") : "off";
@@ -684,7 +690,8 @@ PiGames($("#piGames"), {toast, subscribe: (n, fn) => onEvent(n, e => fn(JSON.par
     $$("[data-audio]").forEach(b => b.classList.toggle("sel", b.dataset.audio === c.audio));
     $$("[data-theme]").forEach(b => b.classList.toggle("sel", b.dataset.theme === c.theme));
     $$("[data-zoom]").forEach(b => b.classList.toggle("sel", +b.dataset.zoom === c.zoom));
-    $$("[data-panels]").forEach(b => b.classList.toggle("sel", (b.dataset.panels === "1") === !!c.panels));
+    $$("[data-visor]").forEach(b => b.classList.toggle("sel", b.dataset.visor === (c.panels ? "radio" : c.dark ? "dark" : "face")));
+    PPNoise.show(sdr);
     $$("[data-turn]").forEach(b => b.classList.toggle("sel", (b.dataset.turn === "1") === (c.radar_turn !== false)));
     $$("[data-info]").forEach(b => b.classList.toggle("sel", (b.dataset.info === "1") === (c.radar_info !== false)));
     renderCompass(); renderPagers();
@@ -725,7 +732,7 @@ PiGames($("#piGames"), {toast, subscribe: (n, fn) => onEvent(n, e => fn(JSON.par
   $$("[data-audio]").forEach(b => b.onclick = () => set({audio:b.dataset.audio}));
   $$("[data-theme]").forEach(b => b.onclick = () => set({theme:b.dataset.theme}));
   $$("[data-zoom]").forEach(b => b.onclick = () => set({zoom:+b.dataset.zoom}));
-  $$("[data-panels]").forEach(b => b.onclick = () => set({panels: b.dataset.panels === "1"}));
+  $$("[data-visor]").forEach(b => b.onclick = () => set({panels: b.dataset.visor === "radio", dark: b.dataset.visor === "dark"}));
   $$("[data-turn]").forEach(b => b.onclick = () => set({radar_turn: b.dataset.turn === "1"}));
   $$("[data-info]").forEach(b => b.onclick = () => set({radar_info: b.dataset.info === "1"}));
   $("#sdrNorth").onclick = () => api({action:"north"});

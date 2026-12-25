@@ -56,9 +56,23 @@ public:
     static void SetAudioLevel(float level) { audio_ = constrain(level, 0.0f, 1.0f); }
     // While booped every strip flashes, then returns to the selected mode.
     static void SetBooped(bool booped) { booped_ = booped; }
+    // For the radio (RadioQuiet.h): 0 = as usual, 1 = stay lit but send nothing, 2 = dark and send nothing.
+    // The data wires run past an antenna in the ear, and every update is a burst of noise there.
+    static void Rest(uint8_t how)
+    {
+        if (how == rest_) return;
+        rest_ = how;
+        if (how != 2) return;
+        left().clear();
+        right().clear();
+        left().show();
+        right().show();
+        sent_ = 0;                      // draw again as soon as the rest is over
+    }
 
     static void Update(uint32_t nowMs)
     {
+        if (rest_ == 2 || (rest_ == 1 && sent_)) return;     // 1 after 2: light them once more, then rest
         if (nowMs - lastMs_ < 1000u / LED_STRIP_FPS) return;
         lastMs_ = nowMs;
 
@@ -67,11 +81,25 @@ public:
             left().setPixelColor(i, booped_ ? BoopColor(i, nowMs) : PixelColor(0, i, nowMs));
             right().setPixelColor(i, booped_ ? BoopColor(i, nowMs) : PixelColor(1, i, nowMs));
         }
+        // Nothing changed (off, or one steady colour): the LEDs keep it by themselves. Sending the same
+        // again 40 times a second was radio noise and ~4 ms of every frame for nothing. Every 2 s it is
+        // repeated anyway, in case a glitch on the wire changed an LED.
+        const uint32_t now = Hash(right(), Hash(left(), 2166136261u)) | 1u;
+        if (now == sent_ && nowMs - sentMs_ < 2000u) return;
+        sent_ = now;
+        sentMs_ = nowMs;
         left().show();
         right().show();
     }
 
 private:
+    static uint32_t Hash(Adafruit_NeoPixel &strip, uint32_t h)      // FNV-1a over what would be sent
+    {
+        const uint8_t *p = strip.getPixels();
+        for (size_t n = p ? size_t(strip.numPixels()) * 3 : 0; n; --n) h = (h ^ *p++) * 16777619u;
+        return h;
+    }
+
     static uint16_t HueTo16(uint16_t deg) { return static_cast<uint16_t>((static_cast<uint32_t>(deg % 360) * 65536u) / 360u); }
 
     static uint32_t Hsv(uint16_t hue, uint8_t val)
@@ -130,6 +158,8 @@ private:
     static inline float audio_ = 0.0f;
     static inline bool booped_ = false;
     static inline uint32_t lastMs_ = 0;
+    static inline uint32_t sent_ = 0, sentMs_ = 0;      // hash of the last picture sent (0: none), and when
+    static inline uint8_t rest_ = 0;
 };
 
 #else
@@ -152,6 +182,7 @@ public:
     static uint8_t GetBrightness() { return 0; }
     static void SetAudioLevel(float) {}
     static void SetBooped(bool) {}
+    static void Rest(uint8_t) {}
 };
 
 #endif

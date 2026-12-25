@@ -29,7 +29,7 @@ Get `protopanda-pi.tar.gz` from the [latest release](https://github.com/rayrayth
 The installer:
 - never changes or restarts the Wi-Fi you're connected through, and never reboots by itself
 - turns on the GPIO UART (`enable_uart=1`, `dtoverlay=disable-bt`) and removes the serial console from `cmdline.txt`
-- puts the Pi's USB in host mode at full speed
+- keeps the Pi's USB at normal high speed (480 Mbit/s) and removes the old Ethernet hub's settings (`dwc_otg.speed`, `dwc_otg.fiq_fsm_enable`)
 - installs ffmpeg and Pillow for media (uploads live in `/var/lib/protopanda/media`)
 - sets up the Wi-Fi manager and hotspot, and the faster boot (below)
 - is safe to re-run, keeps the hotspot password in `/etc/protopanda.conf`, and logs to `/var/log/protopanda-install.log`

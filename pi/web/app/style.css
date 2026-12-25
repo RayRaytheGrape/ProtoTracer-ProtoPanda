@@ -125,6 +125,11 @@ input[type=color] { width:46px; height:44px; padding:2px; border:1px solid var(-
 .bar { height:8px; background:var(--well); border:1px solid var(--line); border-radius:4px; overflow:hidden; margin-top:8px; }
 .bar i { display:block; height:100%; width:0; background:var(--blue); transition:width .2s; }
 
+/* noise test: name and dB on one line, the bar below */
+.nz { display:grid; grid-template-columns:1fr auto; gap:0 10px; font-size:14px; padding:5px 0; }
+.nz b { font-variant-numeric:tabular-nums; }
+.nz .bar { grid-column:1 / -1; margin-top:3px; }
+
 pre { background:var(--well); border:1px solid var(--line); color:var(--text); border-radius:8px; padding:8px; max-height:280px; overflow:auto;
   font:11.5px/1.4 ui-monospace, "SF Mono", Menlo, Consolas, monospace; margin:0; white-space:pre-wrap; word-break:break-all; }
 details summary { cursor:pointer; color:var(--link); font-size:14px; padding:6px 0; }

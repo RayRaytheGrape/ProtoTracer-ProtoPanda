@@ -26,8 +26,8 @@ Runs on a Raspberry Pi Zero 2 W inside the head. It talks to the ESP32-S3 over t
   With only the IO0 wire (the installer default: GPIO27, pin 13), the Pi holds IO0 low and catches the next
   crash/watchdog reboot (up to 30 s), so a crash-looping firmware recovers by itself; a hung one needs a power-cycle
   of the head while the flash is waiting. Without any wire: hold BOOT, tap RESET, release BOOT, then flash from the page.
-- **USB** stays at normal high speed (480 Mbit/s) for the Ethernet adapter and the SDR; the installer removes the old
-  `dwc_otg.speed=1`.
+- **USB** stays at normal high speed (480 Mbit/s) for the SDR; the installer removes the old Ethernet hub's workarounds,
+  `dwc_otg.speed=1` and `dwc_otg.fiq_fsm_enable=0`.
 - Power the Pi from the 5 V buck: the PWR micro-USB, or pin 2 (5 V) and pin 6 (GND).
 
 ## Install
@@ -45,7 +45,7 @@ What the installer does, and doesn't do:
 - Never changes or restarts the Wi-Fi you are connected through, and never reboots.
 - The hotspot profile is saved with autoconnect off; the Wi-Fi manager (`protopanda-wifi`) decides when it runs (see *Wi-Fi*).
 - UART: adds `enable_uart=1` and `dtoverlay=disable-bt` to `config.txt` (the Pi's own Bluetooth is turned off so
-  the full UART is free), removes the serial console and `dwc_otg.speed=1` from `cmdline.txt`.
+  the full UART is free), removes the serial console and the old USB hub settings from `cmdline.txt`.
 - Installs ffmpeg and Pillow for media; uploaded files live in `/var/lib/protopanda/media`.
 - Faster boot and a snappier page (turn off with `sudo FAST_BOOT=0 bash install.sh`, which also puts every
   default back and is remembered for later updates):
@@ -250,12 +250,13 @@ Panel frames use the media player's path (UDP 127.0.0.1:5005, 64x32 RGB24). The 
 
 ### Radar position (from the phone)
 The radar needs to know where the head is. On the phone page (Radio → Planes radar) or the full page (Radar):
-- **Use this phone** (full page: **Use my location**) sends the position once; **Follow me** keeps sending it while the page is open,
-  but only after you've moved about 80 m.
+- **Use this phone** (full page: **Use my location**) sends the position once; **Follow me** keeps sending it.
+  The iPhone app sends its GPS straight to the Pi, also with the phone locked: every 50 m or 5 minutes. If the head
+  doesn't answer for 15 minutes it rests until you open the app. In a browser it only works while the page is open.
 - Or paste coordinates or a maps link ("42.67, -83.21" or a Google/Apple Maps link) and press Set.
 - The native iPhone app gives the location itself. A browser only shares location over https, so on
   `http://proto.local` use the app or paste coordinates.
-- **Find me by Wi-Fi** (off by default) works like on phones: the Pi sends the addresses and strengths of the Wi-Fi
+- **Find me by Wi-Fi** (off by default) is the backup for when the phone goes quiet: the Pi sends the addresses and strengths of the Wi-Fi
   routers around it (not their names) to [beaconDB](https://beacondb.net) and gets a position back, usually within a
   street or so. It looks every 3 minutes while the planes radar is on and asks again only when the networks around
   you changed. It needs internet, so it can't work while the Pi is its own hotspot; the last position stays then. A

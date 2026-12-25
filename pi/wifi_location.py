@@ -1,4 +1,4 @@
-"""Where the head is, from the Wi-Fi networks around it, the way phones do it.
+"""Where the head is, from the Wi-Fi networks around it: the backup for when no phone tells it.
 
 The names in the air are not used, only the addresses (BSSIDs) and strengths of the access points nearby:
 they are sent to a lookup service that knows where many of them are. BeaconDB is free and needs no key;
@@ -18,6 +18,7 @@ GOOGLE = "https://www.googleapis.com/geolocation/v1/geolocate"
 AGENT = "ProtoPanda/1.0 (open source protogen visor)"
 EVERY = 180                # seconds between looks while the planes radar is on
 ASK_AGAIN = 1800           # same networks around: ask the service again only after this long
+PHONE_FRESH = 900          # the phone's position counts this long; the app sends at least every 5 minutes
 MAX_ACC = 2000             # metres; anything vaguer is a guess, not a position
 
 
@@ -110,8 +111,10 @@ class WifiLocation:
             if c.get("loc_src") == "typed":
                 self.note = "using the position you typed in"
                 return False
-            if c.get("loc_src") in ("iphone", "browser") and time.time() - (c.get("loc_t") or 0) < 900:
+            if (c.get("loc_src") in ("iphone", "browser") and time.time() - (c.get("loc_t") or 0) < PHONE_FRESH
+                    and (c.get("loc_acc") or 0) <= MAX_ACC):           # "approximate location" is kilometres off
                 self.note = "using your phone's position"
+                self.last = (frozenset(), 0.0)          # once the phone goes quiet, look properly
                 return False
         return True
 

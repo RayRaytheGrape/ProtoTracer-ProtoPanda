@@ -9,6 +9,7 @@ struct ProtoPandaApp: App {
     init() {
         // iOS 15 draws List/Form on a UITableView: let our own background show through.
         UITableView.appearance().backgroundColor = .clear
+        _ = LocationFeeder.shared             // Follow me carries on if it was on
     }
 
     var body: some Scene {

@@ -105,7 +105,7 @@ step "App files in $APP"
 mkdir -p "$APP"
 cp -r "$SRC/protopanda_bridge.py" "$SRC/protopanda_wifi.py" "$SRC/media.py" "$SRC/esp_flash.py" "$SRC/updater.py" "$SRC/web" "$APP/" || die "copying app files"
 # The radio module is optional (needs numpy from install-sdr.sh); keep it in step with the bridge.
-[[ -f "$SRC/protopanda_sdr.py" ]] && cp "$SRC/protopanda_sdr.py" "$SRC/radio_decoders.py" "$SRC/wifi_location.py" "$APP/"
+[[ -f "$SRC/protopanda_sdr.py" ]] && cp "$SRC/protopanda_sdr.py" "$SRC/radio_decoders.py" "$SRC/radio_quiet.py" "$SRC/wifi_location.py" "$APP/"
 # Pi games (ROMs through emulator cores, Python game packs): a package folder, replaced whole.
 if [[ -d "$SRC/pigames" ]]; then
   rm -rf "$APP/pigames" && cp -r "$SRC/pigames" "$APP/" || die "copying app files (pigames)"
@@ -186,8 +186,8 @@ chown -R "$RUN_USER" "$DATA"
 # ─── 4. ESP link on the GPIO UART ──────────────────────────────────────────
 # The ESP is wired to the Pi's UART: Pi GPIO14 (TXD, pin 8) -> ESP RX, Pi GPIO15 (RXD, pin 10)
 # -> ESP TX, GND -> GND. The full PL011 UART is freed from Bluetooth (dtoverlay=disable-bt) and
-# the Linux serial console is taken off it. USB goes back to normal high speed (480 Mbit/s)
-# for the Ethernet adapter and the SDR, so the old dwc_otg.speed=1 is removed.
+# the Linux serial console is taken off it. USB runs at the driver's defaults (480 Mbit/s): the
+# two workarounds for the old Ethernet hub, dwc_otg.speed=1 and dwc_otg.fiq_fsm_enable=0, are removed.
 step "ESP link on the GPIO UART (/dev/serial0), USB back to high speed"
 BOOTCFG=/boot/firmware/config.txt
 [[ -f "$BOOTCFG" ]] || BOOTCFG=/boot/config.txt
@@ -241,14 +241,14 @@ fi
 if [[ -f "$CMDLINE" ]]; then
   [[ -f "$CMDLINE.protopanda.bak" ]] || cp "$CMDLINE" "$CMDLINE.protopanda.bak"
   LINE="$(head -n1 "$CMDLINE" | tr -d '\r')"
-  NEW="$(echo "$LINE" | sed -E 's/(^| )dwc_otg\.speed=[0-9]+//g; s/(^| )console=(serial0|ttyAMA0|ttyS0)(,[0-9]+)?//g; s/  +/ /g; s/^ +//; s/ +$//')"
+  NEW="$(echo "$LINE" | sed -E 's/(^| )dwc_otg\.(speed|fiq_fsm_enable)=[^ ]*//g; s/(^| )console=(serial0|ttyAMA0|ttyS0)(,[0-9]+)?//g; s/  +/ /g; s/^ +//; s/ +$//')"
   # "quiet": the kernel stops printing every line to the (unused) screen console while booting.
   if [[ "$FAST_BOOT" == 1 ]]; then
     [[ " $NEW " == *" quiet "* ]] || NEW="$NEW quiet"
   elif [[ -f "$CMDLINE.protopanda.bak" ]] && ! grep -qw quiet "$CMDLINE.protopanda.bak"; then
     NEW="$(echo "$NEW" | sed -E 's/(^| )quiet( |$)/ /g; s/  +/ /g; s/^ +//; s/ +$//')"
   fi
-  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; REBOOT_NEEDED=1; echo "   cmdline.txt: no serial console, no dwc_otg.speed$([[ "$FAST_BOOT" == 1 ]] && echo ', quiet boot')"
+  if [[ "$NEW" != "$LINE" ]]; then printf '%s\n' "$NEW" >"$CMDLINE"; REBOOT_NEEDED=1; echo "   cmdline.txt: no serial console, no old USB hub settings$([[ "$FAST_BOOT" == 1 ]] && echo ', quiet boot')"
   else echo "   cmdline.txt already clean"; fi
   if grep -Eq 'modules-load=[^ ]*(dwc2|g_ether|g_serial|libcomposite)' "$CMDLINE"; then
     warn "USB gadget mode is enabled in $CMDLINE (modules-load=dwc2/g_ether). Remove that part, or USB devices will not be seen."
@@ -472,7 +472,7 @@ echo "Wi-Fi mgr: $(systemctl is-active protopanda-wifi)  (log: journalctl -u pro
 echo "Version:  $(cat /opt/protopanda/VERSION 2>/dev/null || echo unknown)"
 echo "Service:  $(systemctl is-active protopanda)"
 echo "ESP link: $(readlink -f /dev/serial0 2>/dev/null || echo '/dev/serial0 missing (reboot after install?)')  console on it: $(grep -Eo 'console=(serial0|ttyAMA0)[^ ]*' /boot/firmware/cmdline.txt 2>/dev/null || echo none)"
-echo "USB:      $(grep -o 'dwc_otg.speed=[0-9]' /boot/firmware/cmdline.txt 2>/dev/null || echo 'high speed')"
+echo "USB:      $(grep -Eo 'dwc_otg\.(speed|fiq_fsm_enable)=[^ ]*' /boot/firmware/cmdline.txt 2>/dev/null | tr '\n' ' ' | grep . || echo 'normal (no old hub settings)')"
 echo "Media:    $(ls /var/lib/protopanda/media 2>/dev/null | wc -l) files, ffmpeg $(command -v ffmpeg >/dev/null && echo ok || echo missing)"
 echo "Games:    $(ls /var/lib/protopanda/pigames/roms 2>/dev/null | wc -l) ROMs, $(ls /var/lib/protopanda/pigames/packs 2>/dev/null | wc -l) packs, cores: $(ls /usr/lib/*/libretro/*_libretro.so /var/lib/protopanda/pigames/cores/*_libretro.so 2>/dev/null | xargs -rn1 basename 2>/dev/null | sed 's/_libretro\.so$//' | tr '\n' ' ')"
 echo "Boot:     $(systemd-analyze 2>/dev/null | head -1)"

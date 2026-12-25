@@ -65,7 +65,8 @@ targets:
         NSBonjourServices: [_http._tcp]
         NSPhotoLibraryUsageDescription: Pick GIFs, pictures and videos to show on the head.
         NSCameraUsageDescription: The camera mirror shows your face on the visor, made into 64x32 pixels on the phone.
-        NSLocationWhenInUseUsageDescription: Centres the planes radar on where you are.
+        NSLocationWhenInUseUsageDescription: Tells your head where you are, so the planes radar is centred on you. It goes to your head's Raspberry Pi only.
+        UIBackgroundModes: [location]      # Follow me carries on with the phone locked
         NSBluetoothAlwaysUsageDescription: Talks to your head directly over Bluetooth when Wi-Fi or the Pi is out of reach.
         NSMicrophoneUsageDescription: The music visualizer listens to sound around you and draws it on the head. Nothing is recorded or saved.
 

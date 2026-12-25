@@ -27,6 +27,9 @@
 // cmp "ok": hdg is from magnetic north (compass); "bad": calibrated compass, but the field looks wrong
 // right now, so the gyro carries on alone from the last good heading.
 //   {"op":"media.stream","name":"cat.gif"} and the other media.* ops (see Media/MediaService.h)
+//   {"cmd":"rf","p":"run","d":3,"c":16,"l":0,"ms":10000}   quieter wires while the radio listens (RadioQuiet.h):
+//                                        panels run/blank/stop, pin strength 3..0, clock 160 MHz / 16..24, LED strips
+//                                        0..2, back to normal after "ms". Answered with #PP {"type":"rf",...}
 //   {"cmd":"download"}                    reboot into the ROM bootloader so the Pi can run esptool
 //   {"cmd":"oled","on":true,"ms":200}     mirror the OLED to the Pi for the next 15 s, a frame at most every
 //                                        "ms" (100..1000): #PP {"type":"oled","w":128,"h":64,"scr":"home","d":"<base64>"}
@@ -54,6 +57,7 @@
 #include <Update.h>
 #include "../Debug/SerialDebug.h"
 #include "../Media/MediaService.h"
+#include "RadioQuiet.h"
 
 #ifndef PI_LINK_BAUD
 #define PI_LINK_BAUD 921600
@@ -491,6 +495,19 @@ namespace PiLink
             return;
         }
         if (!strcmp(cmd, "status")) { SendStatus(); return; }
+#if HAS_RADIO_QUIET
+        if (!strcmp(cmd, "rf"))
+        {
+            const char *p = doc["p"] | "run";
+            RadioQuiet::Set(!strcmp(p, "stop") ? RadioQuiet::Panels::Stop : !strcmp(p, "blank") ? RadioQuiet::Panels::Blank : RadioQuiet::Panels::Run,
+                            uint8_t(constrain(int(doc["d"] | int(RadioQuiet::kDrive)), 0, 3)), uint8_t(constrain(int(doc["c"] | int(RadioQuiet::kDiv)), 0, 255)),
+                            uint8_t(constrain(int(doc["l"] | 0), 0, 2)));
+            RadioQuiet::Hold(uint32_t(constrain(int(doc["ms"] | 10000), 0, 60000)));
+            Send(snprintf(out, kOutSize, "#PP {\"type\":\"rf\",\"p\":\"%s\",\"d\":%u,\"c\":%u,\"l\":%u}", RadioQuiet::Name(RadioQuiet::panels),
+                          unsigned(RadioQuiet::drive), unsigned(RadioQuiet::divider), unsigned(RadioQuiet::leds)));
+            return;
+        }
+#endif
         if (!strcmp(cmd, "oled"))
         {
             if (!OledMenu::gfx) { Reply(false, cmd, "no OLED"); return; }
@@ -708,6 +725,9 @@ namespace PiLink
         PiRx::Pump();
         MediaService::Poll(MediaReply);
         PiRx::Pump();   // a packet that waited on the previous one can go in now
+#if HAS_RADIO_QUIET
+        RadioQuiet::Tick();
+#endif
         if (!out) return;
         if (BleCmd::active && !BleCmd::PhoneConnected()) BleCmd::active = false;
         if (BleCmd::slots)

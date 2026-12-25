@@ -62,26 +62,20 @@ struct HeadWebView: UIViewRepresentable {
         private let light = UIImpactFeedbackGenerator(style: .light)
         private let notify = UINotificationFeedbackGenerator()
         private var live: LiveSender?          // games on the page send their frames through the fast UDP path
-        private var location: LocationFeeder?  // the radar's position: the page can't get it over http
 
         init(_ parent: HeadWebView) { self.parent = parent }
 
         deinit {
             live?.end()
-            location?.stop()
         }
 
-        /// Starts/stops location for the page and hands each fix to window.ppNativeLocation({...}).
+        /// The app sends the position to the Pi itself (LocationFeeder); the page only hears how it went.
         private func locationCommand(_ command: String) {
-            if location == nil {
-                let feeder = LocationFeeder()
-                feeder.onFix = { [weak self] lat, lon, acc in
-                    self?.toPage(String(format: "{\"lat\":%.6f,\"lon\":%.6f,\"acc\":%.0f}", lat, lon, acc))
-                }
-                feeder.onError = { [weak self] why in self?.toPage("{\"error\":\"\(why)\"}") }
-                location = feeder
-            }
-            location?.handle(command)
+            let feeder = LocationFeeder.shared
+            feeder.onFix = { [weak self] _ in self?.toPage("{\"sent\":true}") }
+            feeder.onError = { [weak self] why in self?.toPage("{\"error\":\"\(why)\"}") }
+            feeder.handle(command)
+            if let on = feeder.following { toPage("{\"follow\":\(on)}") }
         }
 
         private func toPage(_ json: String) {

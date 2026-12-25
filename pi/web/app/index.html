@@ -12,7 +12,7 @@
 <link rel="manifest" href="/app/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/app/icon-180.png">
 <link rel="icon" type="image/png" href="/app/icon-192.png">
-<link rel="stylesheet" href="/app/style.css?v=6">
+<link rel="stylesheet" href="/app/style.css?v=7">
 <title>ProtoPanda</title>
 <style>
   :root { --tabh:60px; }
@@ -329,14 +329,19 @@
       <div class="row"><label>Zoom</label><div class="seg"><button data-a="sset" data-k="zoom" data-v="1">1×</button><button data-a="sset" data-k="zoom" data-v="2">2×</button><button data-a="sset" data-k="zoom" data-v="4">4×</button></div></div>
       <div class="row"><label>Contrast</label><input id="sdrRange" type="range" min="15" max="70"><span class="val" id="sdrRangeV"></span></div>
       <div class="row"><label>Speed</label><input id="sdrSpeed" type="range" min="1" max="30"><span class="val" id="sdrSpeedV"></span></div>
-      <div class="row"><label>Panels</label><div class="seg"><button data-a="sset" data-k="panels" data-v="1">On visor</button><button data-a="sset" data-k="panels" data-v="0">Phone only</button></div></div>
+      <div class="row"><label>Panels</label><div class="seg"><button data-a="visor" data-v="radio">Radio</button><button data-a="visor" data-v="face">Face</button><button data-a="visor" data-v="dark">Dark</button></div></div>
+      <div class="small">Dark: no lights on the panels while you listen, the least noise. The face makes less than the radio picture.</div>
       <div class="small">Compass setup is on the <a href="/#radio">full page</a>.</div>
+    </div>
+    <div class="card">
+      <h2>Noise from the head</h2>
+      <div id="noiseBox"></div>
     </div>
     <div class="card">
       <h2>Planes radar</h2>
       <div class="small" id="locInfo" style="margin-top:0">Where the head is, so the radar is centred on you.</div>
       <div class="g2" style="margin-top:8px"><button data-a="locHere" class="pri">Use this phone</button><button data-a="locClear">Guess from planes</button></div>
-      <div class="switch" id="locFollowRow"><span>Follow me<small>keeps the radar centred on you as you walk around (while the app is open)</small></span><button class="tog" data-a="locFollow" aria-label="Follow me"></button></div>
+      <div class="switch" id="locFollowRow"><span>Follow me<small>the iPhone app keeps sending its GPS, also with the phone locked</small></span><button class="tog" data-a="locFollow" aria-label="Follow me"></button></div>
       <div class="switch"><span>Find me by Wi-Fi<small id="wifiLoc"></small></span><button class="tog" data-a="stog" data-k="wifi_loc" aria-label="Find me by Wi-Fi"></button></div>
       <details class="small"><summary>How that works, and the Google key</summary>
         <div style="margin:6px 0">The Pi sends the addresses of the Wi-Fi routers around you (not their names) to beacondb.net, which knows where many of them are. It needs internet, so it doesn't work while the Pi is its own hotspot. A Google Geolocation key finds more places; it stays on the Pi and is never shown again.</div>
@@ -421,6 +426,7 @@
 
 <script src="/app/sliders.js"></script>
 <script src="/app/pigames.js"></script>
+<script src="/app/noise.js"></script>
 <script>
 "use strict";
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -597,6 +603,8 @@ const A = {
   stog: (v, b) => { if (!sdr) return; const k = b.dataset.k, val = !sdr.conf[k];
     if (k === "bias_tee" && val && !confirm("Turn on the bias tee? Only with an LNA or active antenna: it puts 4.5 V on the antenna socket.")) return;
     sdr.conf[k] = val; renderSdr(); return api("/api/sdr", {[k]: val}).then(gotSdr); },
+  visor: v => { if (!sdr) return; const o = {panels: v === "radio", dark: v === "dark"};
+    Object.assign(sdr.conf, o); renderSdr(); return api("/api/sdr", o).then(gotSdr); },
   gainauto: v => { if (!sdr) return; const gs = sdr.gains || [];
     const g = v === "1" ? "auto" : gs.length ? gs.reduce((a, b) => Math.abs(b - 30) < Math.abs(a - 30) ? b : a) : 30;   // start manual near 30 dB
     sdr.conf.gain = g; renderSdr(); return api("/api/sdr", {gain:g}).then(gotSdr); },
@@ -787,7 +795,7 @@ async function oledPing(now) {
 // ───────── radio ─────────
 const wideBox = id => { const b = document.getElementById(id); if (!b) return; b.checked = localStorage.getItem(id) !== (id.endsWith("Wide") ? "0" : null) && (id.endsWith("Wide") || localStorage.getItem(id) === "1"); b.onchange = () => localStorage.setItem(id, b.checked ? "1" : "0"); };
 wideBox("mTextWide"); wideBox("mTextSwap");
-const SBOOL = ["panels", "radar_turn", "radar_info"], SNUM = ["zoom", "radar_km"];
+const SBOOL = ["radar_turn", "radar_info"], SNUM = ["zoom", "radar_km"];
 
 // ───────── radar position ─────────
 // Browsers only hand out the location to https pages, and the Pi is http, so: the iPhone app asks iOS
@@ -801,8 +809,10 @@ function sendLoc(lat, lon, acc, src) {
 }
 function distKm(a, b, c, d) { const r = Math.PI / 180, x = (d - b) * r * Math.cos((a + c) / 2 * r), y = (c - a) * r; return 6371 * Math.hypot(x, y); }
 window.ppNativeLocation = d => {
+  if (d && d.follow != null) { loc.follow = d.follow; localStorage.setItem("locFollow", d.follow ? "1" : "0"); return renderLoc(); }
+  if (d && d.sent) return loadSdr();                      // the app told the Pi itself
   if (d && d.error) {
-    toast(d.error === "denied" ? "Location is off for ProtoPanda: Settings → ProtoPanda → Location → While Using" : "Couldn't get a location right now");
+    toast(d.error === "denied" ? "Location is off for ProtoPanda: Settings → ProtoPanda → Location → While Using" : d.error === "head" ? "Can't reach the head" : "Couldn't get a location right now");
     return;
   }
   if (d && isFinite(d.lat)) sendLoc(d.lat, d.lon, d.acc, "iphone");
@@ -835,11 +845,12 @@ function renderLoc() {
     ? `${c.lat.toFixed(4)}, ${c.lon.toFixed(4)} · ${src}${c.loc_acc ? ` (±${c.loc_acc} m)` : ""}${c.loc_t ? " · " + ago(c.loc_t) : ""}`
     : "Not set: the radar guesses from the planes it hears, which is rough. Tap Use this phone.";
   const w = sdr.wifi;
-  $("#wifiLoc").textContent = !w ? "needs the Pi's Wi-Fi manager" : !c.wifi_loc ? "like phones do, when no phone is telling it" : w.busy ? "looking…" : w.note || "on";
+  $("#wifiLoc").textContent = !w ? "needs the Pi's Wi-Fi manager" : !c.wifi_loc ? "the backup when no phone is telling it, by beaconDB" : w.busy ? "looking…" : w.note || "on";
   $("#gKey").placeholder = sdr.google_key ? "Google key saved (type a new one, or save empty to remove)" : "Google key (optional)";
   $("[data-a=locFollow]").classList.toggle("sel", loc.follow);
 }
-if (loc.follow) setTimeout(() => askLocation("follow"), 1500);
+if (isNative) native({location: "state"});               // the app remembers Follow me itself
+setTimeout(() => { if (loc.follow) askLocation("follow"); }, 1500);
 
 let pagerMsgs = [];
 function renderPagers() {
@@ -849,6 +860,7 @@ function renderPagers() {
     : `<div>${sdr && sdr.running ? "Listening. Messages show up here as they come in." : "Press Start and tune to a pager channel."}</div>`;
 }
 function gotSdr(j) { if (j && j.conf) { sdr = j; renderSdr(); } return j; }
+PPNoise.init(o => api("/api/sdr", o).then(gotSdr));
 function fmtMHz(f) { return (f / 1e6).toFixed(f % 1000 ? 4 : 3); }
 function renderSdr() {
   if (!sdr) return;
@@ -865,7 +877,8 @@ function renderSdr() {
   if (document.activeElement !== $("#sdrMhz")) $("#sdrMhz").value = fmtMHz(c.freq);
   $$("[data-a=sset]").forEach(b => { const k = b.dataset.k, v = c[k];
     b.classList.toggle("sel", SBOOL.includes(k) ? (b.dataset.v === "1") === !!v : SNUM.includes(k) ? +b.dataset.v === +v : b.dataset.v === v); });
-  renderLoc(); renderPagers();
+  $$("[data-a=visor]").forEach(b => b.classList.toggle("sel", b.dataset.v === (c.panels ? "radio" : c.dark ? "dark" : "face")));
+  renderLoc(); renderPagers(); PPNoise.show(sdr);
   $$("[data-a=stog]").forEach(b => b.classList.toggle("sel", !!c[b.dataset.k]));
   const auto = c.gain === "auto", gains = sdr.gains || [];
   $$("[data-a=gainauto]").forEach(b => b.classList.toggle("sel", (b.dataset.v === "1") === auto));
@@ -1108,6 +1121,7 @@ function connect(now) {
     on("pager", d => { pagerMsgs.unshift(d); pagerMsgs.length = Math.min(200, pagerMsgs.length); if (tab === "radio") renderPagers(); if (d.proto === "ALERT") toast("Weather radio: " + d.text); });
     on("sdrrds", d => { if (sdr) { sdr.rds = d; if (tab === "radio") renderSdr(); } });
     on("sdrloc", d => { if (sdr) { sdr.wifi = d.wifi; Object.assign(sdr.conf, d.conf); if (tab === "radio") renderLoc(); } });
+    on("sdrquiet", d => { if (sdr) { (sdr.quiet = sdr.quiet || {}).test = d; if (tab === "radio") PPNoise.test(d); } });
     on("sdrrow", d => { if (tab === "radio" && !document.hidden) drawRow(d); });
     es.onerror = () => { setOnline(false, "Lost the head, reconnecting…"); es.close(); es = null; retryT = setTimeout(connect, 2500); };
   });

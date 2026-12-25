@@ -95,6 +95,7 @@ That's the hardware: GPIO40 floats in the bootloader. Add 10 kΩ from GPIO40 to 
 | Only demo signals | The dongle isn't detected. Check `lsusb`, re-run `sudo bash install-sdr.sh` (the V4 needs the rtl-sdr-blog driver) |
 | Only demo signals, log says `No module named 'pkg_resources'` | pyrtlsdr needs setuptools older than 81. Re-run `sudo bash install-sdr.sh` (or `install.sh`), which now installs `setuptools<81` |
 | Sound stutters | Fixed in pp-20261212e: the dongle is read on its own thread. The **dropped** count on the page should stay near 0. If it climbs, the Pi is overloaded: close other pages or lower the waterfall speed |
+| Crackle or hiss that goes away when the panels are off | The head's own noise. Radio -> **Noise test** on that station shows which part makes it (needs head firmware pp-20261224b). Then try Panels: **Face** or **Dark**, and softer **Signals** |
 | Everything is a smear of signal | Gain too high. Switch Gain to **Manual** and lower it until the noise floor is dark |
 | Stations are a little off frequency | Set **PPM** (try ±1 at a time until a known station is centred) |
 | Gain, bookmarks or other radio settings reset after a restart | Fixed in pp-20261212e: they are now saved in `/var/lib/protopanda/sdr.json` (older versions tried `/etc`, which the bridge can't write) |

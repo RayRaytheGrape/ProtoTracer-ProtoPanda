@@ -1,2 +1,2 @@
-pp-20261224a
-Console games are readable now: a close-up that follows your character, sharper shrinking and a dimmed sky. iPhone screen mirroring rebuilt.
+pp-20261225a
+Location: the iPhone app sends its GPS straight to the head, also when locked, with beaconDB as the backup. Radio: a noise test and quieter panel wires, cleaner FM. Old Ethernet hub settings removed.

@@ -47,7 +47,8 @@ Source in `ios-app/` (SwiftUI). It finds the Pi by itself: the address you typed
   10 m). It's also under More → Bluetooth remote. Media, the radio and updates need Wi-Fi. Restarts and firmware
   writes are never accepted over Bluetooth, since anyone nearby can connect.
 - **Radar position**: the app gives the radio's planes radar your phone's location (Radio → Planes radar →
-  *Use this phone* or *Follow me*). It only sends a new position after you have moved about 80 m.
+  *Use this phone* or *Follow me*). Follow me carries on with the phone locked (iOS shows its
+  location sign): every 50 m or 5 minutes, straight to the Pi. Swiping the app away stops it until you open it again.
 - **Siri and Shortcuts** (iOS 16+): Set Expression, Random Expression, Set Head Brightness, Show Text on Head and Back to the Face, plus phrases like "Random face on ProtoPanda". They run without opening the app, so they work in automations (an NFC tag, a time of day, a Focus mode).
 
 Live frames need the Pi update from the same branch, which opens UDP 5006 and `/api/live`.
